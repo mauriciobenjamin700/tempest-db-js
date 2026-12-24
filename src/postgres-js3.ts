@@ -43,6 +43,8 @@ const ARRAY_OF: ReadonlyMap<number, number> = new Map([
 export interface ClientOptions {
   readonly parsers: Record<number, ((text: string) => unknown) | undefined>;
   readonly serializers: Record<number, ((value: unknown) => unknown) | undefined>;
+  /** The size of the pool. */
+  readonly max?: number;
   /** Only postgres.js 3 has it. */
   readonly shared?: { readonly typeArrayMap?: unknown };
 }

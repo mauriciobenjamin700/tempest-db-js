@@ -366,6 +366,18 @@ describe.skipIf(!url)("MySQL — values a round trip used to change", () => {
     else process.env.TZ = zone;
   });
 
+  it("closes twice without an error, used or not", async () => {
+    for (const statements of [0, 3]) {
+      const own = createEngine(url as string);
+      const queries = Array.from({ length: statements }, () =>
+        own.session().raw("SELECT 1 AS one").all(),
+      );
+      await Promise.all(queries);
+      await own.close();
+      await own.close();
+    }
+  });
+
   it("keeps a 64-bit integer exact, and a small one a number in raw()", async () => {
     const session = engine.session();
     const ids = [1n, 9_007_199_254_740_993n, 9_223_372_036_854_775_807n];

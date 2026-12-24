@@ -158,6 +158,20 @@ for await (const user of engine.session().stream(select(User))) {
 }
 ```
 
+On PostgreSQL the rows come from a cursor, 1000 at a time; on SQLite, one by one. On MySQL
+the whole result is still read before the first row.
+
+!!! info "On PostgreSQL, a `stream()` holds a connection until the loop ends"
+
+    The cursor lives in a transaction, which `stream()` opens and closes by itself. Finishing
+    the loop, leaving it with `break` or throwing gives the connection back to the pool, and
+    `engine.close()` waits for that. Inside `transaction()` it uses the transaction's own
+    connection.
+
+    What you run inside the loop uses another connection, so streams never take the last one
+    of the pool: from there on, and always in a pool of 1, the rows are read all at once. The
+    same goes for `RETURNING`, which has no cursor on PostgreSQL.
+
 !!! tip "Pool (PostgreSQL)"
 
     `createEngine(url, { pool: { size: 10, idleTimeoutMs: 30000 } })` tunes the

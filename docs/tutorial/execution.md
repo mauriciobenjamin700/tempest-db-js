@@ -157,6 +157,19 @@ for await (const user of engine.session().stream(select(User))) {
 }
 ```
 
+No PostgreSQL as linhas vêm de um cursor, 1000 por vez; no SQLite, uma a uma. No MySQL o
+resultado inteiro ainda é lido antes da primeira linha.
+
+!!! info "No PostgreSQL, um `stream()` segura uma conexão até o laço acabar"
+
+    O cursor vive numa transação, que o `stream()` abre e fecha sozinho. Terminar o laço, sair
+    com `break` ou lançar um erro devolve a conexão ao pool, e o `engine.close()` espera por
+    isso. Dentro de `transaction()` ele usa a conexão da própria transação.
+
+    O que você roda dentro do laço usa outra conexão, então os streams nunca ocupam a última
+    do pool: a partir daí, e sempre num pool de 1, as linhas são lidas todas de uma vez. O
+    mesmo vale para `RETURNING`, que não tem cursor no PostgreSQL.
+
 !!! tip "Pool (PostgreSQL)"
 
     `createEngine(url, { pool: { size: 10, idleTimeoutMs: 30000 } })` ajusta o pool
