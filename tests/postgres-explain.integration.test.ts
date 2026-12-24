@@ -13,6 +13,7 @@ import {
   Model,
   column,
   createEngine,
+  isReadOnlyStatement,
   select,
 } from "../src/index.js";
 import { reflectTable, renderOperation } from "../src/migrations/index.js";
@@ -83,5 +84,31 @@ describe.skipIf(!url)("PostgreSQL — explain", () => {
       await new BaseRepository(PlanRow, engine.session()).getByIdOrNull(999),
     ).not.toBeNull();
     await new BaseRepository(PlanRow, engine.session()).delete({ id: 999 });
+  });
+
+  it("refuses ANALYZE for a write that only the server can see", async () => {
+    await driver.execute(
+      "CREATE OR REPLACE FUNCTION plan_rows_add(text) RETURNS integer LANGUAGE sql AS 'INSERT INTO plan_rows (id, label) SELECT max(id) + 1, $1 FROM plan_rows RETURNING id'",
+      [],
+    );
+    const count = () => new BaseRepository(PlanRow, engine.session()).count();
+    const before = await count();
+    for (const sql of [
+      "SELECT plan_rows_add('x')",
+      "WITH added AS (INSERT INTO plan_rows (id, label) SELECT max(id) + 1, 'x' FROM plan_rows RETURNING id) SELECT * FROM added",
+    ]) {
+      await expect(
+        engine.explain((session) => session.raw(sql).all(), { analyze: true }),
+      ).rejects.toThrow(/refused for a write/);
+    }
+    expect(await count()).toBe(before + 2);
+  });
+
+  it("measures a query that takes row locks", async () => {
+    const report = await engine.explain(
+      (session) => session.execute(select(PlanRow).where({ id: 1 }).forUpdate()).all(),
+      { analyze: true, filter: isReadOnlyStatement },
+    );
+    expect(report.plans[0]?.summary()).toMatch(/LockRows/);
   });
 });

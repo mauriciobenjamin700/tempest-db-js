@@ -25,6 +25,10 @@ const rows = await session
 `compute()` projects expressions by alias — and, unlike `aggregate()`, it does **not**
 group: every row stays.
 
+A value that comes from a column reads like that column: `lag("createdAt")` is a `Date` and
+`lag("active")` a boolean, on every database, and so is a plain `col("createdAt")` under an
+alias. Counts, sums and positions are numbers.
+
 ## The functions
 
 | Function | What it gives |

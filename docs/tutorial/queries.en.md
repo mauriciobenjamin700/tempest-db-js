@@ -92,6 +92,26 @@ select(User).where(and({ active: true }, not({ age: { lt: 18 } })));
     columns. Inside the combinators, pass the row type for full checking —
     `or<UserRow>({...}, {...})` — otherwise the keys stay permissive.
 
+### Filters built at runtime
+
+Calling `.where()` again **narrows** the query: both conditions have to match, so a
+filter can be added as the request turns out to need it.
+
+```ts
+let q = select(User).where({ active: true });
+if (minAge !== undefined) q = q.where({ age: { gte: minAge } });
+// WHERE ("active" = $1) AND ("age" >= $2)
+```
+
+And a list of conditions can come out empty. What each combinator means then:
+
+| Condition | Meaning |
+| --- | --- |
+| `{}` / `and()` | always true — nothing to restrict |
+| `or()` | always **false** — none of zero alternatives matched, like `{ in: [] }` |
+| `not({})` / `not(and())` | always false |
+| `or({ id: 1 }, {})` | always true — one alternative already matches every row |
+
 ## Step 3 — Order, limit, paginate
 
 The methods chain and are immutable (each returns a new builder):

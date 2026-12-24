@@ -52,12 +52,14 @@ stringify(Event, row); // == JSON.stringify(toJSON(Event, row))
     - `toDict(Model, row)` returns the **native values**, restricted to the known columns
       (no coercion) — handy for passing along inside TS.
     - `toJSON(Model, row)` returns a **JSON-safe** version (`Date`→ISO, `bigint`→string,
-      `Uint8Array`→base64) — ready for `JSON.stringify` / an HTTP response.
+      `Uint8Array`→base64) — ready for `JSON.stringify` / an HTTP response. The items of an
+      array column are converted one by one, so a `bigint[]` goes out as strings.
 
 ## Input: JSON/dict → validated row
 
 `fromDict` coerces each field back into its native type (string→`Date`/`bigint`/`Uint8Array`,
-`JSON.parse` on json columns) and **validates required ones**:
+the text of an object or an array to that object on json columns) and **validates required
+ones**:
 
 ```ts
 import { fromDict, parse, ValidationError } from "tempest-db-js";

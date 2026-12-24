@@ -87,8 +87,9 @@ row.consumerName;  // ✅ the property, not "consumer_name"
 
 Full coverage: `select` (projection, `where`, `orderBy`, `groupBy`, aggregates),
 `insert` (columns, `ON CONFLICT` target and predicate, `returning`), `update`
-(`set` and `where`), `del`, joins (`"alias"."column"` qualification),
-`BaseRepository`, active-record, and the **migration IR**.
+(`set` and `where`), `del`, joins (`"alias"."column"` qualification), a dotted
+reference to another table (`col("users.createdAt")` in a correlated subquery, the
+columns of `UPDATE ... FROM`), `BaseRepository`, active-record, and the **migration IR**.
 
 !!! check "No false drift"
 

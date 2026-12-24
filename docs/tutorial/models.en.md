@@ -163,7 +163,7 @@ the model.
 ### Portable defaults (`sql`)
 
 Beyond constant values, `.default()` accepts **portable expressions** from the
-`sql` namespace — the dialect renders the right SQL (`CURRENT_TIMESTAMP` on SQLite,
+`sql` namespace — the dialect renders the right SQL (`strftime(...)` on SQLite,
 `now()` on Postgres). It's the equivalent of SQLAlchemy's `func.now()`/`server_default`.
 
 ```ts

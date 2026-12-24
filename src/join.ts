@@ -10,7 +10,7 @@
  */
 
 import { aliasOf } from "./aliased.js";
-import { type CondNode, type Condition, toCondNode } from "./conditions.js";
+import { type CondNode, type Condition, narrow } from "./conditions.js";
 import {
   type ColumnCodec,
   type InferModel,
@@ -20,7 +20,7 @@ import {
   columnNamesOf,
   columnsOf,
 } from "./index.js";
-import type { OperatorsFor, SortDirection } from "./query.js";
+import type { Operand, OperatorsFor, SortDirection } from "./query.js";
 
 // ---------------------------------------------------------------------------
 // AST
@@ -60,7 +60,7 @@ export type JoinWhereInput<S extends Sources> = Partial<
     {
       [A in keyof S]: {
         [C in keyof NonNullable<S[A]> & string as `${A & string}.${C}`]:
-          | NonNullable<S[A]>[C]
+          | Operand<NonNullable<S[A]>[C]>
           | OperatorsFor<NonNullable<NonNullable<S[A]>[C]>>;
       };
     }[keyof S]
@@ -85,7 +85,7 @@ export interface JoinNode {
   /** Per-column codecs of every source, by `alias.column`. */
   readonly codecs?: Readonly<Record<string, ColumnCodec>> | undefined;
   /**
-   * Project only this source, with **bare** column names instead of the
+   * Project only this source, under its table's column names instead of the
    * `alias.column` labels a composite row needs.
    *
    * Set by {@link JoinBuilder.pick}. It is what lets a join stand where a plain
@@ -207,6 +207,11 @@ export class JoinBuilder<S extends Sources> {
     alias: string,
     on: Record<string, string>,
   ): JoinClause {
+    if (Object.keys(on).length === 0) {
+      throw new Error(
+        `Joining "${model.tablename}" as "${alias}" needs a condition: name at least one pair of columns.`,
+      );
+    }
     return {
       kind,
       table: aliasOf(model)?.tablename ?? model.tablename,
@@ -274,10 +279,17 @@ export class JoinBuilder<S extends Sources> {
     ) as JoinBuilder<S> & { readonly __row: NonNullable<S[A]> };
   }
 
-  /** Filter by `alias.column` references (object form) or an `and`/`or`/`not`. */
+  /**
+   * Filter by `alias.column` references (object form) or an `and`/`or`/`not`.
+   *
+   * A second call narrows the first — both have to match.
+   */
   where(input: JoinWhereInput<S> | Condition): JoinBuilder<S> {
     return new JoinBuilder<S>(
-      { ...this.node, where: toCondNode(input as Record<string, unknown>) },
+      {
+        ...this.node,
+        where: narrow(this.node.where, input as Record<string, unknown>),
+      },
       this.sources,
     );
   }

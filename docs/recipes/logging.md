@@ -168,8 +168,15 @@ que o código realmente usou. `transaction()` lá dentro funciona como sempre; `
 !!! danger "`analyze: true` **executa** o statement"
 
     É assim que ele mede. Por isso é recusado para qualquer coisa que não seja leitura —
-    analisar um `UPDATE` o aplicaria uma segunda vez. Para explicar só as leituras de um
-    bloco misto, passe `{ filter: isReadOnlyStatement }`.
+    analisar um `UPDATE` o aplicaria uma segunda vez. Um `INSERT`, `UPDATE`, `DELETE` ou
+    `MERGE` dentro de um `WITH` conta, e um `SELECT … INTO` também.
+
+    A medição acontece numa transação somente leitura, então o servidor recusa o que o texto
+    não mostra, como uma função que escreve. A exceção é um statement com
+    `FOR UPDATE`/`FOR SHARE`, que uma transação somente leitura não permite: ali, só o texto
+    é conferido.
+
+    Para explicar só as leituras de um bloco misto, passe `{ filter: isReadOnlyStatement }`.
 
 !!! warning "Ferramenta de desenvolvimento"
 

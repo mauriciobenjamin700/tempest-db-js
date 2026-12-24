@@ -46,14 +46,16 @@ const UNPARSED_INSTANT: RegExp = /^-?(infinity|\d+(\.\d+)?)$/;
  * milliseconds: a boundary that went through a `Date` lands before or after its own
  * row, and the walk repeats that page or skips the rest of the tie. SQLite compares
  * the text itself, and `CURRENT_TIMESTAMP` spells an instant differently from a bound
- * `Date`: `2026-01-31 10:00:00` sorts before every `2026-01-31T...`.
+ * `Date`: `2026-01-31 10:00:00` sorts before every `2026-01-31T...`. `CURRENT_DATE`
+ * does the same to a `date` column.
  *
  * @param column The ordering column.
  * @param dialect The database being read.
- * @returns True for an instant of either.
+ * @returns True for an instant of either, and for a day of SQLite.
  */
 export function needsExactText(column: Column<unknown>, dialect: Dialect): boolean {
   const { kind } = column.type;
+  if (dialect === "sqlite" && kind === "date") return true;
   return dialect !== "mysql" && (kind === "timestamp" || kind === "datetime");
 }
 

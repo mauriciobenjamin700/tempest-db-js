@@ -31,13 +31,9 @@ import type {
 } from "./mutations.js";
 import { inexactDigits, mayBeRounded, narrowInteger, narrowIntegers } from "./numbers.js";
 import { createPostgresDriver } from "./postgres-driver.js";
+import { type RowQuery, aliasShapes } from "./projection.js";
 import { type SelectBuilder, select } from "./query.js";
-import {
-  type AggregateShape,
-  ValidationError,
-  coerceAggregateRow,
-  coerceRow,
-} from "./serialize.js";
+import { ValidationError, coerceAliasedRow, coerceRow } from "./serialize.js";
 import type { SetBuilder } from "./setops.js";
 import { queueSqlite } from "./sqlite-queue.js";
 import {
@@ -491,6 +487,7 @@ function splitJoinRow(
   node: JoinNode,
   sources: Readonly<Record<string, ModelClass>>,
   raw: Record<string, unknown>,
+  dialect: Dialect,
 ): Record<string, unknown> {
   const leftAliases = new Set(
     node.joins.filter((j) => j.kind === "left").map((j) => j.alias),
@@ -505,38 +502,44 @@ function splitJoinRow(
       if (value !== null && value !== undefined) allNull = false;
       sub[names?.[colName] ?? colName] = value;
     }
-    out[alias] = leftAliases.has(alias) && allNull ? null : coerceRow(model, sub);
+    out[alias] =
+      leftAliases.has(alias) && allNull ? null : coerceRow(model, sub, dialect);
   }
   return out;
 }
 
 /** Coerce one raw driver row into the builder's native row shape. */
-function coerceOne(builder: unknown, raw: Record<string, unknown>): unknown {
-  const node = (
-    builder as {
-      node: { kind: string; pick?: string; aggregates?: readonly AggregateShape[] };
-    }
-  ).node;
+function coerceOne(
+  builder: unknown,
+  raw: Record<string, unknown>,
+  dialect: Dialect,
+): unknown {
+  const { node } = builder as { node: { kind: string; pick?: string } };
   if (node.kind === "join_select") {
     const b = builder as unknown as JoinRunnable;
     // `pick` asked for one source, flat: coerce it like a single-table row
     // instead of splitting the composite.
     if (node.pick) {
       const model = b.sources[node.pick];
-      if (model) return coerceRow(model, raw);
+      if (model) return coerceRow(model, raw, dialect);
     }
-    return splitJoinRow(b.node, b.sources, raw);
+    return splitJoinRow(b.node, b.sources, raw, dialect);
   }
   const b = builder as unknown as SingleBuilder;
-  if (node.aggregates && node.aggregates.length > 0) {
-    return coerceAggregateRow(b.source, node.aggregates, raw);
+  if (node.kind === "select" || node.kind === "set_op") {
+    const aliases = aliasShapes(b.node as RowQuery);
+    if (aliases.length > 0) return coerceAliasedRow(b.source, aliases, raw, dialect);
   }
-  return coerceRow(b.source, raw);
+  return coerceRow(b.source, raw, dialect);
 }
 
 /** Coerce raw driver rows into the builder's native row shape. */
-function mapRows(builder: unknown, raw: Record<string, unknown>[]): unknown[] {
-  return raw.map((r) => coerceOne(builder, r));
+function mapRows(
+  builder: unknown,
+  raw: Record<string, unknown>[],
+  dialect: Dialect,
+): unknown[] {
+  return raw.map((r) => coerceOne(builder, r, dialect));
 }
 
 // ---------------------------------------------------------------------------
@@ -970,7 +973,9 @@ export class SyncSession {
     const result = this.active().exec(sql, params);
     const model = options?.as;
     const rows = (
-      model ? result.rows.map((row) => coerceRow(model, row)) : result.rows
+      model
+        ? result.rows.map((row) => coerceRow(model, row, this.dialect.name))
+        : result.rows
     ) as Row[];
     return new SyncResult<Row>(rows, result.changes);
   }
@@ -979,7 +984,7 @@ export class SyncSession {
   execute<B extends Executable>(builder: B): SyncResult<RowOf<B>> {
     const { sql, params } = compileFor(this.dialect, builder);
     const result = this.active().exec(sql, params);
-    const rows = mapRows(builder, result.rows) as RowOf<B>[];
+    const rows = mapRows(builder, result.rows, this.dialect.name) as RowOf<B>[];
     return new SyncResult<RowOf<B>>(rows, result.changes);
   }
 
@@ -1125,7 +1130,7 @@ export class SyncSession {
     const { sql, params } = compileFor(this.dialect, builder);
     if (!this.driver.iterate) {
       for (const raw of this.exec(sql, params).rows) {
-        yield coerceOne(builder, raw) as RowOf<B>;
+        yield coerceOne(builder, raw, this.dialect.name) as RowOf<B>;
       }
       return;
     }
@@ -1137,7 +1142,7 @@ export class SyncSession {
     try {
       for (const raw of this.driver.iterate(sql, params)) {
         rowCount++;
-        yield coerceOne(builder, raw) as RowOf<B>;
+        yield coerceOne(builder, raw, this.dialect.name) as RowOf<B>;
         this.block?.assertOpen();
       }
     } catch (error) {
@@ -1287,7 +1292,9 @@ export class AsyncSession {
       .exec(sql, params)
       .then((result) => {
         const rows = (
-          model ? result.rows.map((row) => coerceRow(model, row)) : result.rows
+          model
+            ? result.rows.map((row) => coerceRow(model, row, this.dialect.name))
+            : result.rows
         ) as Row[];
         return new SyncResult<Row>(rows, result.changes);
       });
@@ -1306,7 +1313,7 @@ export class AsyncSession {
     const inner = this.active()
       .exec(sql, params)
       .then((result) => {
-        const rows = mapRows(builder, result.rows) as RowOf<B>[];
+        const rows = mapRows(builder, result.rows, this.dialect.name) as RowOf<B>[];
         return new SyncResult<RowOf<B>>(rows, result.changes);
       });
     return new AsyncResult<RowOf<B>>(inner);
@@ -1354,7 +1361,9 @@ export class AsyncSession {
     const run = async (session: AsyncSession): Promise<SyncResult<Row>> => {
       const written = await session.exec(insertSql.sql, insertSql.params);
       const read = await session.exec(selectSql.sql, selectSql.params);
-      const rows = read.rows.map((row) => coerceRow(model, row)) as Row[];
+      const rows = read.rows.map((row) =>
+        coerceRow(model, row, this.dialect.name),
+      ) as Row[];
       return new SyncResult<Row>(rows, written.changes);
     };
     if (!this.driver.reserve) return run(this);
@@ -1384,7 +1393,7 @@ export class AsyncSession {
     const { sql, params } = compileFor(this.dialect, builder);
     if (!this.driver.iterate) {
       for (const raw of (await this.exec(sql, params)).rows) {
-        yield coerceOne(builder, raw) as RowOf<B>;
+        yield coerceOne(builder, raw, this.dialect.name) as RowOf<B>;
       }
       return;
     }
@@ -1396,7 +1405,7 @@ export class AsyncSession {
     try {
       for await (const raw of this.driver.iterate(sql, params)) {
         rowCount++;
-        yield coerceOne(builder, raw) as RowOf<B>;
+        yield coerceOne(builder, raw, this.dialect.name) as RowOf<B>;
         this.block?.assertOpen();
       }
     } catch (error) {

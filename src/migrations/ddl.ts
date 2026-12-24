@@ -173,13 +173,14 @@ export function renderDefault(
         "sql.expr`...` binds parameters and cannot be rendered as a DEFAULT — use sql.raw().",
       );
     }
-    const rendered = renderPortableToken(expr, dialect);
+    const rendered = renderPortableToken(expr, dialect, type?.kind);
     // SQLite only accepts a function call in a DEFAULT clause when it is
     // parenthesized; a bare keyword like CURRENT_TIMESTAMP must not be.
     return dialect === "sqlite" && rendered.includes("(") ? `(${rendered})` : rendered;
   }
   const value = def.value;
   if (value === null) return "NULL";
+  if (type?.kind === "json") return quoteLiteral(JSON.stringify(value));
   if (Array.isArray(value) && type?.kind === "array") {
     const elementType = renderColumnType(arrayElement(type.meta.element), dialect);
     const items = value.map((v) => renderDefault({ kind: "literal", value: v }, dialect));

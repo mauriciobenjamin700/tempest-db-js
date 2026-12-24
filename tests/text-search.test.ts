@@ -99,7 +99,7 @@ describe("fullText — compilation", () => {
       .where(fullText(["title"], "x"))
       .orderBy(fullTextRank(["title"], "x"), "desc");
     expect(compile(builder, "postgresql").sql).toContain("ORDER BY ts_rank(");
-    expect(compile(builder, "sqlite").sql).toContain("ORDER BY 0 DESC");
+    expect(compile(builder, "sqlite").sql).toContain("ORDER BY 0 + 0 DESC");
   });
 });
 

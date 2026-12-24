@@ -129,8 +129,8 @@ select(Message).aggregate(["author"], {
 !!! note "Where it works"
 
     PostgreSQL and SQLite 3.44+ (the first version with `ORDER BY` inside an aggregate). On
-    SQLite the value travels through JSON, so the database refuses a `blob` column. On
-    MySQL the dialect throws.
+    SQLite the value travels through JSON — every digit of a `real` included — so the
+    database refuses a `blob` column. On MySQL the dialect throws.
 
 ## HAVING — filtering by the aggregate result
 

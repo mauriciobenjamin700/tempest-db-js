@@ -80,8 +80,8 @@ Expressões server-side, renderizadas por dialeto (à la `func` do SQLAlchemy):
 
 | Função | Render | Uso |
 | --- | --- | --- |
-| `sql.now()` | `CURRENT_TIMESTAMP` / `now()` | `created_at`/`updated_at` |
-| `sql.currentDate()` | `CURRENT_DATE` | data de criação |
+| `sql.now()` | `now()` / `strftime(...)` / `CURRENT_TIMESTAMP` | `created_at`/`updated_at` |
+| `sql.currentDate()` | `CURRENT_DATE` / `strftime(...)` | data de criação |
 | `sql.currentTime()` | `CURRENT_TIME` | hora |
 | `sql.uuidv4()` | `gen_random_uuid()` / fallback | PK UUID |
 | `sql.raw(expr)` | verbatim | escape hatch |
@@ -184,7 +184,8 @@ Os operadores de array (`contains` → `@>`, `containedBy` → `<@`, `overlaps` 
 `&&`) são nativos do PostgreSQL; os outros dialetos lançam erro explícito.
 
 `OPERATORS` (runtime) e o tipo `Operator` listam o conjunto completo. Operador
-inválido pro tipo = erro de compilação.
+inválido pro tipo = erro de compilação. A partir de JavaScript puro, ou por trás de um cast,
+um objeto que não é nem operadores nem um valor da coluna lança, citando as chaves dele.
 
 #### Expressões: `col`, `val`, `fn`
 
@@ -228,8 +229,8 @@ select/update/delete/join):
 
 | Símbolo | Faz |
 | --- | --- |
-| `and(...args)` | `(...) AND (...)` |
-| `or(...args)` | `(...) OR (...)` |
+| `and(...args)` | `(...) AND (...)`; sem argumento, sempre verdadeiro. |
+| `or(...args)` | `(...) OR (...)`; sem argumento, sempre falso. |
 | `not(arg)` | `NOT (...)` |
 
 Cada `arg` é a forma objeto (`{ col: ... }`) ou outro combinador. Passe o tipo da
@@ -269,7 +270,7 @@ Retorna `UpdateBuilder<Full, false>` (não-guarded).
 | --- | --- |
 | `.set(values)` | `WritePatch<Full>` — só as colunas informadas mudam; aceita expressão `sql.*`. |
 | `.where(input)` | Filtra **e** marca `Guarded = true`. |
-| `.unguarded()` | Opt-in explícito pra atualizar todas as linhas (`Guarded = true`). |
+| `.unguarded()` | Opt-in explícito pra atualizar todas as linhas (`Guarded = true`). Sem ele, um `where` que sai vazio lança ao compilar. |
 | `.returning()` / `.returning(cols)` | Como no insert. |
 
 ## DELETE
@@ -281,13 +282,13 @@ Retorna `DeleteBuilder<Full, false>` (`del` porque `delete` é reservado).
 | Método | Descrição |
 | --- | --- |
 | `.where(input)` | Filtra **e** marca `Guarded = true`. |
-| `.unguarded()` | Opt-in explícito pra deletar todas as linhas. |
+| `.unguarded()` | Opt-in explícito pra deletar todas as linhas. Sem ele, um `where` que sai vazio lança ao compilar. |
 | `.returning()` / `.returning(cols)` | Como no insert. |
 
 ## Tipos da AST
 
 Expostos pra ferramentas e dialetos: `SelectNode`, `InsertNode`, `UpdateNode`,
-`DeleteNode`, `OrderTerm`, `SortDirection`, `WhereInput`, `Returning`, `LockClause`,
+`DeleteNode`, `ExtraSource`, `OrderTerm`, `SortDirection`, `WhereInput`, `Returning`, `LockClause`,
 `LockOptions`, `OnConflict`, `OnConflictOptions`, `OnConflictUpdateOptions`,
 `WriteValues`, `WritePatch`, `NameMap`, `SqlExpression`, `ExprNode`, `Expression`,
 `Subquery`.
@@ -329,7 +330,7 @@ import { toDict, toJSON, stringify, fromDict, parse } from "tempest-db-js";
 toJSON(User, row);        // { ...JSON-safe: Date→ISO, bigint→string, blob→base64 }
 toDict(User, row);        // { ...nativos, só colunas conhecidas }
 stringify(User, row);     // string JSON
-fromDict(User, payload);  // linha validada (coage string→Date/bigint/Uint8Array; JSON.parse)
+fromDict(User, payload);  // linha validada (coage string→Date/bigint/Uint8Array)
 parse(User, jsonString);  // fromDict(JSON.parse(...))
 ```
 
@@ -338,7 +339,7 @@ parse(User, jsonString);  // fromDict(JSON.parse(...))
 | `toDict(Model, row)` | Dict de valores nativos, restrito às colunas. |
 | `toJSON(Model, row)` | Objeto JSON-safe (`Date`→ISO, `bigint`→string, `Uint8Array`→base64). |
 | `stringify(Model, row)` | `JSON.stringify(toJSON(...))`. |
-| `fromDict(Model, data)` | Linha validada a partir de um dict; coage tipos; valida obrigatórios. |
+| `fromDict(Model, data)` | Linha validada a partir de um dict; coage tipos; valida obrigatórios. Em coluna JSON, uma string é essa string, a menos que seja o texto de um objeto ou array. |
 | `parse(Model, json)` | `fromDict(Model, JSON.parse(json))`. |
 | `ValidationError` | Lançado quando uma coluna obrigatória falta. |
 
@@ -369,7 +370,8 @@ const compiled = sqlite.compile(
 | `QueryNode` | União das ASTs compiláveis. |
 
 Diferenças por dialeto: placeholder (`?` vs `$1`), `ilike` (nativo `ILIKE` no
-Postgres; `LIKE` no SQLite, case-insensitive em ASCII), lock de linha
+Postgres; `LIKE` no SQLite, case-insensitive em ASCII), `like` (case-sensitive no Postgres,
+case-insensitive em ASCII no SQLite; `\` escapa um curinga em todos), lock de linha
 (`FOR UPDATE` no Postgres/MySQL, erro no SQLite), predicado de `ON CONFLICT`
 (Postgres/SQLite, erro no MySQL) e arrays nativos (só Postgres).
 
@@ -419,7 +421,7 @@ Banco identificado pela URL; execução **async por padrão**, sync opcional pra
 | `aliased(Model, alias)` | Lê o mesmo model sob outro nome (`FROM t AS a`) — self-join e subquery correlacionada na mesma tabela. |
 | `exists(sub)` / `notExists(sub)` | `EXISTS (...)` correlacionado; `col("tabela.coluna")` referencia a query externa. |
 | `scalar(sub)` | Subquery de **uma** coluna como valor; exige `.asSubquery(col)`. |
-| `insert(M).fromSelect(cols, query)` | `INSERT ... SELECT` — as linhas não passam pelo processo. |
+| `insert(M).fromSelect(cols, query)` | `INSERT ... SELECT` — as linhas não passam pelo processo. Colunas pareadas por nome. |
 | `update(M).from(Other, alias)` / `del(M).using(Other, alias)` | Escrita que lê outra tabela; erro explícito onde o dialeto não tem. |
 | `caseWhen(branches, else?)` / `cast(expr, tipo)` | `CASE WHEN ... END` e `CAST(x AS tipo)`; o tipo é portátil e mapeado por dialeto. |
 | `sum/avg/min/max(coluna \| expressão)` | Agregação sobre expressão — é o que dá `SUM(CASE WHEN ...)`. `min`/`max` de coluna têm o tipo dela. |

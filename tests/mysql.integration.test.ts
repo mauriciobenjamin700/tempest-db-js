@@ -19,6 +19,7 @@ import {
   column,
   createEngine,
   del,
+  escapeLike,
   fn,
   insert,
   select,
@@ -45,6 +46,13 @@ class Note extends Model {
   body = column.text().notNull();
 }
 
+class Doc extends Model {
+  static override tablename = "docs";
+  static override naming = "snake_case" as const;
+  id = column.integer().primaryKey();
+  theData = column.json<unknown>();
+}
+
 describe.skipIf(!url)("MySQL — real execution", () => {
   let engine: AsyncEngine;
   let driver: AsyncDriver;
@@ -52,10 +60,10 @@ describe.skipIf(!url)("MySQL — real execution", () => {
   beforeAll(async () => {
     engine = createEngine(url as string);
     driver = (engine as unknown as { driver: AsyncDriver }).driver;
-    for (const table of ["tasks", "notes"]) {
+    for (const table of ["tasks", "notes", "docs"]) {
       await driver.execute(`DROP TABLE IF EXISTS \`${table}\``, []);
     }
-    for (const model of [Task, Note]) {
+    for (const model of [Task, Note, Doc]) {
       for (const stmt of renderOperation(
         { kind: "create_table", table: reflectTable(model) },
         "mysql",
@@ -66,10 +74,60 @@ describe.skipIf(!url)("MySQL — real execution", () => {
   });
 
   afterAll(async () => {
-    for (const table of ["tasks", "notes"]) {
+    for (const table of ["tasks", "notes", "docs"]) {
       await driver.execute(`DROP TABLE IF EXISTS \`${table}\``, []);
     }
     await engine.close();
+  });
+
+  it("gives back every kind of JSON value, and finds a row by it", async () => {
+    const session = engine.session();
+    const values = [
+      "hello",
+      "",
+      "123",
+      "null",
+      '{"a":1}',
+      true,
+      7,
+      [true, "x"],
+      { a: "1" },
+    ];
+    for (const [index, theData] of values.entries()) {
+      const id = index + 1;
+      const row = await session
+        .execute(insert(Doc).values({ id, theData }).returning())
+        .one();
+      expect(row).toEqual({ id, theData });
+    }
+    for (const [index, theData] of values.entries()) {
+      const id = index + 1;
+      const found = await session
+        .execute(select(Doc, ["id"]).where({ theData: { eq: theData } }))
+        .all();
+      expect(found, JSON.stringify(theData)).toEqual([{ id }]);
+    }
+  });
+
+  it("matches a literal with escapeLike and iContains", async () => {
+    const session = engine.session();
+    await session
+      .execute(
+        insert(Note).values([
+          { id: "00000000-0000-0000-0000-0000000000a1", body: "50% off" },
+          { id: "00000000-0000-0000-0000-0000000000a2", body: "50 units" },
+        ]),
+      )
+      .rowsAffected();
+    for (const body of [
+      { like: `${escapeLike("50%")}%` },
+      { ilike: `${escapeLike("50%")}%` },
+      { iContains: "50%" },
+    ]) {
+      const found = await session.execute(select(Note, ["body"]).where({ body })).all();
+      expect(found).toEqual([{ body: "50% off" }]);
+    }
+    await session.execute(del(Note).unguarded()).rowsAffected();
   });
 
   it("creates the snake_case schema and round-trips a plain insert", async () => {

@@ -75,15 +75,17 @@ date column, exactly like `like`/`ilike`.
 deliberate wildcard.
 
 ```ts
+import { escapeLike, select } from "tempest-db-js";
+
 // Autocomplete search — the "%" is yours, and it is intentional
-select(Product).where({ name: { ilike: `${escapeUserInput(term)}%` } });
+select(Product).where({ name: { ilike: `${escapeLike(term)}%` } });
 ```
 
 !!! tip "Rule of thumb"
 
     If the compared value comes from the user and you mean **equality**, use
-    `ieq`. If you are building the pattern yourself, use `ilike` — and handle
-    `%`/`_` in the user-supplied part.
+    `ieq`. If you are building the pattern yourself, use `ilike` — and pass the
+    user-supplied part through `escapeLike`.
 
 ## Recap
 

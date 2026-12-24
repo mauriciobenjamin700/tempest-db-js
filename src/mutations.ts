@@ -10,14 +10,17 @@
  * builders, making an accidental full-table write a compile error.
  */
 
+import { aliasOf } from "./aliased.js";
 import {
   type CondNode,
   type Condition,
   type Expression,
   isExpression,
+  narrow,
   toCondNode,
 } from "./conditions.js";
 import {
+  type Column,
   type ColumnCodec,
   type InferInsert,
   type InferModel,
@@ -29,9 +32,12 @@ import {
   columnsOf,
   defaultAsWriteValue,
   isSqlExpression,
+  sql,
 } from "./index.js";
+import { type RowQuery, type RowSource, alignProjection } from "./projection.js";
 import type { WhereInput } from "./query.js";
 import { ValidationError } from "./serialize.js";
+import { markerFor } from "./storage-marks.js";
 
 // --------------------------------------------------------------------------
 // shared
@@ -115,8 +121,28 @@ function assertWritableValues(
 }
 
 /**
+ * The expression to write to a column.
+ *
+ * `now()` in a `date` column is a day. The databases with a type for it drop the time;
+ * SQLite would keep it, and no comparison with a day would find the row.
+ *
+ * @param column The column.
+ * @param value The expression as written.
+ * @returns The expression that gives what the column stores.
+ */
+function expressionFor(
+  column: Column<unknown> | undefined,
+  value: SqlExpression,
+): SqlExpression {
+  const isDay = column?.type.kind === "date" && value.expression === "now";
+  return isDay ? sql.currentDate() : value;
+}
+
+/**
  * Convert a row's values into what the database stores, for the columns that
  * declare a custom type.
+ *
+ * A SQL expression is not a domain value: it is rendered, not converted.
  *
  * Done here, in the builder, because this is the last place with the model in
  * hand: the dialect binds values without knowing which column they came from.
@@ -135,9 +161,8 @@ function encodeWriteValues(
   for (const [key, codec] of Object.entries(codecs)) {
     if (!(key in out)) continue;
     const value = out[key];
-    // A SQL expression is not a domain value — it is rendered, not converted.
-    if (isSqlExpression(value) || isExpression(value)) continue;
-    out[key] = codec.toDb(value);
+    if (isSqlExpression(value)) out[key] = expressionFor(columnsOf(model)[key], value);
+    else if (!isExpression(value)) out[key] = codec.toDb(value);
   }
   return out;
 }
@@ -174,6 +199,37 @@ function assertConsistentRows(
   throw new ValidationError(model.tablename, [
     `values: ${named} ${verb} a default but is missing from some rows of this multi-row insert — every row shares one column list, so the omitting rows would be written as NULL instead of taking the default. Give the column in every row, or insert the rows separately.`,
   ]);
+}
+
+/**
+ * Drop the keys whose value is `undefined`.
+ *
+ * `{ name: input.name }` with no name given is a column left out, the way
+ * `JSON.stringify` and every optional property read it. Kept, the key would bind
+ * `NULL`: over a default on insert, over the stored value on update.
+ *
+ * @param values The row or patch as the caller wrote it.
+ * @returns The keys that carry a value.
+ */
+function givenValues(values: object): Record<string, unknown> {
+  const entries = Object.entries(values);
+  return Object.fromEntries(entries.filter(([, value]) => value !== undefined));
+}
+
+/**
+ * Refuse to write through an alias.
+ *
+ * @param model The model a write was asked for.
+ * @returns The same model.
+ * @throws Error When it is an alias: the statement would name a table that does not
+ *   exist.
+ */
+function writable<C extends ModelClass>(model: C): C {
+  const base = aliasOf(model);
+  if (!base) return model;
+  throw new Error(
+    `"${model.tablename}" is an alias of "${base.tablename}", which is a way to read the table. Write to the model itself.`,
+  );
 }
 
 /** A short description of a rejected value, for the validation message. */
@@ -267,6 +323,9 @@ export class InsertBuilder<Full, Ins, Ret = number> {
   /**
    * Provide one row or many rows to insert, typed by the insert shape.
    *
+   * A key whose value is `undefined` counts as not given, so the column takes its
+   * default. A row with no key at all inserts a row of defaults.
+   *
    * @param rows One row, or an array of rows.
    * @returns A builder carrying the rows.
    * @throws ValidationError When a value is not a column value the dialect can
@@ -276,17 +335,14 @@ export class InsertBuilder<Full, Ins, Ret = number> {
   values(
     rows: WriteValues<Ins> | readonly WriteValues<Ins>[],
   ): InsertBuilder<Full, Ins, Ret> {
-    const list = (Array.isArray(rows) ? rows : [rows]) as readonly Record<
-      string,
-      unknown
-    >[];
+    const list = (Array.isArray(rows) ? rows : [rows]) as readonly object[];
     // Encode before validating: a custom type's domain value (a Money object,
     // say) is not bindable until its codec has converted it, so validating first
     // would reject exactly the values the codec exists for.
-    const encoded = list.map((row) => encodeWriteValues(this.source, row));
+    const encoded = list.map((row) => encodeWriteValues(this.source, givenValues(row)));
     for (const row of encoded) assertWritableValues(this.source, row, "values");
     assertConsistentRows(this.source, encoded);
-    return this.with<Ret>({ values: encoded });
+    return this.with<Ret>({ values: encoded, fromSelect: undefined });
   }
 
   /**
@@ -323,6 +379,10 @@ export class InsertBuilder<Full, Ins, Ret = number> {
   /**
    * On a unique/PK conflict on `target`, overwrite the given columns (upsert).
    *
+   * The patch is a write like `update().set()`: custom types are converted, a column
+   * with `.onUpdate()` that the patch does not name takes that value, and a key whose
+   * value is `undefined` is left out.
+   *
    * @param target The conflicting column(s) — a unique or primary key.
    * @param set The columns to update with new values.
    * @param options `indexWhere` names the predicate of a partial unique index
@@ -330,17 +390,23 @@ export class InsertBuilder<Full, Ins, Ret = number> {
    *   rows are rewritten.
    * @returns A builder carrying the conflict clause.
    * @throws ValidationError When a `set` value cannot be bound.
+   * @throws Error When there is no column to overwrite.
    */
   onConflictDoUpdate(
     target: readonly (keyof Full & string)[],
     set: WritePatch<Full>,
     options?: OnConflictUpdateOptions<Full>,
   ): InsertBuilder<Full, Ins, Ret> {
-    assertWritableValues(this.source, set as Record<string, unknown>, "set");
+    const patch = patchValues(this.source, set);
+    if (Object.keys(patch).length === 0) {
+      throw new Error(
+        `onConflictDoUpdate() on "${this.source.tablename}" has no column to overwrite. Use onConflictDoNothing() to keep the stored row.`,
+      );
+    }
     return this.with<Ret>({
       onConflict: {
         target,
-        update: set as Record<string, unknown>,
+        update: patch,
         targetWhere: options?.indexWhere
           ? toCondNode(options.indexWhere as never)
           : undefined,
@@ -357,10 +423,13 @@ export class InsertBuilder<Full, Ins, Ret = number> {
    * The rows never leave the database, which is the point: archiving or copying a
    * million rows should not become a million round trips through this process.
    *
-   * @param columns The target columns, in the order the query projects them.
-   * @param query The query producing the rows.
+   * Columns are paired by **name**: whatever order the query projects them in, each
+   * value lands on the column of the same name. Use `.compute()` to rename one.
+   *
+   * @param columns The target columns.
+   * @param query The query producing the rows, projecting exactly those columns.
    * @returns A builder ready to execute.
-   * @throws Error When no target column is given.
+   * @throws Error When no target column is given, or the query projects others.
    *
    * @example
    * ```ts
@@ -377,9 +446,12 @@ export class InsertBuilder<Full, Ins, Ret = number> {
     if (columns.length === 0) {
       throw new Error("fromSelect() needs at least one target column.");
     }
+    const { node, source } = query as RowSource;
+    const context = `fromSelect() into "${this.source.tablename}"`;
+    const rows = alignProjection(node as RowQuery, source, columns, context);
     return this.with<Ret>({
       values: [],
-      fromSelect: { columns: [...columns], select: query.node },
+      fromSelect: { columns: [...columns], select: rows },
     });
   }
 
@@ -401,7 +473,7 @@ export function insert<C extends ModelClass>(
   return new InsertBuilder(
     {
       kind: "insert",
-      table: model.tablename,
+      table: writable(model).tablename,
       values: [],
       returning: null,
       names: columnNamesOf(model) ?? undefined,
@@ -415,6 +487,37 @@ export function insert<C extends ModelClass>(
 // UPDATE
 // --------------------------------------------------------------------------
 
+/**
+ * An extra table of an `UPDATE ... FROM` or a `DELETE ... USING`, with how its
+ * columns are named and converted — `col("c.tierName")` has to reach the column the
+ * other table really has.
+ */
+export interface ExtraSource {
+  readonly table: string;
+  /** The name it is read under. */
+  readonly alias: string;
+  /** Property → column map, or `undefined` when every name is the identity. */
+  readonly names?: NameMap | undefined;
+  /** Per-column codecs for custom types, by property name. */
+  readonly codecs?: Readonly<Record<string, ColumnCodec>> | undefined;
+}
+
+/**
+ * Describe a model as an extra source.
+ *
+ * @param model The model, which may itself be an alias of another.
+ * @param alias The name to read it under.
+ * @returns The AST entry.
+ */
+function extraSource(model: ModelClass, alias: string): ExtraSource {
+  return {
+    table: aliasOf(model)?.tablename ?? model.tablename,
+    alias,
+    names: columnNamesOf(model) ?? undefined,
+    codecs: codecsOf(model) ?? undefined,
+  };
+}
+
 /** Serializable AST for an UPDATE. */
 export interface UpdateNode {
   readonly kind: "update";
@@ -422,11 +525,13 @@ export interface UpdateNode {
   readonly codecs?: Readonly<Record<string, ColumnCodec>> | undefined;
   readonly table: string;
   /** Extra source tables (`UPDATE ... FROM other`), by alias. */
-  readonly from?: readonly { readonly table: string; readonly alias: string }[];
+  readonly from?: readonly ExtraSource[];
   readonly set: Record<string, unknown>;
   readonly where: CondNode | undefined;
   /** True once a where-clause or explicit opt-in makes the write safe. */
   readonly guarded: boolean;
+  /** True once the caller said that writing every row is intended. */
+  readonly unguarded?: boolean | undefined;
   readonly returning: Returning;
   /** Property → column map, or `undefined` when every name is the identity. */
   readonly names?: NameMap | undefined;
@@ -440,8 +545,11 @@ export interface UpdateNode {
  * would make the same model behave differently per database. An explicit value in
  * the patch always wins — the column's `onUpdate` is a default, not an override.
  *
+ * A literal one is in stored representation since the model was declared, so it goes
+ * in after the patch is converted, and only gets the mark of its column type.
+ *
  * @param model The model being updated.
- * @param values The caller's patch.
+ * @param values The caller's patch, in stored representation.
  * @returns The patch, plus every applicable `onUpdate` value.
  */
 function withOnUpdateValues(
@@ -450,11 +558,30 @@ function withOnUpdateValues(
 ): Record<string, unknown> {
   const merged: Record<string, unknown> = { ...values };
   for (const [name, col] of Object.entries(columnsOf(model))) {
-    if (col.onUpdateValue !== null && !(name in merged)) {
-      merged[name] = defaultAsWriteValue(col.onUpdateValue);
-    }
+    if (col.onUpdateValue === null || name in merged) continue;
+    const value = defaultAsWriteValue(col.onUpdateValue);
+    if (isSqlExpression(value)) merged[name] = expressionFor(col, value);
+    else merged[name] = markerFor(col.type)?.(value) ?? value;
   }
   return merged;
+}
+
+/**
+ * Turn a patch into what a `SET` clause writes.
+ *
+ * Shared by `update().set()` and `onConflictDoUpdate()`, which are the same write
+ * reached two ways.
+ *
+ * @param model The model being written.
+ * @param patch The caller's patch.
+ * @returns The columns to write, in stored representation.
+ * @throws ValidationError When a value cannot be bound to its column.
+ */
+function patchValues(model: ModelClass, patch: object): Record<string, unknown> {
+  const encoded = encodeWriteValues(model, givenValues(patch));
+  const complete = withOnUpdateValues(model, encoded);
+  assertWritableValues(model, complete, "set");
+  return complete;
 }
 
 /**
@@ -485,7 +612,7 @@ export class UpdateBuilder<Full, Guarded extends boolean, Ret = number> {
    *
    * A value is bound as a parameter unless it is a {@link sql} expression, which
    * is rendered inline instead — that is how a counter is written without a
-   * read-modify-write race.
+   * read-modify-write race. A key whose value is `undefined` is left out.
    *
    * @param values The column → value map.
    * @returns A builder carrying the assignments.
@@ -500,11 +627,7 @@ export class UpdateBuilder<Full, Guarded extends boolean, Ret = number> {
    * ```
    */
   set(values: WritePatch<Full>): UpdateBuilder<Full, Guarded, Ret> {
-    const encoded = encodeWriteValues(this.source, values as Record<string, unknown>);
-    assertWritableValues(this.source, encoded, "set");
-    return this.with<Guarded, Ret>({
-      set: withOnUpdateValues(this.source, encoded),
-    });
+    return this.with<Guarded, Ret>({ set: patchValues(this.source, values) });
   }
 
   /**
@@ -523,21 +646,27 @@ export class UpdateBuilder<Full, Guarded extends boolean, Ret = number> {
    */
   from<C extends ModelClass>(model: C, alias: string): UpdateBuilder<Full, Guarded, Ret> {
     return this.with<Guarded, Ret>({
-      from: [...(this.node.from ?? []), { table: model.tablename, alias }],
+      from: [...(this.node.from ?? []), extraSource(model, alias)],
     });
   }
 
-  /** Restrict the rows to update. Marks the builder safe to execute. */
+  /**
+   * Restrict the rows to update. Marks the builder safe to execute.
+   *
+   * A second call narrows the first. A condition that turns out empty (`{}`, an
+   * `and()` over no filter) restricts nothing, so compiling it throws instead of
+   * writing every row; say {@link unguarded} when every row is what you mean.
+   */
   where(input: WhereInput<Full> | Condition): UpdateBuilder<Full, true, Ret> {
     return this.with<true, Ret>({
-      where: toCondNode(input as Record<string, unknown>),
+      where: narrow(this.node.where, input as Record<string, unknown>),
       guarded: true,
     });
   }
 
   /** Explicit opt-in to update EVERY row. Use deliberately. */
   unguarded(): UpdateBuilder<Full, true, Ret> {
-    return this.with<true, Ret>({ guarded: true });
+    return this.with<true, Ret>({ guarded: true, unguarded: true });
   }
 
   /** Return the full updated row(s). */
@@ -558,7 +687,7 @@ export function update<C extends ModelClass>(
   return new UpdateBuilder(
     {
       kind: "update",
-      table: model.tablename,
+      table: writable(model).tablename,
       set: {},
       where: undefined,
       guarded: false,
@@ -581,9 +710,11 @@ export interface DeleteNode {
   readonly codecs?: Readonly<Record<string, ColumnCodec>> | undefined;
   readonly table: string;
   /** Extra source tables (`DELETE ... USING other`), by alias. */
-  readonly using?: readonly { readonly table: string; readonly alias: string }[];
+  readonly using?: readonly ExtraSource[];
   readonly where: CondNode | undefined;
   readonly guarded: boolean;
+  /** True once the caller said that deleting every row is intended. */
+  readonly unguarded?: boolean | undefined;
   readonly returning: Returning;
   /** Property → column map, or `undefined` when every name is the identity. */
   readonly names?: NameMap | undefined;
@@ -628,21 +759,27 @@ export class DeleteBuilder<Full, Guarded extends boolean, Ret = number> {
     alias: string,
   ): DeleteBuilder<Full, Guarded, Ret> {
     return this.with<Guarded, Ret>({
-      using: [...(this.node.using ?? []), { table: model.tablename, alias }],
+      using: [...(this.node.using ?? []), extraSource(model, alias)],
     });
   }
 
-  /** Restrict the rows to delete. Marks the builder safe to execute. */
+  /**
+   * Restrict the rows to delete. Marks the builder safe to execute.
+   *
+   * A second call narrows the first. A condition that turns out empty (`{}`, an
+   * `and()` over no filter) restricts nothing, so compiling it throws instead of
+   * deleting every row; say {@link unguarded} when every row is what you mean.
+   */
   where(input: WhereInput<Full> | Condition): DeleteBuilder<Full, true, Ret> {
     return this.with<true, Ret>({
-      where: toCondNode(input as Record<string, unknown>),
+      where: narrow(this.node.where, input as Record<string, unknown>),
       guarded: true,
     });
   }
 
   /** Explicit opt-in to delete EVERY row. Use deliberately. */
   unguarded(): DeleteBuilder<Full, true, Ret> {
-    return this.with<true, Ret>({ guarded: true });
+    return this.with<true, Ret>({ guarded: true, unguarded: true });
   }
 
   /** Return the full deleted row(s). */
@@ -661,7 +798,7 @@ export function del<C extends ModelClass>(model: C): DeleteBuilder<InferModel<C>
   return new DeleteBuilder(
     {
       kind: "delete",
-      table: model.tablename,
+      table: writable(model).tablename,
       where: undefined,
       guarded: false,
       returning: null,

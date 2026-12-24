@@ -203,6 +203,40 @@ bound as a parameter in the object form — the subquery compared the column aga
 string `"users.id"`. The `where` now accepts an expression both as a bare value and
 inside an operator (`{ total: { gt: col("orders.paid") } }`).
 
+The dotted name goes through the outer table's own [column-name map](naming.md) and
+[custom types](custom-types.md): write the property, `col("users.createdAt")`, whatever
+the column is called in the database.
+
+## A `sql.*` fragment as an operand
+
+What `set()` and `values()` accept, a condition accepts too — as a bare value, inside an
+operator, in an `in` list or in `between`:
+
+```ts
+import { select, sql } from "tempest-db-js";
+
+select(Session).where({ expiresAt: { lt: sql.now() } });
+// WHERE "expiresAt" < now()
+
+select(Session).where({ expiresAt: { gt: sql.expr`now() - ${"1 hour"}::interval` } });
+// WHERE "expiresAt" > now() - $1::interval
+```
+
+The same goes for `fn.*` arguments, `val()` and the branches of `caseWhen`. An
+interpolation of `sql.expr` that is itself an expression is rendered, not bound:
+`` sql.expr`${col("hits")} + ${1}` `` is `"hits" + $1`.
+
+## `undefined` is an error, not `NULL`
+
+```ts
+select(User).where({ email: input.email });
+// input.email is undefined → ❌ "email" is compared with undefined. …
+```
+
+A driver binds `undefined` as `NULL`, and `= NULL` matches no row: the query would answer
+"nobody" for a variable that was never set. Leave the key out when there is nothing to
+filter by, and use `null` to match `NULL`.
+
 ## Scalar subqueries
 
 ```ts
@@ -218,6 +252,22 @@ select(User).where(scalar(biggest).gt(100));
 `scalar()` takes the result of `.asSubquery(column)`, not a bare builder — that is what
 pins the projection to **one** column. A scalar subquery returning two columns is a
 runtime error in every database; here it is a compile error.
+
+On a grouped query, name a grouped column or one of the aggregates — only that one is
+projected, whatever the subquery filters or sorts by:
+
+```ts
+const busy = select(Order)
+  .aggregate(["userId"], { n: count() })
+  .having({ n: { gt: 10 } })
+  .asSubquery("userId");
+
+select(User).where({ id: { in: busy } });
+// WHERE "id" IN (SELECT "userId" FROM "orders" GROUP BY "userId" HAVING COUNT(*) > $1)
+
+const top = select(Order).aggregate([], { top: max("total") }).asSubquery("top");
+select(Order).where(col("total").eq(scalar(top)));
+```
 
 ## Table aliases outside a join
 
