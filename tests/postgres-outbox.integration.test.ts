@@ -12,6 +12,7 @@ import {
   type AsyncEngine,
   OutboxRepository,
   createEngine,
+  del,
   outboxModel,
 } from "../src/index.js";
 import { reflectTable, renderOperation } from "../src/migrations/index.js";
@@ -44,7 +45,7 @@ describe.skipIf(!url)("PostgreSQL — outbox relay", () => {
   });
 
   it("hands two concurrent relays disjoint batches", async () => {
-    await outbox.delete({});
+    await engine.session().execute(del(RelayEvent).unguarded());
     await outbox.publish(
       Array.from({ length: 10 }, (_, i) => ({ topic: "t", payload: { i } })),
     );
@@ -70,7 +71,7 @@ describe.skipIf(!url)("PostgreSQL — outbox relay", () => {
   });
 
   it("increments attempts on claim and confirms with markSent", async () => {
-    await outbox.delete({});
+    await engine.session().execute(del(RelayEvent).unguarded());
     const [event] = await outbox.publish({ topic: "t", payload: {} });
     const claimed = await engine
       .session()
@@ -85,7 +86,7 @@ describe.skipIf(!url)("PostgreSQL — outbox relay", () => {
   });
 
   it("does not claim an event that is backing off", async () => {
-    await outbox.delete({});
+    await engine.session().execute(del(RelayEvent).unguarded());
     const [event] = await outbox.publish({ topic: "t", payload: {} });
     await outbox.markFailed(event?.id as bigint, new Error("broker down"), {
       retryInMs: 60_000,

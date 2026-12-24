@@ -228,8 +228,8 @@ select/update/delete/join):
 
 | Símbolo | Faz |
 | --- | --- |
-| `and(...args)` | `(...) AND (...)` |
-| `or(...args)` | `(...) OR (...)` |
+| `and(...args)` | `(...) AND (...)`; sem argumento, sempre verdadeiro. |
+| `or(...args)` | `(...) OR (...)`; sem argumento, sempre falso. |
 | `not(arg)` | `NOT (...)` |
 
 Cada `arg` é a forma objeto (`{ col: ... }`) ou outro combinador. Passe o tipo da
@@ -269,7 +269,7 @@ Retorna `UpdateBuilder<Full, false>` (não-guarded).
 | --- | --- |
 | `.set(values)` | `WritePatch<Full>` — só as colunas informadas mudam; aceita expressão `sql.*`. |
 | `.where(input)` | Filtra **e** marca `Guarded = true`. |
-| `.unguarded()` | Opt-in explícito pra atualizar todas as linhas (`Guarded = true`). |
+| `.unguarded()` | Opt-in explícito pra atualizar todas as linhas (`Guarded = true`). Sem ele, um `where` que sai vazio lança ao compilar. |
 | `.returning()` / `.returning(cols)` | Como no insert. |
 
 ## DELETE
@@ -281,7 +281,7 @@ Retorna `DeleteBuilder<Full, false>` (`del` porque `delete` é reservado).
 | Método | Descrição |
 | --- | --- |
 | `.where(input)` | Filtra **e** marca `Guarded = true`. |
-| `.unguarded()` | Opt-in explícito pra deletar todas as linhas. |
+| `.unguarded()` | Opt-in explícito pra deletar todas as linhas. Sem ele, um `where` que sai vazio lança ao compilar. |
 | `.returning()` / `.returning(cols)` | Como no insert. |
 
 ## Tipos da AST

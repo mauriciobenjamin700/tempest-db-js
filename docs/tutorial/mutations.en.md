@@ -98,6 +98,19 @@ const all = update(User).set({ age: 0 }).unguarded();
     `.where()` or declare `.unguarded()` out in the open — there's no silent path to
     disaster.
 
+The compiler sees that a `where` is there, not what is in it. A filter built at runtime
+can come out empty, and an empty filter matches every row — so that is caught when the
+statement is compiled:
+
+```ts
+const filters: { id?: number } = {};
+await session.execute(del(User).where(filters)).rowsAffected();
+// ❌ throws: DELETE on "users": the where() given matches every row, …
+```
+
+`repo.update({}, …)` and `repo.delete({})` throw for the same reason. To clear a table,
+say so: `session.execute(del(User).unguarded())`.
+
 ## DELETE — same guard
 
 `del(Model)` (the name is `del` because `delete` is a reserved word in JS) follows

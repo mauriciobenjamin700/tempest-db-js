@@ -229,8 +229,8 @@ select/update/delete/join):
 
 | Symbol | Does |
 | --- | --- |
-| `and(...args)` | `(...) AND (...)` |
-| `or(...args)` | `(...) OR (...)` |
+| `and(...args)` | `(...) AND (...)`; with no argument, always true. |
+| `or(...args)` | `(...) OR (...)`; with no argument, always false. |
 | `not(arg)` | `NOT (...)` |
 
 Each `arg` is the object form (`{ col: ... }`) or another combinator. Pass the row
@@ -270,7 +270,7 @@ Returns `UpdateBuilder<Full, false>` (unguarded).
 | --- | --- |
 | `.set(values)` | `WritePatch<Full>` — only the columns you pass change; accepts a `sql.*` expression. |
 | `.where(input)` | Filters **and** marks `Guarded = true`. |
-| `.unguarded()` | Explicit opt-in to update all rows (`Guarded = true`). |
+| `.unguarded()` | Explicit opt-in to update all rows (`Guarded = true`). Without it, a `where` that comes out empty throws when compiled. |
 | `.returning()` / `.returning(cols)` | As in insert. |
 
 ## DELETE
@@ -282,7 +282,7 @@ Returns `DeleteBuilder<Full, false>` (`del` because `delete` is reserved).
 | Method | Description |
 | --- | --- |
 | `.where(input)` | Filters **and** marks `Guarded = true`. |
-| `.unguarded()` | Explicit opt-in to delete all rows. |
+| `.unguarded()` | Explicit opt-in to delete all rows. Without it, a `where` that comes out empty throws when compiled. |
 | `.returning()` / `.returning(cols)` | As in insert. |
 
 ## AST types

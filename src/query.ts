@@ -19,6 +19,7 @@ import {
   type Expression,
   conditionFromNode,
   expressionFromNode,
+  narrow,
   toCondNode,
 } from "./conditions.js";
 import {
@@ -536,9 +537,15 @@ export class SelectBuilder<Full, Proj = Full, Grouped extends boolean = false> {
     );
   }
 
-  /** Add a WHERE filter: the object form (keys typed) or an `and`/`or`/`not`. */
+  /**
+   * Add a WHERE filter: the object form (keys typed) or an `and`/`or`/`not`.
+   *
+   * A second call narrows the first — both have to match.
+   */
   where(input: WhereInput<Full> | Condition): SelectBuilder<Full, Proj, Grouped> {
-    return this.with({ where: toCondNode(input as Record<string, unknown>) });
+    return this.with({
+      where: narrow(this.node.where, input as Record<string, unknown>),
+    });
   }
 
   /**
@@ -547,7 +554,7 @@ export class SelectBuilder<Full, Proj = Full, Grouped extends boolean = false> {
    * Only available on a grouped builder — `.having()` before `.aggregate()` is a
    * compile error, not invalid SQL at runtime. Keys are the aggregate aliases you
    * named plus the grouped columns; `WHERE` still filters rows *before* grouping,
-   * which is a different question.
+   * which is a different question. A second call narrows the first.
    *
    * @param input The condition, keyed by alias or grouped column.
    * @returns A builder carrying the `HAVING` clause.
@@ -566,7 +573,10 @@ export class SelectBuilder<Full, Proj = Full, Grouped extends boolean = false> {
     input: WhereInput<Proj> | Condition,
   ): SelectBuilder<Full, Proj, true> {
     return new SelectBuilder<Full, Proj, true>(
-      { ...this.node, having: toCondNode(input as Record<string, unknown>) },
+      {
+        ...this.node,
+        having: narrow(this.node.having, input as Record<string, unknown>),
+      },
       this.source,
     );
   }

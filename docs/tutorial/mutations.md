@@ -97,6 +97,19 @@ const all = update(User).set({ age: 0 }).unguarded();
     ORMs isso compila sem reclamar. No tempest-db-js, ou você filtra com `.where()`, ou
     declara `.unguarded()` na cara — não tem caminho silencioso pro desastre.
 
+O compilador vê que existe um `where`, não o que tem dentro dele. Um filtro montado em
+runtime pode sair vazio, e filtro vazio casa com toda linha — então isso é pego quando
+a query é compilada:
+
+```ts
+const filters: { id?: number } = {};
+await session.execute(del(User).where(filters)).rowsAffected();
+// ❌ lança: DELETE on "users": the where() given matches every row, …
+```
+
+`repo.update({}, …)` e `repo.delete({})` lançam pelo mesmo motivo. Pra limpar uma tabela,
+diga isso: `session.execute(del(User).unguarded())`.
+
 ## DELETE — mesmo guard
 
 `del(Model)` (o nome é `del` porque `delete` é palavra reservada em JS) segue

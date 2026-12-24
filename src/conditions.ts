@@ -135,6 +135,56 @@ export function toCondNode(input: Condition | Record<string, unknown>): CondNode
   return isCondition(input) ? input.node : { kind: "fields", fields: input };
 }
 
+/**
+ * Add a condition to the one a builder already carries.
+ *
+ * A second `.where()` narrows: replacing the first would drop a filter without a
+ * trace, and on an `UPDATE` or a `DELETE` that widens what is written.
+ *
+ * @param current The condition so far, if any.
+ * @param input The condition to add.
+ * @returns Both, joined by `AND`.
+ */
+export function narrow(
+  current: CondNode | undefined,
+  input: Condition | Record<string, unknown>,
+): CondNode {
+  const added: CondNode = toCondNode(input);
+  if (!current) return added;
+  const parts = current.kind === "and" ? current.parts : [current];
+  return { kind: "and", parts: [...parts, added] };
+}
+
+/**
+ * Whether a condition has the same answer for every row, whatever the row holds.
+ *
+ * An empty object and an empty `and()` are always true, an empty `or()` is always
+ * false, and `not` swaps the two. It has to be known **before** rendering: a branch
+ * that makes its siblings irrelevant must not leave their parameters behind.
+ *
+ * @param node The condition.
+ * @returns The constant answer, or `undefined` when it depends on the row.
+ */
+export function constantCondition(node: CondNode): boolean | undefined {
+  switch (node.kind) {
+    case "fields":
+      return Object.keys(node.fields).length === 0 ? true : undefined;
+    case "not": {
+      const inner = constantCondition(node.part);
+      return inner === undefined ? undefined : !inner;
+    }
+    case "and":
+    case "or": {
+      const decisive = node.kind === "or";
+      const parts = node.parts.map(constantCondition);
+      if (parts.includes(decisive)) return decisive;
+      return parts.includes(undefined) ? undefined : !decisive;
+    }
+    default:
+      return undefined;
+  }
+}
+
 function wrap(node: CondNode): Condition {
   return { [CONDITION]: true, node };
 }
@@ -454,7 +504,15 @@ export const fn = {
   call,
 } as const;
 
-/** Combine conditions with `AND`. */
+/**
+ * Combine conditions with `AND`.
+ *
+ * With no condition at all it is always true, as an empty conjunction is: a list of
+ * filters built at runtime can end up empty and still mean "no restriction".
+ *
+ * @param inputs The conditions.
+ * @returns The combined condition.
+ */
 export function and<Row = Record<string, unknown>>(
   ...inputs: WhereArg<NoInfer<Row>>[]
 ): Condition {
@@ -464,7 +522,16 @@ export function and<Row = Record<string, unknown>>(
   });
 }
 
-/** Combine conditions with `OR`. */
+/**
+ * Combine conditions with `OR`.
+ *
+ * With no condition at all it is always **false**: "any of these" over an empty list
+ * matches nothing, the way `{ in: [] }` does. A part that is always true (an empty
+ * object, an empty `and()`) makes the whole `OR` always true.
+ *
+ * @param inputs The conditions.
+ * @returns The combined condition.
+ */
 export function or<Row = Record<string, unknown>>(
   ...inputs: WhereArg<NoInfer<Row>>[]
 ): Condition {
@@ -474,7 +541,14 @@ export function or<Row = Record<string, unknown>>(
   });
 }
 
-/** Negate a condition with `NOT`. */
+/**
+ * Negate a condition with `NOT`.
+ *
+ * The negation of a condition that is always true (`{}`, `and()`) matches nothing.
+ *
+ * @param input The condition.
+ * @returns Its negation.
+ */
 export function not<Row = Record<string, unknown>>(
   input: WhereArg<NoInfer<Row>>,
 ): Condition {

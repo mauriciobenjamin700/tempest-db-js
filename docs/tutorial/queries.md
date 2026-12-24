@@ -92,6 +92,26 @@ select(User).where(and({ active: true }, not({ age: { lt: 18 } })));
     Dentro dos combinadores, passe o tipo da linha pra checagem total —
     `or<UserRow>({...}, {...})` — senão as chaves ficam permissivas.
 
+### Filtros montados em runtime
+
+Chamar `.where()` de novo **estreita** a query: as duas condições precisam casar, então
+dá pra adicionar filtro conforme o request pede.
+
+```ts
+let q = select(User).where({ active: true });
+if (minAge !== undefined) q = q.where({ age: { gte: minAge } });
+// WHERE ("active" = $1) AND ("age" >= $2)
+```
+
+E uma lista de condições pode sair vazia. O que cada combinador significa nesse caso:
+
+| Condição | Significado |
+| --- | --- |
+| `{}` / `and()` | sempre verdadeira — não há o que restringir |
+| `or()` | sempre **falsa** — nenhuma de zero alternativas casou, como `{ in: [] }` |
+| `not({})` / `not(and())` | sempre falsa |
+| `or({ id: 1 }, {})` | sempre verdadeira — uma alternativa já casa com toda linha |
+
 ## Passo 3 — Ordenar, limitar, paginar
 
 Os métodos encadeiam e são imutáveis (cada um devolve um novo builder):

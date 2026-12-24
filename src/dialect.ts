@@ -14,6 +14,7 @@ import {
   type CastType,
   type CondNode,
   type ExprNode,
+  constantCondition,
   isExpression,
 } from "./conditions.js";
 import type { CteNode } from "./cte.js";
@@ -54,6 +55,12 @@ export type QueryNode =
   | SetNode;
 
 const OPERATOR_SET: ReadonlySet<string> = new Set(OPERATORS);
+
+/** A predicate every row passes, where the grammar does not let one be left out. */
+const ALWAYS_TRUE = "1 = 1";
+
+/** A predicate no row passes. */
+const ALWAYS_FALSE = "1 = 0";
 
 /** Operators whose operand is a list or a tuple rather than a single value. */
 const MULTI_VALUE_OPERATORS: ReadonlySet<string> = new Set(["in", "notIn", "between"]);
@@ -111,6 +118,29 @@ function isOperatorObject(value: unknown): value is Record<string, unknown> {
   }
   const keys = Object.keys(value);
   return keys.length > 0 && keys.every((k) => OPERATOR_SET.has(k));
+}
+
+/**
+ * Refuse a write whose `where` was given and restricts nothing.
+ *
+ * `.where()` is what makes a builder executable, on the promise that it names some
+ * rows. A filter built at runtime can come out empty, and the statement would then
+ * reach the whole table — the accident the guard exists for.
+ *
+ * @param verb The statement, for the message.
+ * @param node The write.
+ * @param where The compiled predicate.
+ * @throws Error When every row would be written without the caller having said so.
+ */
+function assertRestricted(
+  verb: "UPDATE" | "DELETE",
+  node: UpdateNode | DeleteNode,
+  where: string,
+): void {
+  if (where || !node.where || node.unguarded) return;
+  throw new Error(
+    `${verb} on "${node.table}": the where() given matches every row, because its condition is empty. Call .unguarded() if writing the whole table is what you mean.`,
+  );
 }
 
 /**
@@ -317,7 +347,10 @@ export abstract class BaseDialect {
    * @returns The rendered predicate.
    */
   renderConditionLiteral(node: CondNode, params: Params): string {
-    return this.compileCondition(node, params, (key) => this.columnId(key, undefined));
+    return (
+      this.compileCondition(node, params, (key) => this.columnId(key, undefined)) ||
+      ALWAYS_TRUE
+    );
   }
 
   /**
@@ -850,6 +883,7 @@ export abstract class BaseDialect {
       (k) => this.columnId(k, names),
       codecEncoder(node.codecs),
     );
+    assertRestricted("UPDATE", node, where);
     if (where) sql += ` WHERE ${where}`;
     sql += this.compileReturning(node.returning, names);
     return sql;
@@ -865,6 +899,7 @@ export abstract class BaseDialect {
       (k) => this.columnId(k, names),
       codecEncoder(node.codecs),
     );
+    assertRestricted("DELETE", node, where);
     if (where) sql += ` WHERE ${where}`;
     sql += this.compileReturning(node.returning, names);
     return sql;
@@ -948,6 +983,8 @@ export abstract class BaseDialect {
    * Compile a condition tree (fields / and / or / not) to SQL. `idFor` renders a
    * key to a quoted identifier — `quoteId` for single-table, `qualify` for joins —
    * so select/update/delete/join all share this one compiler.
+   *
+   * @returns The predicate, or an empty string when every row passes it.
    */
   protected compileCondition(
     node: CondNode | undefined,
@@ -956,6 +993,8 @@ export abstract class BaseDialect {
     encode: (key: string, value: unknown) => unknown = (_key, value) => value,
   ): string {
     if (!node) return "";
+    const constant = constantCondition(node);
+    if (constant !== undefined) return constant ? "" : ALWAYS_FALSE;
     switch (node.kind) {
       case "fields": {
         const conditions: string[] = [];
@@ -1001,17 +1040,14 @@ export abstract class BaseDialect {
       }
       case "and":
       case "or": {
-        const parts = node.parts
-          .map((p) => this.compileCondition(p, params, idFor, encode))
-          .filter((s) => s.length > 0);
-        if (parts.length === 0) return "";
         const sep = node.kind === "and" ? " AND " : " OR ";
-        return parts.map((p) => `(${p})`).join(sep);
+        return node.parts
+          .filter((part) => constantCondition(part) === undefined)
+          .map((part) => `(${this.compileCondition(part, params, idFor, encode)})`)
+          .join(sep);
       }
-      case "not": {
-        const inner = this.compileCondition(node.part, params, idFor, encode);
-        return inner ? `NOT (${inner})` : "";
-      }
+      case "not":
+        return `NOT (${this.compileCondition(node.part, params, idFor, encode)})`;
       case "exists": {
         const select = node.select as SelectNode;
         this.checkSubquery(select);
@@ -1165,7 +1201,7 @@ export abstract class BaseDialect {
         const branches = node.branches
           .map(
             (b) =>
-              `WHEN ${this.compileCondition(b.when, params, idFor)} THEN ${this.renderExpr(b.result, params, idFor)}`,
+              `WHEN ${this.compileCondition(b.when, params, idFor) || ALWAYS_TRUE} THEN ${this.renderExpr(b.result, params, idFor)}`,
           )
           .join(" ");
         const fallback =
@@ -1418,7 +1454,7 @@ export abstract class BaseDialect {
     const values = operand as readonly unknown[];
     if (values.length === 0) {
       // empty IN matches nothing; empty NOT IN matches everything
-      return negate ? "1 = 1" : "1 = 0";
+      return negate ? ALWAYS_TRUE : ALWAYS_FALSE;
     }
     const list = values.map((v) => params.bind(v)).join(", ");
     return `${id} ${keyword} (${list})`;

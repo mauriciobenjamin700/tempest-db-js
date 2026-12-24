@@ -10,7 +10,7 @@
  */
 
 import { aliasOf } from "./aliased.js";
-import { type CondNode, type Condition, toCondNode } from "./conditions.js";
+import { type CondNode, type Condition, narrow } from "./conditions.js";
 import {
   type ColumnCodec,
   type InferModel,
@@ -274,10 +274,17 @@ export class JoinBuilder<S extends Sources> {
     ) as JoinBuilder<S> & { readonly __row: NonNullable<S[A]> };
   }
 
-  /** Filter by `alias.column` references (object form) or an `and`/`or`/`not`. */
+  /**
+   * Filter by `alias.column` references (object form) or an `and`/`or`/`not`.
+   *
+   * A second call narrows the first — both have to match.
+   */
   where(input: JoinWhereInput<S> | Condition): JoinBuilder<S> {
     return new JoinBuilder<S>(
-      { ...this.node, where: toCondNode(input as Record<string, unknown>) },
+      {
+        ...this.node,
+        where: narrow(this.node.where, input as Record<string, unknown>),
+      },
       this.sources,
     );
   }

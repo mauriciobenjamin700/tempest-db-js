@@ -15,6 +15,7 @@ import {
   type Condition,
   type Expression,
   isExpression,
+  narrow,
   toCondNode,
 } from "./conditions.js";
 import {
@@ -427,6 +428,8 @@ export interface UpdateNode {
   readonly where: CondNode | undefined;
   /** True once a where-clause or explicit opt-in makes the write safe. */
   readonly guarded: boolean;
+  /** True once the caller said that writing every row is intended. */
+  readonly unguarded?: boolean | undefined;
   readonly returning: Returning;
   /** Property → column map, or `undefined` when every name is the identity. */
   readonly names?: NameMap | undefined;
@@ -527,17 +530,23 @@ export class UpdateBuilder<Full, Guarded extends boolean, Ret = number> {
     });
   }
 
-  /** Restrict the rows to update. Marks the builder safe to execute. */
+  /**
+   * Restrict the rows to update. Marks the builder safe to execute.
+   *
+   * A second call narrows the first. A condition that turns out empty (`{}`, an
+   * `and()` over no filter) restricts nothing, so compiling it throws instead of
+   * writing every row; say {@link unguarded} when every row is what you mean.
+   */
   where(input: WhereInput<Full> | Condition): UpdateBuilder<Full, true, Ret> {
     return this.with<true, Ret>({
-      where: toCondNode(input as Record<string, unknown>),
+      where: narrow(this.node.where, input as Record<string, unknown>),
       guarded: true,
     });
   }
 
   /** Explicit opt-in to update EVERY row. Use deliberately. */
   unguarded(): UpdateBuilder<Full, true, Ret> {
-    return this.with<true, Ret>({ guarded: true });
+    return this.with<true, Ret>({ guarded: true, unguarded: true });
   }
 
   /** Return the full updated row(s). */
@@ -584,6 +593,8 @@ export interface DeleteNode {
   readonly using?: readonly { readonly table: string; readonly alias: string }[];
   readonly where: CondNode | undefined;
   readonly guarded: boolean;
+  /** True once the caller said that deleting every row is intended. */
+  readonly unguarded?: boolean | undefined;
   readonly returning: Returning;
   /** Property → column map, or `undefined` when every name is the identity. */
   readonly names?: NameMap | undefined;
@@ -632,17 +643,23 @@ export class DeleteBuilder<Full, Guarded extends boolean, Ret = number> {
     });
   }
 
-  /** Restrict the rows to delete. Marks the builder safe to execute. */
+  /**
+   * Restrict the rows to delete. Marks the builder safe to execute.
+   *
+   * A second call narrows the first. A condition that turns out empty (`{}`, an
+   * `and()` over no filter) restricts nothing, so compiling it throws instead of
+   * deleting every row; say {@link unguarded} when every row is what you mean.
+   */
   where(input: WhereInput<Full> | Condition): DeleteBuilder<Full, true, Ret> {
     return this.with<true, Ret>({
-      where: toCondNode(input as Record<string, unknown>),
+      where: narrow(this.node.where, input as Record<string, unknown>),
       guarded: true,
     });
   }
 
   /** Explicit opt-in to delete EVERY row. Use deliberately. */
   unguarded(): DeleteBuilder<Full, true, Ret> {
-    return this.with<true, Ret>({ guarded: true });
+    return this.with<true, Ret>({ guarded: true, unguarded: true });
   }
 
   /** Return the full deleted row(s). */
