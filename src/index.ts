@@ -8,14 +8,13 @@
  * This is a SPIKE, not the final API. It validates the type machinery only.
  */
 
-import { toCalendarDate } from "./calendar-date.js";
 import {
   type CondNode,
   type Condition,
   type ExprNode,
   toCondNode,
 } from "./conditions.js";
-import { toJsonValue } from "./json-value.js";
+import { markerFor } from "./storage-marks.js";
 
 /** Phantom marker carrying the static TS type a column maps to. */
 declare const TYPE: unique symbol;
@@ -580,25 +579,6 @@ export function customType<Domain, Stored>(spec: {
 
 /** The per-column codecs of a model, keyed by property name, or `null` if none. */
 const codecCache = new WeakMap<ModelClass, Record<string, ColumnCodec> | null>();
-
-/** Mark each element of an array of JSON values. */
-function toJsonArray(value: unknown): unknown {
-  return Array.isArray(value) ? value.map(toJsonValue) : value;
-}
-
-/**
- * What a column's type does to a stored value, when the driver could not tell the
- * type from the value: a day from a moment, a JSON string from a text.
- *
- * @param type The column type.
- * @returns The function that marks the value, or `null` when it needs no mark.
- */
-function markerFor(type: ColumnType): ((value: unknown) => unknown) | null {
-  if (type.kind === "date") return toCalendarDate;
-  if (type.kind === "json") return toJsonValue;
-  const isJsonArray = type.kind === "array" && type.meta.element?.kind === "json";
-  return isJsonArray ? toJsonArray : null;
-}
 
 /**
  * Run a column type's marker over the codec the column declares.

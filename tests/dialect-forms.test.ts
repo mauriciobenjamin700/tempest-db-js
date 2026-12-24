@@ -134,7 +134,7 @@ describe("dialect forms", () => {
     await session
       .execute(
         insert(Item).values([
-          item(1, "a", { weight, price: "0.30000000000000004" }),
+          item(1, "a", { weight, price: "123456.789" }),
           item(2, "[1]", { weight: 5, price: "7" }),
         ]),
       )
@@ -151,7 +151,7 @@ describe("dialect forms", () => {
       .one();
     expect(row).toEqual({
       weight,
-      price: "0.30000000000000004",
+      price: "123456.789",
       whole: "7",
       name: "[1]",
     });

@@ -35,6 +35,7 @@ import {
 import { type RowQuery, type RowSource, alignProjection } from "./projection.js";
 import type { WhereInput } from "./query.js";
 import { ValidationError } from "./serialize.js";
+import { markerFor } from "./storage-marks.js";
 
 // --------------------------------------------------------------------------
 // shared
@@ -523,8 +524,11 @@ export interface UpdateNode {
  * would make the same model behave differently per database. An explicit value in
  * the patch always wins — the column's `onUpdate` is a default, not an override.
  *
+ * A literal one is in stored representation since the model was declared, so it goes
+ * in after the patch is converted, and only gets the mark of its column type.
+ *
  * @param model The model being updated.
- * @param values The caller's patch.
+ * @param values The caller's patch, in stored representation.
  * @returns The patch, plus every applicable `onUpdate` value.
  */
 function withOnUpdateValues(
@@ -533,9 +537,10 @@ function withOnUpdateValues(
 ): Record<string, unknown> {
   const merged: Record<string, unknown> = { ...values };
   for (const [name, col] of Object.entries(columnsOf(model))) {
-    if (col.onUpdateValue !== null && !(name in merged)) {
-      merged[name] = defaultAsWriteValue(col.onUpdateValue);
-    }
+    if (col.onUpdateValue === null || name in merged) continue;
+    const value = defaultAsWriteValue(col.onUpdateValue);
+    const mark = isSqlExpression(value) ? null : markerFor(col.type);
+    merged[name] = mark ? mark(value) : value;
   }
   return merged;
 }
@@ -544,8 +549,7 @@ function withOnUpdateValues(
  * Turn a patch into what a `SET` clause writes.
  *
  * Shared by `update().set()` and `onConflictDoUpdate()`, which are the same write
- * reached two ways. The `onUpdate` values go in **before** the conversion, because a
- * literal one is a domain value like any other.
+ * reached two ways.
  *
  * @param model The model being written.
  * @param patch The caller's patch.
@@ -553,10 +557,10 @@ function withOnUpdateValues(
  * @throws ValidationError When a value cannot be bound to its column.
  */
 function patchValues(model: ModelClass, patch: object): Record<string, unknown> {
-  const complete = withOnUpdateValues(model, givenValues(patch));
-  const encoded = encodeWriteValues(model, complete);
-  assertWritableValues(model, encoded, "set");
-  return encoded;
+  const encoded = encodeWriteValues(model, givenValues(patch));
+  const complete = withOnUpdateValues(model, encoded);
+  assertWritableValues(model, complete, "set");
+  return complete;
 }
 
 /**

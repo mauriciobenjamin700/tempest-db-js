@@ -26,6 +26,7 @@ import {
   over,
   parse,
   select,
+  sql,
   stringify,
   union,
   update,
@@ -207,6 +208,27 @@ describe("JSON columns", () => {
       .all();
     const rows = await session.execute(select(Doc, ["theData"]).orderBy("id")).all();
     expect(rows).toEqual([{ theData: "hello" }, { theData: "" }, { theData: { a: 1 } }]);
+  });
+
+  it("writes a literal onUpdate as JSON, converted once", () => {
+    class Touched extends Model {
+      static override tablename = "touched";
+      id = column.integer().primaryKey();
+      state = column.json<unknown>().onUpdate("stale");
+      label = wrapped().onUpdate("x");
+      seen = column.json<unknown>().onUpdate(sql.now());
+    }
+    const { sql: text, params } = compile(
+      update(Touched).set({ id: 2 }).where({ id: 1 }),
+      "sqlite",
+    );
+    expect(text).toContain('"state" = ?, "label" = ?, "seen" = strftime(');
+    expect(params.map((param) => JSON.stringify(param))).toEqual([
+      "2",
+      '"stale"',
+      '{"v":"x"}',
+      "1",
+    ]);
   });
 
   it("writes a default as JSON in the DDL", async () => {
