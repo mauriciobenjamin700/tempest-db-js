@@ -9,6 +9,7 @@
  */
 
 import type { AsyncSession } from "./engine.js";
+import { canonicalText, fingerprint } from "./fingerprint.js";
 import {
   type InferInsert,
   type InferModel,
@@ -16,6 +17,7 @@ import {
   columnsOf,
   primaryKeyFilter,
   primaryKeysOf,
+  sql,
 } from "./index.js";
 import { insert } from "./mutations.js";
 import { del, update } from "./mutations.js";
@@ -32,13 +34,36 @@ import { type WhereInput, select } from "./query.js";
 export class ActiveRecord<C extends ModelClass> {
   private readonly pks: string[];
 
+  /** What each `onUpdate` column held when the row was read, for {@link save}. */
+  private loaded: Readonly<Record<string, string>> = {};
+
+  /**
+   * @param model The model class.
+   * @param session The session to persist through.
+   * @param data The current field values (a plain, typed row).
+   * @param stored Whether `data` came from the database; `false` for a row that is
+   *   still to be inserted.
+   */
   constructor(
     private readonly model: C,
     private readonly session: AsyncSession,
     /** The current field values (a plain, typed row). */
     public data: InferModel<C>,
+    stored = true,
   ) {
     this.pks = primaryKeysOf(model);
+    if (stored) this.remember();
+  }
+
+  /** Note what the `onUpdate` columns hold, now that `data` is what is stored. */
+  private remember(): void {
+    const row = this.data as Record<string, unknown>;
+    const loaded: Record<string, string> = {};
+    for (const [name, column] of Object.entries(columnsOf(this.model))) {
+      if (column.onUpdateValue === null || !(name in row)) continue;
+      loaded[name] = fingerprint(column, row[name]);
+    }
+    this.loaded = loaded;
   }
 
   /**
@@ -59,46 +84,97 @@ export class ActiveRecord<C extends ModelClass> {
   }
 
   /**
+   * The columns an upsert overwrites: the ones present in `data`.
+   *
+   * An absent column would be set to null, clobbering what is stored. An `onUpdate`
+   * column still holding what it was loaded with is left out too: the caller did
+   * not choose that value, and writing it back would undo the refresh the column
+   * exists for. A model that is only a key has nothing to overwrite, and `DO UPDATE`
+   * needs an assignment for the row to come back.
+   *
+   * @returns The patch of the conflict branch.
+   */
+  private overwritten(): Record<string, unknown> {
+    const columns = columnsOf(this.model);
+    const patch: Record<string, unknown> = {};
+    for (const [name, value] of Object.entries(this.data as Record<string, unknown>)) {
+      const column = columns[name];
+      if (!column || value === undefined || this.pks.includes(name)) continue;
+      if (this.loaded[name] === fingerprint(column, value)) continue;
+      patch[name] = value;
+    }
+    const [key] = this.pks as [string];
+    return Object.keys(patch).length > 0 ? patch : { [key]: sql.excluded(key) };
+  }
+
+  /**
    * Persist the current `data` — insert if new, otherwise overwrite the existing
    * row (upsert on the primary key). Refreshes `data` from the returned row.
    *
    * @returns This wrapper, for chaining.
    */
   async save(): Promise<this> {
-    // Overwrite only the columns actually present in `data` (an absent column
-    // would otherwise be set to null and could violate NOT NULL / clobber a
-    // DB-side default).
-    const cols = columnsOf(this.model);
-    const rowData = this.data as Record<string, unknown>;
-    const setPatch: Record<string, unknown> = {};
-    for (const c of Object.keys(rowData)) {
-      if (!this.pks.includes(c) && c in cols) setPatch[c] = rowData[c];
-    }
     const saved = await this.session
       .execute(
         insert(this.model)
           .values(this.data as InferInsert<C>)
           .onConflictDoUpdate(
             this.pks as (keyof InferModel<C> & string)[],
-            setPatch as Partial<InferModel<C>>,
+            this.overwritten() as Partial<InferModel<C>>,
           )
           .returning(),
       )
       .one();
     this.data = saved as InferModel<C>;
+    this.remember();
     return this;
   }
 
   /**
-   * Update the given columns for this row and merge them into `data`.
+   * Update the given columns for this row and merge what was stored into `data`.
+   *
+   * `data` takes the values the database holds, so a SQL expression in the patch
+   * becomes its result and an `onUpdate` column its new value. The other fields are
+   * left alone, unsaved edits included.
    *
    * @param patch The columns to change.
    * @returns This wrapper, for chaining.
+   * @throws When the row no longer exists.
    */
   async update(patch: Partial<InferModel<C>>): Promise<this> {
-    await this.session.execute(update(this.model).set(patch).where(this.pkFilter()));
-    this.data = { ...this.data, ...patch };
+    const stored = await this.writePatch(patch);
+    if (stored === null) {
+      throw new Error(
+        `${this.model.tablename} row ${canonicalText(this.pkValue())} not found on update`,
+      );
+    }
+    this.data = { ...this.data, ...stored };
+    this.remember();
     return this;
+  }
+
+  /**
+   * Run the UPDATE of a patch and read back the columns it wrote.
+   *
+   * @param patch The columns to change.
+   * @returns Those columns as stored, or `null` when no row matched. MySQL has no
+   *   `RETURNING`, so there they are read by the key the row has after the write.
+   */
+  private async writePatch(
+    patch: Partial<InferModel<C>>,
+  ): Promise<Partial<InferModel<C>> | null> {
+    const statement = update(this.model).set(patch).where(this.pkFilter());
+    const written = Object.keys(statement.node.set) as (keyof InferModel<C> & string)[];
+    if (this.session.dialectName !== "mysql") {
+      const stored = await this.session.execute(statement.returning(written)).first();
+      return stored as Partial<InferModel<C>> | null;
+    }
+    if ((await this.session.execute(statement).rowsAffected()) === 0) return null;
+    const key = primaryKeyFilter(this.model, { ...this.pkValue(), ...patch });
+    const reread = await this.session
+      .execute(select(this.model, written).where(key as WhereInput<InferModel<C>>))
+      .first();
+    return reread as Partial<InferModel<C>> | null;
   }
 
   /**
@@ -122,10 +198,11 @@ export class ActiveRecord<C extends ModelClass> {
       .first();
     if (fresh === null) {
       throw new Error(
-        `${this.model.tablename} row ${JSON.stringify(this.pkValue())} not found on reload`,
+        `${this.model.tablename} row ${canonicalText(this.pkValue())} not found on reload`,
       );
     }
     this.data = fresh as InferModel<C>;
+    this.remember();
     return this;
   }
 }
@@ -163,7 +240,8 @@ export function activeRecord<C extends ModelClass>(
   primaryKeysOf(model);
   return {
     wrap: (row) => new ActiveRecord(model, session, row),
-    create: (data) => new ActiveRecord(model, session, data as unknown as InferModel<C>),
+    create: (data) =>
+      new ActiveRecord(model, session, data as unknown as InferModel<C>, false),
     async get(id) {
       const filter = primaryKeyFilter(model, id) as WhereInput<InferModel<C>>;
       const row = await session.execute(select(model).where(filter)).first();

@@ -30,7 +30,7 @@ const u = users.create({ id: 1, name: "Ana", age: 30 });
 await u.save();          // INSERT; u.data agora tem a linha completa (RETURNING)
 
 // Atualizar
-await u.update({ age: 31 });   // UPDATE ... WHERE id = 1; merge em u.data
+await u.update({ age: 31 });   // UPDATE ... WHERE id = 1; o que foi gravado entra em u.data
 
 // Recarregar do banco
 await u.reload();        // re-fetch por PK; lança se sumiu
@@ -50,6 +50,21 @@ u.data.age;    // number
 
 Nada de proxy mágico: você lê/escreve `.data` e os métodos persistem. Isso mantém
 a linha honesta com o resto da lib (o mesmo shape que um `select` devolve).
+
+## `update()` traz de volta o que o banco gravou
+
+`update(patch)` espera o `UPDATE` terminar e só então mexe em `.data` — com os valores
+**armazenados** (via `RETURNING`), não com o patch que você passou:
+
+```ts
+await u.update({ age: sql.raw("age + 1") });
+u.data.age;        // 32 — o resultado, não a expressão
+u.data.updatedAt;  // o valor novo, se a coluna tem .onUpdate()
+```
+
+As outras colunas de `.data` ficam como estão, inclusive o que você editou e ainda não
+salvou. Se o banco recusar a escrita, a promise rejeita e `.data` não muda. Se a linha
+não existe mais, `update()` lança, igual ao `reload()`.
 
 ## O manager
 
@@ -72,6 +87,13 @@ if (found) await found.update({ age: 40 });
 Só as colunas **presentes** em `.data` são sobrescritas — uma coluna ausente não
 vira `null` nem apaga um default do banco.
 
+!!! info "`updatedAt` não volta no tempo"
+
+    Uma coluna com `.onUpdate()` (o `updatedAt` do `withTimestamps`) que ainda tem o
+    valor com que a linha foi carregada fica **fora** da sobrescrita: esse valor não foi
+    escolha sua, e regravá-lo desfaria a atualização da coluna. Se você atribuir outro
+    valor a ela em `.data`, ele é gravado.
+
 ## Quando usar
 
 - **Use** quando o fluxo é centrado em uma entidade carregada (editar → salvar).
@@ -82,4 +104,5 @@ vira `null` nem apaga um default do banco.
 
 - `activeRecord(Model, session)` → `create`/`wrap`/`get`.
 - `ActiveRecord`: `save` (upsert), `update`, `delete`, `reload`; campos em `.data`.
+- Depois de `save`/`update`, `.data` tem o que o banco armazenou.
 - Camada opt-in — o retorno plano default não muda.
