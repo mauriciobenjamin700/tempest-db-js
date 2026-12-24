@@ -543,9 +543,26 @@ export class SyncResult<Row> {
   }
 }
 
-/** Asynchronous result view (terminals return Promises). */
-export class AsyncResult<Row> {
+/**
+ * Asynchronous result view (terminals return Promises).
+ *
+ * The statement is already running when this object exists; every method reads the
+ * same outcome, so calling two of them does not run it twice. Awaiting the object
+ * itself waits for the statement and gives the {@link SyncResult}, which is what a
+ * write nobody reads the result of needs: without it, `await session.execute(…)`
+ * would neither wait for the statement nor report its failure.
+ */
+export class AsyncResult<Row> implements PromiseLike<SyncResult<Row>> {
   constructor(private readonly inner: Promise<SyncResult<Row>>) {}
+
+  /** Wait for the statement; what `await` calls. */
+  // biome-ignore lint/suspicious/noThenProperty: being awaitable is the point.
+  then<Done = SyncResult<Row>, Failed = never>(
+    onFulfilled?: ((result: SyncResult<Row>) => Done | PromiseLike<Done>) | null,
+    onRejected?: ((reason: unknown) => Failed | PromiseLike<Failed>) | null,
+  ): Promise<Done | Failed> {
+    return this.inner.then(onFulfilled, onRejected);
+  }
 
   async all(): Promise<Row[]> {
     return (await this.inner).all();

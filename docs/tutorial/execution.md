@@ -77,6 +77,24 @@ linhas de volta pros tipos nativos (bigint, `Date`, boolean, JSON):
 O tipo já vem do builder — `session.execute(select(User)).all()` é `UserRow[]` sem
 anotação.
 
+Numa escrita cujo resultado não interessa, `await` direto basta: espera a instrução
+terminar e lança se ela falhar.
+
+```ts
+await session.execute(insert(User).values({ name: "Ana" }));
+```
+
+!!! tip "O `await` devolve o resultado já buscado"
+
+    `await session.execute(query)` é um `SyncResult`, com os mesmos terminais, sem
+    `Promise`. A query roda **uma** vez, não importa quantos terminais você chame:
+
+    ```ts
+    const result = await session.execute(select(User).limit(20));
+    result.all();   // UserRow[]
+    result.first(); // UserRow | null
+    ```
+
 ## Passo 3 — O guard de mutação na execução
 
 Lembra do guard tipado do `update`/`del`? Ele vale **na borda de execução**:
@@ -84,8 +102,8 @@ Lembra do guard tipado do `update`/`del`? Ele vale **na borda de execução**:
 `.unguarded()`):
 
 ```ts
-session.execute(update(User).set({ age: 31 }).where({ id: 1 })); // ✅
-// session.execute(update(User).set({ age: 0 }));  // ❌ erro de compilação
+await session.execute(update(User).set({ age: 31 }).where({ id: 1 })); // ✅
+// await session.execute(update(User).set({ age: 0 }));  // ❌ erro de compilação
 ```
 
 ## Passo 4 — Transações

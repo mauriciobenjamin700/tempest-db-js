@@ -78,6 +78,24 @@ const sync   = createSyncEngine("sqlite://:memory:");               // sync, SQL
 The type already comes from the builder — `session.execute(select(User)).all()` is
 `UserRow[]` without any annotation.
 
+For a write whose result you do not need, a plain `await` is enough: it waits for the
+statement to finish and throws if it fails.
+
+```ts
+await session.execute(insert(User).values({ name: "Ana" }));
+```
+
+!!! tip "`await` gives you the fetched result"
+
+    `await session.execute(query)` is a `SyncResult`, with the same terminals and no
+    `Promise`. The query runs **once**, however many terminals you call:
+
+    ```ts
+    const result = await session.execute(select(User).limit(20));
+    result.all();   // UserRow[]
+    result.first(); // UserRow | null
+    ```
+
 ## Step 3 — The mutation guard at execution
 
 Remember the typed guard on `update`/`del`? It holds **at the execution edge**:
@@ -85,8 +103,8 @@ Remember the typed guard on `update`/`del`? It holds **at the execution edge**:
 `.unguarded()`):
 
 ```ts
-session.execute(update(User).set({ age: 31 }).where({ id: 1 })); // ✅
-// session.execute(update(User).set({ age: 0 }));  // ❌ compile error
+await session.execute(update(User).set({ age: 31 }).where({ id: 1 })); // ✅
+// await session.execute(update(User).set({ age: 0 }));  // ❌ compile error
 ```
 
 ## Step 4 — Transactions
