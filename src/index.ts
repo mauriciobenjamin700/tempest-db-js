@@ -107,7 +107,7 @@ export interface ColumnType {
 /**
  * A portable default expression. The token is dialect-neutral; the renderer
  * (Phase 4/6) maps it to the right SQL per database — e.g. `"now"` becomes
- * `CURRENT_TIMESTAMP` on SQLite and `now()` on PostgreSQL. Use `{ raw }` as an
+ * a `strftime(...)` on SQLite and `now()` on PostgreSQL. Use `{ raw }` as an
  * escape hatch for a verbatim SQL fragment, or `{ parts }` for a parameterized
  * fragment built by the `sql.expr` tagged template (one bound parameter per gap
  * between consecutive parts).
@@ -199,9 +199,9 @@ export function isSqlExpression(value: unknown): value is SqlExpression {
  * `.default(sql.now())` and `.set({ updatedAt: sql.now() })` both work.
  */
 export const sql = {
-  /** Current timestamp at insert (`CURRENT_TIMESTAMP` / `now()`). */
+  /** The current instant, in the form the database stores a `Date`. */
   now: (): SqlExpression => expression("now"),
-  /** Current date. */
+  /** The current day, in the form the database stores a `date`. */
   currentDate: (): SqlExpression => expression("current_date"),
   /** Current time. */
   currentTime: (): SqlExpression => expression("current_time"),

@@ -163,7 +163,7 @@ troca e remove o identity, e o `tempest-db check` aponta quando o banco difere d
 ### Defaults portáveis (`sql`)
 
 Além de valores constantes, `.default()` aceita **expressões portáveis** do namespace
-`sql` — o dialeto renderiza a SQL certa (`CURRENT_TIMESTAMP` no SQLite, `now()` no
+`sql` — o dialeto renderiza a SQL certa (`strftime(...)` no SQLite, `now()` no
 Postgres). É o equivalente do `func.now()`/`server_default` do SQLAlchemy.
 
 ```ts

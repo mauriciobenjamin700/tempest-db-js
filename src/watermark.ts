@@ -26,6 +26,7 @@ import {
   select,
   val,
 } from "./index.js";
+import { dateTexts } from "./sqlite-instant.js";
 
 let activityModel: ModelClass | null = null;
 
@@ -85,11 +86,11 @@ export async function readWatermark(session: AsyncSession): Promise<Date> {
 /**
  * The condition for "this instant is after that one".
  *
- * SQLite compares text, and a table whose default is `CURRENT_TIMESTAMP` holds
- * `2026-01-31 10:00:00`, which sorts before `2026-01-31T00:00:00.000Z` and has no
- * milliseconds. Those rows are matched by a range of their own, from the start of the
- * second: one of them may come back twice, and none is missed. The bound both ranges
- * share stands on its own, so an index on the column can seek to it.
+ * On SQLite a row whose default is `CURRENT_TIMESTAMP` holds no milliseconds, so the
+ * second it was written in is all that is known of it. A plain `gt` takes it for the
+ * start of that second; here it is matched from the start of the second: one of those
+ * rows may come back twice, and none is missed. The bound both ranges share stands on
+ * its own, so an index on the column can seek to it.
  *
  * @param name The column, by property name.
  * @param since The instant.
@@ -104,10 +105,10 @@ export function changedAfter<Row>(
   const on = (condition: Record<string, unknown>): WhereInput<Row> =>
     ({ [name]: condition }) as WhereInput<Row>;
   if (dialect !== "sqlite") return on({ gt: since });
-  const [day, time] = since.toISOString().split("T") as [string, string];
+  const { clock, dayStart } = dateTexts(since);
   const text = (value: string): Expression => cast(val(value), "text");
   return and<Row>(
-    on({ gte: text(`${day} ${time.slice(0, 8)}`) }),
-    or<Row>(on({ gt: since }), on({ lt: text(`${day}T`) })),
+    on({ gte: text(clock) }),
+    or<Row>(on({ gt: text(since.toISOString()) }), on({ lt: text(dayStart) })),
   );
 }

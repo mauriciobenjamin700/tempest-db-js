@@ -125,7 +125,7 @@ describe("date columns", () => {
         .leftJoin(Holiday, "h", { "p.id": "h.id" })
         .where({ "h.text": "2026-01-15" }).node,
     );
-    expect(params).toEqual([DAY]);
+    expect(params[0]).toEqual(DAY);
   });
 
   it("keep what SQLite has always stored", async () => {

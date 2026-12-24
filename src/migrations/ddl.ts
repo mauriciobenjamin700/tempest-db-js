@@ -173,7 +173,7 @@ export function renderDefault(
         "sql.expr`...` binds parameters and cannot be rendered as a DEFAULT — use sql.raw().",
       );
     }
-    const rendered = renderPortableToken(expr, dialect);
+    const rendered = renderPortableToken(expr, dialect, type?.kind);
     // SQLite only accepts a function call in a DEFAULT clause when it is
     // parenthesized; a bare keyword like CURRENT_TIMESTAMP must not be.
     return dialect === "sqlite" && rendered.includes("(") ? `(${rendered})` : rendered;

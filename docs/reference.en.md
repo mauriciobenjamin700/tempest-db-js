@@ -80,8 +80,8 @@ Server-side expressions, rendered per dialect (à la SQLAlchemy's `func`):
 
 | Function | Render | Use |
 | --- | --- | --- |
-| `sql.now()` | `CURRENT_TIMESTAMP` / `now()` | `created_at`/`updated_at` |
-| `sql.currentDate()` | `CURRENT_DATE` | creation date |
+| `sql.now()` | `now()` / `strftime(...)` / `CURRENT_TIMESTAMP` | `created_at`/`updated_at` |
+| `sql.currentDate()` | `CURRENT_DATE` / `strftime(...)` | creation date |
 | `sql.currentTime()` | `CURRENT_TIME` | time |
 | `sql.uuidv4()` | `gen_random_uuid()` / fallback | UUID PK |
 | `sql.raw(expr)` | verbatim | escape hatch |

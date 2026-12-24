@@ -5,8 +5,8 @@ last updated — but setting that by hand on every `insert`/`update` is easy to 
 easy to get wrong.
 
 **Solution:** let the **database** fill it in, with portable defaults (`sql.now()`) and
-`onUpdate(...)`. tempest-db-js renders the right SQL per dialect (`CURRENT_TIMESTAMP`
-on SQLite, `now()` on PostgreSQL).
+`onUpdate(...)`. tempest-db-js renders the right SQL per dialect (`strftime(...)` on
+SQLite, `now()` on PostgreSQL).
 
 ## The theory in one sentence
 
@@ -81,6 +81,26 @@ console.log(fresh.updatedAt > fresh.createdAt); // true — updatedAt advanced o
     `SET TIME ZONE` in a session that writes these columns. Also, the hour repeated at the end of daylight saving time is ambiguous, and
     changing the server's `TimeZone` changes what the old rows mean.
     `column.datetime({ timezone: true })` (`TIMESTAMPTZ`) has neither problem.
+
+!!! info "On SQLite, a date is a text"
+
+    SQLite has no type for a date and time: the column holds the text
+    `2026-01-31T10:00:00.000Z`, and `sql.now()` writes in that same format.
+    `sql.currentDate()` writes the day the way a `date` column holds it,
+    `2026-01-31T00:00:00.000Z`.
+
+    A table created outside the package often has `DEFAULT CURRENT_TIMESTAMP`, which
+    writes `2026-01-31 10:00:00`, in UTC. The package reads that text as UTC, and a filter
+    (`eq`, `gt`, `in`, `between`…) on the column gets the rows of both formats right,
+    still using the index. What the database does with the text on its own stays wrong
+    within one day: `orderBy`, `min`/`max`, a comparison between two columns and raw SQL.
+    If the table mixes both formats, convert the old rows and change the default:
+
+    ```sql
+    UPDATE articles
+    SET "createdAt" = strftime('%Y-%m-%dT%H:%M:%fZ', "createdAt")
+    WHERE "createdAt" NOT LIKE '%T%';
+    ```
 
 ## Useful variations
 

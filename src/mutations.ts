@@ -20,6 +20,7 @@ import {
   toCondNode,
 } from "./conditions.js";
 import {
+  type Column,
   type ColumnCodec,
   type InferInsert,
   type InferModel,
@@ -31,6 +32,7 @@ import {
   columnsOf,
   defaultAsWriteValue,
   isSqlExpression,
+  sql,
 } from "./index.js";
 import { type RowQuery, type RowSource, alignProjection } from "./projection.js";
 import type { WhereInput } from "./query.js";
@@ -119,8 +121,28 @@ function assertWritableValues(
 }
 
 /**
+ * The expression to write to a column.
+ *
+ * `now()` in a `date` column is a day. The databases with a type for it drop the time;
+ * SQLite would keep it, and no comparison with a day would find the row.
+ *
+ * @param column The column.
+ * @param value The expression as written.
+ * @returns The expression that gives what the column stores.
+ */
+function expressionFor(
+  column: Column<unknown> | undefined,
+  value: SqlExpression,
+): SqlExpression {
+  const isDay = column?.type.kind === "date" && value.expression === "now";
+  return isDay ? sql.currentDate() : value;
+}
+
+/**
  * Convert a row's values into what the database stores, for the columns that
  * declare a custom type.
+ *
+ * A SQL expression is not a domain value: it is rendered, not converted.
  *
  * Done here, in the builder, because this is the last place with the model in
  * hand: the dialect binds values without knowing which column they came from.
@@ -139,9 +161,8 @@ function encodeWriteValues(
   for (const [key, codec] of Object.entries(codecs)) {
     if (!(key in out)) continue;
     const value = out[key];
-    // A SQL expression is not a domain value — it is rendered, not converted.
-    if (isSqlExpression(value) || isExpression(value)) continue;
-    out[key] = codec.toDb(value);
+    if (isSqlExpression(value)) out[key] = expressionFor(columnsOf(model)[key], value);
+    else if (!isExpression(value)) out[key] = codec.toDb(value);
   }
   return out;
 }
@@ -539,8 +560,8 @@ function withOnUpdateValues(
   for (const [name, col] of Object.entries(columnsOf(model))) {
     if (col.onUpdateValue === null || name in merged) continue;
     const value = defaultAsWriteValue(col.onUpdateValue);
-    const mark = isSqlExpression(value) ? null : markerFor(col.type);
-    merged[name] = mark ? mark(value) : value;
+    if (isSqlExpression(value)) merged[name] = expressionFor(col, value);
+    else merged[name] = markerFor(col.type)?.(value) ?? value;
   }
   return merged;
 }

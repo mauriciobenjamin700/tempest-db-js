@@ -26,6 +26,7 @@ import {
   columnsOf,
 } from "./index.js";
 import { formatNumeric, toInteger } from "./numbers.js";
+import { readInstant } from "./sqlite-instant.js";
 
 /** Raised when `fromDict` input fails validation against the model. */
 export class ValidationError extends Error {
@@ -272,26 +273,31 @@ type Decoder = (value: unknown) => unknown;
  * single indirect call instead of a switch.
  *
  * @param type The column type.
- * @param jsonAsText Whether the driver hands JSON over as text. One that parses it
- *   leaves nothing to do, and parsing again would read the string `"123"` as a number.
+ * @param asText Whether the database has no type for JSON nor for an instant, and
+ *   hands both over as text. Parsing JSON a driver already parsed would read the
+ *   string `"123"` as a number.
  */
-function decoderFor(type: ColumnType, jsonAsText: boolean): Decoder | null {
+function decoderFor(type: ColumnType, asText: boolean): Decoder | null {
   switch (type.kind) {
     case "bigint":
       return (v) => (v == null ? null : typeof v === "bigint" ? v : BigInt(v as string));
     case "date":
     case "datetime":
     case "timestamp":
-      return (v) => (v == null ? null : v instanceof Date ? v : new Date(v as string));
+      return (v) => {
+        if (v == null) return null;
+        if (v instanceof Date) return v;
+        return asText && typeof v === "string" ? readInstant(v) : new Date(v as string);
+      };
     case "blob":
       return (v) =>
         v == null ? null : v instanceof Uint8Array ? v : fromBase64(v as string);
     case "json":
-      if (!jsonAsText) return null;
+      if (!asText) return null;
       return (v) => (v == null ? null : typeof v === "string" ? parseJsonText(v) : v);
     case "array": {
       const element = type.meta.element;
-      const inner = element ? decoderFor(element, jsonAsText) : null;
+      const inner = element ? decoderFor(element, asText) : null;
       if (!inner) return null;
       return (v) => (v == null ? null : Array.isArray(v) ? v.map(inner) : v);
     }
@@ -322,7 +328,7 @@ interface RowMapper {
   readonly decoders: Map<string, Decoder>;
 }
 
-/** Memoized per-model row mappers, for drivers that parse JSON and for the others. */
+/** Memoized per-model row mappers, for databases that type every value and for SQLite. */
 const parsedMappers = new WeakMap<ModelClass, RowMapper>();
 const textMappers = new WeakMap<ModelClass, RowMapper>();
 
@@ -331,12 +337,12 @@ const textMappers = new WeakMap<ModelClass, RowMapper>();
  * because that is what the driver hands back — a model that renames its columns
  * still lands in property space after one lookup.
  *
- * postgres.js and mysql2 parse a JSON column; SQLite has no such type, and returns
- * the text.
+ * postgres.js and mysql2 parse a JSON column and an instant; SQLite has neither type,
+ * and returns the text.
  */
 function mapperFor(model: ModelClass, dialect: Dialect): RowMapper {
-  const jsonAsText = dialect === "sqlite";
-  const cache = jsonAsText ? textMappers : parsedMappers;
+  const asText = dialect === "sqlite";
+  const cache = asText ? textMappers : parsedMappers;
   const cached = cache.get(model);
   if (cached) return cached;
   const props = columnPropsOf(model);
@@ -345,7 +351,7 @@ function mapperFor(model: ModelClass, dialect: Dialect): RowMapper {
     : null;
   const decoders = new Map<string, Decoder>();
   for (const [prop, col] of Object.entries(columnsOf(model))) {
-    const decoder = decoderFor(col.type, jsonAsText);
+    const decoder = decoderFor(col.type, asText);
     const codec = col.codec;
     if (codec) {
       // The codec runs **after** the base decoding, so a custom type over

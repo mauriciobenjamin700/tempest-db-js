@@ -39,11 +39,13 @@ import {
   type AggregateTerm,
   type LockClause,
   OPERATORS,
+  type Operator,
   type SelectNode,
   isSubquery,
 } from "./query.js";
 import { escapeLike } from "./search.js";
 import type { SetNode, SetOperator } from "./setops.js";
+import { instantTexts, orderInstant, sameInstant } from "./sqlite-instant.js";
 import type { Dialect } from "./url.js";
 
 /** A compiled, parameterized statement ready to hand to a driver. */
@@ -97,6 +99,8 @@ interface LeftSide {
   render(): string;
   /** Convert an operand of an operator into what the left side holds. */
   encode(value: unknown, operator: string): unknown;
+  /** Whether it is a column, read as stored, and not computed. */
+  readonly stored: boolean;
   /** How to name it in an error. */
   readonly subject: string;
 }
@@ -147,6 +151,45 @@ function storedOperand(left: LeftSide, op: string, operand: unknown): unknown {
   const stored = operand === undefined ? undefined : left.encode(operand, op);
   assertOperand(left.subject, stored);
   return stored;
+}
+
+/** An operand in stored representation; a fragment stands for itself. */
+function operandValue(left: LeftSide, op: string, operand: unknown): unknown {
+  return isSqlExpression(operand) ? operand : storedOperand(left, op, operand);
+}
+
+/** The symbols of the operators that order. */
+const ORDERINGS = { gt: ">", gte: ">=", lt: "<", lte: "<=" } as const;
+
+/** A comparison of two expressions. */
+type CompareNode = Extract<CondNode, { kind: "compare" }>;
+
+/** What an operator becomes when its sides change places. */
+const SWAPPED: Readonly<Record<string, Operator>> = {
+  eq: "eq",
+  ne: "ne",
+  ieq: "ieq",
+  gt: "lt",
+  gte: "lte",
+  lt: "gt",
+  lte: "gte",
+  overlaps: "overlaps",
+  contains: "containedBy",
+  containedBy: "contains",
+};
+
+/**
+ * Put the column of a comparison on the left, when a bare value was written there.
+ *
+ * The left side is what says how the value beside it is stored, so `val(x).lt(col)`
+ * and `col.gt(x)` have to be the same comparison.
+ */
+function columnFirst(node: CompareNode): CompareNode {
+  const { left, op, right } = node;
+  const swapped = SWAPPED[op];
+  const isSwap = left.kind === "value" && right.kind === "column";
+  if (!isSwap || !swapped || isRendered(left.value)) return node;
+  return { kind: "compare", left: right, op: swapped, right: left };
 }
 
 /**
@@ -361,6 +404,9 @@ export abstract class BaseDialect {
 
   /** Render the n-th (1-based) placeholder. */
   protected abstract placeholder(index: number): string;
+
+  /** Whether a column holds an instant as text, which has more than one form. */
+  protected readonly textInstants: boolean = false;
 
   /**
    * Render a `LIKE`, with `\` escaping a wildcard in the pattern.
@@ -1303,6 +1349,7 @@ export abstract class BaseDialect {
           const left: LeftSide = {
             render: () => scope.id(key),
             encode: (operand, op) => scope.encode(key, operand, op),
+            stored: true,
             subject: JSON.stringify(key),
           };
           const operators = isOperatorObject(value) ? value : { eq: value };
@@ -1331,41 +1378,18 @@ export abstract class BaseDialect {
       case "fullText":
         return this.compileFullText(node, params, scope);
       case "compare": {
-        const { left, right } = node;
+        const { left, op, right } = columnFirst(node);
+        const stored = left.kind === "column";
         const side: LeftSide = {
-          render: () => this.renderCompared(left, node.op, right, params, scope),
-          encode: (operand, op) =>
-            left.kind === "column" ? scope.encode(left.name, operand, op) : operand,
-          subject: left.kind === "column" ? JSON.stringify(left.name) : "An expression",
+          render: () => this.renderExpr(left, params, scope),
+          encode: (operand) => (stored ? scope.encode(left.name, operand, op) : operand),
+          stored,
+          subject: stored ? JSON.stringify(left.name) : "An expression",
         };
         const operand = right.kind === "value" ? right.value : expressionFromNode(right);
-        return this.compileOperator(side, node.op, operand, params, scope);
+        return this.compileOperator(side, op, operand, params, scope);
       }
     }
-  }
-
-  /**
-   * Render the left side of a comparison.
-   *
-   * @param left The left side.
-   * @param op The operator.
-   * @param right The right side. When it is a column and the left one a bare value,
-   *   the value is converted like an operand of that column.
-   * @param params The parameter collector.
-   * @param scope Resolves the columns they mention.
-   * @returns The SQL text.
-   */
-  private renderCompared(
-    left: ExprNode,
-    op: string,
-    right: ExprNode,
-    params: Params,
-    scope: ColumnScope,
-  ): string {
-    if (left.kind !== "value" || right.kind !== "column" || isRendered(left.value)) {
-      return this.renderExpr(left, params, scope);
-    }
-    return this.bindOperand(scope.encode(right.name, left.value, op), params, scope);
   }
 
   /**
@@ -1676,6 +1700,7 @@ export abstract class BaseDialect {
     scope: ColumnScope,
   ): string {
     const operand = unwrapValue(written);
+    const forms = this.hasInstantForms(left, params);
     if (isExpression(operand) && VALUE_ONLY_OPERATORS.has(op)) {
       throw new Error(`The "${op}" operator takes a value operand, not an expression.`);
     }
@@ -1685,9 +1710,15 @@ export abstract class BaseDialect {
         return this.compileIn(left, operand, params, scope, op === "notIn");
       case "between": {
         const [lo, hi] = this.operandList(left, op, operand);
+        const from = operandValue(left, op, lo);
+        const to = operandValue(left, op, hi);
+        if (forms && (instantTexts(from) || instantTexts(to))) {
+          const start = this.compileOperator(left, "gte", lo, params, scope);
+          return `${start} AND ${this.compileOperator(left, "lte", hi, params, scope)}`;
+        }
         const id = left.render();
-        const from = this.renderOperand(left, op, lo, params, scope);
-        return `${id} BETWEEN ${from} AND ${this.renderOperand(left, op, hi, params, scope)}`;
+        const lowest = this.bindOperand(from, params, scope);
+        return `${id} BETWEEN ${lowest} AND ${this.bindOperand(to, params, scope)}`;
       }
       case "isNull":
         assertOperand(left.subject, operand);
@@ -1707,25 +1738,26 @@ export abstract class BaseDialect {
     const right = (): string => this.bindOperand(value, params, scope);
     switch (op) {
       case "eq":
-        return value === null
-          ? `${left.render()} IS NULL`
-          : `${left.render()} = ${right()}`;
-      case "ne":
-        return value === null
-          ? `${left.render()} IS NOT NULL`
-          : `${left.render()} <> ${right()}`;
+      case "ne": {
+        const negate = op === "ne";
+        if (value === null) return `${left.render()} IS ${negate ? "NOT NULL" : "NULL"}`;
+        if (forms && sameInstant(value).length > 1) {
+          return this.compileIn(left, [operand], params, scope, negate);
+        }
+        return `${left.render()} ${negate ? "<>" : "="} ${right()}`;
+      }
       case "ieq":
         return value === null
           ? `${left.render()} IS NULL`
           : `lower(${left.render()}) = lower(${right()})`;
       case "gt":
-        return `${left.render()} > ${right()}`;
       case "gte":
-        return `${left.render()} >= ${right()}`;
       case "lt":
-        return `${left.render()} < ${right()}`;
-      case "lte":
-        return `${left.render()} <= ${right()}`;
+      case "lte": {
+        const put = (part: unknown): string => this.renderValue(part, params, scope);
+        const ordered = forms ? orderInstant(op, value, left.render, put) : null;
+        return ordered ?? `${left.render()} ${ORDERINGS[op]} ${right()}`;
+      }
       case "like":
         return this.like(left.render(), right());
       case "ilike":
@@ -1739,16 +1771,14 @@ export abstract class BaseDialect {
     }
   }
 
-  /** Render an operand: a fragment inline, a value converted for the left side. */
-  private renderOperand(
-    left: LeftSide,
-    op: string,
-    operand: unknown,
-    params: Params,
-    scope: ColumnScope,
-  ): string {
-    const value = isSqlExpression(operand) ? operand : storedOperand(left, op, operand);
-    return this.bindOperand(value, params, scope);
+  /**
+   * Whether the left side may hold one instant as different texts.
+   *
+   * A predicate written into the schema is left as it was written: a partial index is
+   * found by the text of its condition.
+   */
+  private hasInstantForms(left: LeftSide, params: Params): boolean {
+    return this.textInstants && left.stored && !(params instanceof LiteralParams);
   }
 
   /** Render an operand that is already converted for the left side. */
@@ -1821,8 +1851,11 @@ export abstract class BaseDialect {
     const values = this.operandList(left, op, operand);
     if (values.length === 0) return negate ? ALWAYS_TRUE : ALWAYS_FALSE;
     const id = left.render();
+    const forms = this.hasInstantForms(left, params);
     const list = values
-      .map((value) => this.renderOperand(left, op, value, params, scope))
+      .map((value) => operandValue(left, op, value))
+      .flatMap((value) => (forms ? sameInstant(value) : [value]))
+      .map((value) => this.bindOperand(value, params, scope))
       .join(", ");
     return `${id} ${keyword} (${list})`;
   }
@@ -1831,6 +1864,8 @@ export abstract class BaseDialect {
 /** SQLite dialect: `?` placeholders; `ILIKE` falls back to `LIKE` (ASCII-insensitive). */
 export class SqliteDialect extends BaseDialect {
   readonly name = "sqlite" as const;
+
+  protected override readonly textInstants: boolean = true;
 
   /**
    * SQLite has no arrays, so the ordered values travel through a JSON one.

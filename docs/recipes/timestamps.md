@@ -5,8 +5,8 @@ atualizada pela última vez — mas setar isso na mão em todo `insert`/`update`
 esquecer e fácil de errar.
 
 **Solução:** deixe o **banco** preencher, com defaults portáveis (`sql.now()`) e
-`onUpdate(...)`. O tempest-db-js renderiza a SQL certa por dialeto (`CURRENT_TIMESTAMP`
-no SQLite, `now()` no PostgreSQL).
+`onUpdate(...)`. O tempest-db-js renderiza a SQL certa por dialeto (`strftime(...)` no
+SQLite, `now()` no PostgreSQL).
 
 ## A teoria em uma frase
 
@@ -82,6 +82,26 @@ console.log(fresh.updatedAt > fresh.createdAt); // true — updatedAt avançou s
     repetida no fim do horário de verão é ambígua, e mudar o `TimeZone` do servidor muda o
     significado das linhas antigas. `column.datetime({ timezone: true })` (`TIMESTAMPTZ`)
     não tem nenhum dos dois problemas.
+
+!!! info "No SQLite, uma data é um texto"
+
+    O SQLite não tem tipo para data e hora: a coluna guarda o texto
+    `2026-01-31T10:00:00.000Z`, e `sql.now()` grava nesse mesmo formato.
+    `sql.currentDate()` grava o dia como uma coluna `date` o guarda,
+    `2026-01-31T00:00:00.000Z`.
+
+    Uma tabela criada fora do pacote costuma ter `DEFAULT CURRENT_TIMESTAMP`, que grava
+    `2026-01-31 10:00:00`, em UTC. O pacote lê esse texto como UTC, e um filtro
+    (`eq`, `gt`, `in`, `between`…) sobre a coluna acerta as linhas dos dois formatos,
+    ainda usando o índice. O que o banco faz sozinho com o texto continua errado dentro
+    do mesmo dia: `orderBy`, `min`/`max`, comparação entre duas colunas e SQL cru. Se a
+    tabela mistura os dois formatos, converta as linhas antigas e troque o default:
+
+    ```sql
+    UPDATE articles
+    SET "createdAt" = strftime('%Y-%m-%dT%H:%M:%fZ', "createdAt")
+    WHERE "createdAt" NOT LIKE '%T%';
+    ```
 
 ## Variações úteis
 
