@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -276,4 +276,26 @@ it("counts a write whose text mentions RETURNING on node:sqlite", () => {
   driver.execute("CREATE TABLE t (a TEXT)", []);
   expect(driver.execute("INSERT INTO t VALUES ('returning')", []).changes).toBe(1);
   driver.close();
+});
+
+describe.each(["node:sqlite", "better-sqlite3"])("?mode=ro (%s)", (driver) => {
+  const dir = mkdtempSync(join(tmpdir(), "tdbjs-readonly-"));
+  const path = join(dir, "app.db");
+
+  afterAll(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("opens the file read-only, and never one with that name", () => {
+    expect(() => createSyncEngine(`sqlite:///${path}?mode=ro`, { driver })).toThrow();
+    const writer = createSyncEngine(`sqlite:///${path}`, { driver });
+    writer.session().raw("CREATE TABLE t (a INTEGER)");
+    writer.session().raw("INSERT INTO t VALUES (1)");
+    writer.close();
+
+    using reader = createSyncEngine(`sqlite:///${path}?mode=ro`, { driver });
+    expect(reader.session().raw("SELECT a FROM t").all()).toEqual([{ a: 1 }]);
+    expect(() => reader.session().raw("INSERT INTO t VALUES (2)")).toThrow(/readonly/);
+    expect(readdirSync(dir)).toEqual(["app.db"]);
+  });
 });

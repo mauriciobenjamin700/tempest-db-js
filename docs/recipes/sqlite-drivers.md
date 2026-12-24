@@ -91,6 +91,11 @@ using reader = createSyncEngine("sqlite:///app.db", {
 1. Opção do `better-sqlite3`. No `node:sqlite` a mesma ideia se escreve
    `{ readOnly: true }` — nomes diferentes, porque é a API do driver, não a nossa.
 
+Para abrir só para leitura, a URL serve nos dois drivers: `sqlite:///app.db?mode=ro`. O
+arquivo precisa existir. `mode=rwc` é o padrão, e qualquer outra opção (`mode=rw`,
+`cache=shared`) lança `InvalidDatabaseUrl` em vez de ser ignorada. Um `?` que faz parte do
+nome do arquivo se escreve `%3F`.
+
 ## Pragmas de conexão
 
 Pragma do SQLite é **por conexão**, não por arquivo — então ele mora no engine, não

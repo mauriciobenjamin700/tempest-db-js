@@ -2092,10 +2092,21 @@ function openSqliteDriver(
   options?: EngineOptions,
 ): SyncDriver {
   const path = parsed.database ?? ":memory:";
+  const readOnly: boolean = parsed.options.mode === "ro";
   const driver =
     resolveSqliteDriver(parsed, options) === "better-sqlite3"
-      ? BetterSqliteDriver.open(path, options?.driverOptions)
-      : NodeSqliteDriver.open(path, options?.driverOptions);
+      ? BetterSqliteDriver.open(
+          path,
+          readOnly
+            ? { ...options?.driverOptions, readonly: true }
+            : options?.driverOptions,
+        )
+      : NodeSqliteDriver.open(
+          path,
+          readOnly
+            ? { ...options?.driverOptions, readOnly: true }
+            : options?.driverOptions,
+        );
   try {
     applySqlitePragmas(driver, options?.sqlite, path);
   } catch (error) {

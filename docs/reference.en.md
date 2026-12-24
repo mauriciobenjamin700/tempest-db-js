@@ -308,6 +308,7 @@ parseDatabaseUrl("postgresql://app:secret@localhost:5432/mydb");
 //   password: "secret", database: "mydb", driver: null, options: {}, raw: "..." }
 
 parseDatabaseUrl("sqlite:///app.db");      // { dialect: "sqlite", database: "app.db", ... }
+parseDatabaseUrl("sqlite:///app.db?mode=ro"); // + options: { mode: "ro" } → opened read-only
 detectDialect("sqlite://:memory:");        // "sqlite"
 ```
 
@@ -316,7 +317,7 @@ detectDialect("sqlite://:memory:");        // "sqlite"
 | `parseDatabaseUrl(url)` | `ParsedDatabaseUrl` (dialect + connection parts). |
 | `detectDialect(url)` | Just the `Dialect` (`"sqlite" \| "postgresql"`). |
 | `ParsedDatabaseUrl` | The result type. |
-| `InvalidDatabaseUrl` | Error thrown on a URL with no scheme or an unknown dialect. |
+| `InvalidDatabaseUrl` | Error thrown on a URL with no scheme, an unknown dialect, or an option SQLite would ignore. The message shows the URL with `***` in place of the password. |
 
 ## Serialization
 
