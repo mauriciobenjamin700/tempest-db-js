@@ -20,6 +20,7 @@ import {
   type InferModel,
   type ModelClass,
   type NameMap,
+  columnNamesOf,
   columnPropsOf,
   columnsOf,
 } from "./index.js";
@@ -308,6 +309,53 @@ function mapperFor(model: ModelClass): RowMapper {
   const mapper: RowMapper = { props, decoders };
   mapperCache.set(model, mapper);
   return mapper;
+}
+
+/** What an aggregate says about its own result, for {@link coerceAggregateRow}. */
+export interface AggregateShape {
+  readonly fn: string;
+  readonly column: unknown;
+  readonly alias: string;
+}
+
+/**
+ * Coerce a row of an aggregate query.
+ *
+ * An alias is not a column, so {@link coerceRow} would leave it as the driver sent
+ * it — and drivers disagree: PostgreSQL answers `COUNT(*)`, `SUM` and `AVG` with a
+ * string (they are `bigint` and `numeric` there), SQLite with a number. Both are
+ * brought to the type the builder declares: `count`/`sum`/`avg` to `number`, and
+ * `min`/`max`/`firstOf` over a column to that column's type.
+ *
+ * @param model The source model.
+ * @param aggregates The aggregates the query projects.
+ * @param raw The raw row returned by the driver.
+ * @returns The row with native-typed values.
+ */
+export function coerceAggregateRow(
+  model: ModelClass,
+  aggregates: readonly AggregateShape[],
+  raw: Record<string, unknown>,
+): Record<string, unknown> {
+  const { decoders } = mapperFor(model);
+  const names = columnNamesOf(model);
+  const grouped: Record<string, unknown> = { ...raw };
+  const computed: Record<string, unknown> = {};
+  for (const { fn, column, alias } of aggregates) {
+    const value = raw[alias];
+    delete grouped[alias];
+    if (value === null || value === undefined) {
+      computed[alias] = null;
+    } else if (fn === "count" || fn === "sum" || fn === "avg") {
+      computed[alias] = Number(value);
+    } else if (typeof column === "string") {
+      const decode = decoders.get(names?.[column] ?? column);
+      computed[alias] = decode ? decode(value) : value;
+    } else {
+      computed[alias] = value;
+    }
+  }
+  return { ...coerceRow(model, grouped), ...computed };
 }
 
 /**

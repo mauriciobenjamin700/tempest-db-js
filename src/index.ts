@@ -30,6 +30,21 @@ interface ColumnFlags {
   readonly unique: boolean;
 }
 
+/**
+ * How a database-generated column treats a value the caller supplies: `"always"`
+ * refuses it, `"byDefault"` accepts it.
+ */
+export type IdentityMode = "always" | "byDefault";
+
+/** Options for {@link Column.identity}. */
+export interface IdentityOptions {
+  /**
+   * Refuse explicit values (`GENERATED ALWAYS`). Defaults to `false`, which lets a
+   * restore or a data migration bring its own numbers.
+   */
+  readonly always?: boolean;
+}
+
 const DEFAULT_FLAGS: ColumnFlags = {
   primaryKey: false,
   notNull: false,
@@ -314,6 +329,8 @@ class Column<T, F extends ColumnFlags = ColumnFlags> {
     readonly dbName: string | null = null,
     /** Conversion to and from the stored representation, or `null` for none. */
     readonly codec: ColumnCodec | null = null,
+    /** How the database numbers this column, or `null` when it does not. */
+    readonly identityMode: IdentityMode | null = null,
   ) {}
 
   /** Clone this column with one facet replaced, carrying every other over. */
@@ -324,6 +341,7 @@ class Column<T, F extends ColumnFlags = ColumnFlags> {
     reference?: ForeignKeyRef | null;
     dbName?: string | null;
     codec?: ColumnCodec | null;
+    identityMode?: IdentityMode | null;
   }): Column<T, F2> {
     return new Column<T, F2>(
       this.type,
@@ -333,6 +351,7 @@ class Column<T, F extends ColumnFlags = ColumnFlags> {
       patch.reference !== undefined ? patch.reference : this.reference,
       patch.dbName !== undefined ? patch.dbName : this.dbName,
       patch.codec !== undefined ? patch.codec : this.codec,
+      patch.identityMode !== undefined ? patch.identityMode : this.identityMode,
     );
   }
 
@@ -396,6 +415,46 @@ class Column<T, F extends ColumnFlags = ColumnFlags> {
   }
 
   /**
+   * Let the database number the column (`GENERATED ... AS IDENTITY`).
+   *
+   * For a sequence that is **not** the primary key: the order rows were stored in,
+   * a human-facing invoice number. A lone integer primary key already numbers
+   * itself on every dialect and needs nothing.
+   *
+   * The column becomes optional on insert and is `NOT NULL`, as identity columns
+   * are in PostgreSQL. SQLite only numbers its rowid, so there the DDL is refused
+   * for any other column rather than created without the numbering.
+   *
+   * @param options Whether an explicit value is refused.
+   * @returns A new column numbered by the database.
+   * @throws Error When the column is not of an integer type, or has a default.
+   *
+   * @example
+   * ```ts
+   * class Message extends Model {
+   *   id = column.uuid().primaryKey();
+   *   seq = column.bigInteger().identity().unique();
+   * }
+   * ```
+   */
+  identity(
+    options?: IdentityOptions,
+  ): Column<T, F & { hasDefault: true; notNull: true }> {
+    if (!["smallint", "integer", "bigint"].includes(this.type.kind)) {
+      throw new Error(
+        `identity() needs an integer column; ${this.type.kind} cannot be numbered by the database.`,
+      );
+    }
+    if (this.defaultValue !== null) {
+      throw new Error("A column takes a default or identity(), not both.");
+    }
+    return this.derive({
+      flags: { ...this.flags, hasDefault: true, notNull: true },
+      identityMode: options?.always ? "always" : "byDefault",
+    });
+  }
+
+  /**
    * Set the insert-time default: a constant value of type `T`, or a portable
    * server-side expression from {@link sql} (e.g. `sql.now()`, `sql.uuidv4()`).
    *
@@ -405,6 +464,9 @@ class Column<T, F extends ColumnFlags = ColumnFlags> {
    *   nowhere to bind parameters; use `sql.raw()` for a verbatim expression.
    */
   default(value: T | DefaultValue): Column<T, F & { hasDefault: true }> {
+    if (this.identityMode !== null) {
+      throw new Error("A column takes a default or identity(), not both.");
+    }
     const resolved: DefaultValue = isDefaultValue(value)
       ? value
       : { kind: "literal", value };
@@ -1163,6 +1225,8 @@ export {
   max,
   min,
   exists,
+  firstOf,
+  type FirstOfOptions,
   isSubquery,
   notExists,
   scalar,
@@ -1350,6 +1414,7 @@ export { type FlushResult, type Tracked, UnitOfWork } from "./unit-of-work.js";
 
 export {
   BaseRepository,
+  type BulkInsertIgnoreOptions,
   type BulkUpsertOptions,
   type ChangesPage,
   type ChangesSinceFilter,

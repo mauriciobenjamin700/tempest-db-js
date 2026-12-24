@@ -76,6 +76,7 @@ export type CastType =
   | "date"
   | "datetime"
   | "timestamp"
+  | "timestamptz"
   | "uuid"
   | "json"
   | "jsonb"

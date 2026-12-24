@@ -24,7 +24,7 @@ import { type ModelClass, columnNamesOf, columnsOf } from "./index.js";
 import type { JoinBuilder, JoinNode } from "./join.js";
 import type { InsertBuilder, InsertNode, UpdateBuilder } from "./mutations.js";
 import { type SelectBuilder, select } from "./query.js";
-import { coerceRow } from "./serialize.js";
+import { type AggregateShape, coerceAggregateRow, coerceRow } from "./serialize.js";
 import type { SetBuilder } from "./setops.js";
 import { UnitOfWork } from "./unit-of-work.js";
 import { type Dialect, type ParsedDatabaseUrl, parseDatabaseUrl } from "./url.js";
@@ -340,7 +340,11 @@ function splitJoinRow(
 
 /** Coerce one raw driver row into the builder's native row shape. */
 function coerceOne(builder: unknown, raw: Record<string, unknown>): unknown {
-  const node = (builder as { node: { kind: string; pick?: string } }).node;
+  const node = (
+    builder as {
+      node: { kind: string; pick?: string; aggregates?: readonly AggregateShape[] };
+    }
+  ).node;
   if (node.kind === "join_select") {
     const b = builder as unknown as JoinRunnable;
     // `pick` asked for one source, flat: coerce it like a single-table row
@@ -352,6 +356,9 @@ function coerceOne(builder: unknown, raw: Record<string, unknown>): unknown {
     return splitJoinRow(b.node, b.sources, raw);
   }
   const b = builder as unknown as SingleBuilder;
+  if (node.aggregates && node.aggregates.length > 0) {
+    return coerceAggregateRow(b.source, node.aggregates, raw);
+  }
   return coerceRow(b.source, raw);
 }
 
@@ -869,6 +876,11 @@ export class AsyncSession {
 
   /** Open `transaction()` blocks on this session; only the outermost commits. */
   private depth = 0;
+
+  /** The database this session talks to, for code that has to adapt to it. */
+  get dialectName(): Dialect {
+    return this.dialect.name;
+  }
 
   /** Log, run, time, and error-wrap one raw statement. */
   private async exec(sql: string, params: readonly unknown[]): Promise<DriverResult> {

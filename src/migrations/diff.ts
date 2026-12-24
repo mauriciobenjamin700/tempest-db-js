@@ -26,6 +26,7 @@ function columnSignature(col: ColumnIR): string {
     default: col.default,
     unique: col.unique,
     references: col.references,
+    identity: col.identity ?? null,
   });
 }
 

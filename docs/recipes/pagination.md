@@ -119,8 +119,34 @@ do {
 
     Ordenar só por `createdAt` com linhas empatadas no mesmo instante faz a fronteira
     da página cair no meio do empate — e aí uma linha sai da paginação sem nunca ter
-    sido lida. A PK é anexada como segunda chave de ordenação, então o par
-    (`orderBy`, chave) é único e a comparação é total. Chave composta entra inteira.
+    sido lida. A PK é anexada como última chave de ordenação, então o conjunto é único e a
+    comparação é total. Chave composta entra inteira. A exceção é quando a ordenação já
+    cita uma coluna `unique().notNull()`: ela desempata sozinha, e a PK fica de fora.
+
+!!! info "`now()` do PostgreSQL tem microssegundos; `Date` tem milissegundos"
+
+    O cursor leva o instante como **texto do próprio banco**, sem passar por `Date`. Sem
+    isso, várias linhas gravadas no mesmo `now()` cairiam antes ou depois da fronteira, e a
+    paginação repetiria a página ou pularia o resto.
+
+### Ordenar por mais de uma coluna
+
+`orderBy` aceita uma lista, da mais significativa para a menos:
+
+```ts
+await messages.cursorPaginate({
+  cursor,
+  limit: 50,
+  orderBy: ["sentAt", "seq"],   // no mesmo segundo, a ordem de gravação decide
+  filters: { room },
+});
+// WHERE "room" = $1 AND "sent_at" <= $2 AND ("sent_at" < $3 OR "seq" < $4)
+// ORDER BY "sent_at" DESC, "seq" DESC
+```
+
+Todas seguem a direção de `ascending`. O limite sozinho na primeira coluna
+(`"sent_at" <= $2`) é o que deixa um índice em `(room, sent_at, seq)` ir direto ao ponto
+da página, em vez de reler tudo que veio antes.
 
 !!! tip "O cursor é opaco — e validado"
 

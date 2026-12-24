@@ -11,6 +11,7 @@ import {
   type AsyncDriver,
   type AsyncEngine,
   BaseRepository,
+  InvalidCursor,
   Model,
   column,
   createEngine,
@@ -70,21 +71,40 @@ describe.skipIf(!url)("PostgreSQL — cursor pagination", () => {
     }
   });
 
-  it("orders by a timestamp column with the primary key as tie-break", async () => {
-    const seen: number[] = [];
-    let cursor: string | null = null;
-    for (let guard = 0; guard < 30; guard++) {
-      const page = await repo.cursorPaginate({
-        cursor,
-        limit: 6,
-        orderBy: "createdAt",
-        ascending: true,
-      });
-      seen.push(...page.items.map((r) => r.id));
-      if (page.nextCursor === null) break;
-      cursor = page.nextCursor;
-    }
-    expect(new Set(seen).size).toBe(25);
+  it.each([true, false])(
+    "walks a tie of now(), finer than a Date, once: ascending=%s",
+    async (ascending) => {
+      const seen: number[] = [];
+      let cursor: string | null = null;
+      for (let guard = 0; guard < 30; guard++) {
+        const page = await repo.cursorPaginate({
+          cursor,
+          limit: 6,
+          orderBy: "createdAt",
+          ascending,
+        });
+        seen.push(...page.items.map((r) => r.id));
+        expect(Object.keys(page.items[0] ?? {}).sort()).toEqual([
+          "bucket",
+          "createdAt",
+          "id",
+          "updatedAt",
+        ]);
+        if (page.nextCursor === null) break;
+        cursor = page.nextCursor;
+      }
+      expect(seen).toHaveLength(25);
+      expect(new Set(seen).size).toBe(25);
+    },
+  );
+
+  it("refuses a cursor whose instant is not one", async () => {
+    const forged = Buffer.from(
+      JSON.stringify({ v: 1, k: { createdAt: "not a date", id: 1 } }),
+    ).toString("base64url");
+    await expect(
+      repo.cursorPaginate({ cursor: forged, orderBy: "createdAt" }),
+    ).rejects.toThrow(InvalidCursor);
   });
 
   it("keeps the boundary stable when a row is inserted mid-walk", async () => {

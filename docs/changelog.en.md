@@ -3,6 +3,62 @@
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project adopts [Semantic Versioning](https://semver.org/).
 
+## [0.10.0] — 2026-12-24
+
+What a messaging gateway had to write by hand on top of the package, brought into it, and
+the defects found on the way.
+
+### Security
+
+- **`TenantScopedRepository.bulkUpsert` overwrote another tenant's row.** A conflict with
+  somebody else's row ran the `DO UPDATE` on it, content and tenant. Every row is now stamped
+  with the repository's tenant, a row of another tenant **throws**, and a conflict with
+  somebody else's row leaves it untouched (it is absent from the result). Anyone calling
+  `bulkUpsert` on a scoped repository should upgrade.
+
+### Added
+
+- **`firstOf(column, { orderBy })`** — a column's value in each group's first row: every
+  author's **current** name, which `max("name")` does not answer. PostgreSQL and SQLite
+  3.44+.
+- **`.filter(condition)` on any aggregate** — `COUNT(*) FILTER (WHERE ...)`, for several
+  counts in a single read of the table. PostgreSQL and SQLite.
+- **`min`/`max` typed by the column** — `max("createdAt")` is `Date | null`, in the type and
+  in the value. Over an expression it stays `number | null`.
+- **`cursorPaginate` by several columns** — `orderBy: ["sentAt", "seq"]`. The primary key
+  stays out when the ordering already has a `unique().notNull()` column.
+- **`repo.bulkInsertIgnore(rows, { conflictColumns })`** — a batch insert that skips what is
+  already stored, split at the driver's parameter limit and atomic.
+- **`column.bigInteger().identity({ always? })`** — a column numbered by the database outside
+  the primary key, with DDL, `ALTER` and drift detection on PostgreSQL.
+- **A composed filter in every repository method** — `and`/`or`/`not`/`col(...)` where only
+  the object form fitted.
+- **`cast(x, "timestamptz")`** and **`session.dialectName`**.
+
+### Changed
+
+- **The cursor predicate bounds the first column on its own** (`a <= v AND (a < v OR ...)`),
+  which lets an index seek to the page. The rows are the same, and a cursor issued by 0.9
+  stays valid.
+
+### Fixed
+
+- **`cursorPaginate` and `changesSince` lost or repeated rows on PostgreSQL** when ordered by
+  an instant written by `now()`: the database keeps microseconds and the cursor went through
+  a `Date`, which keeps milliseconds. The cursor now carries the database's text.
+- **A tampered cursor threw a `TypeError` or a `SyntaxError`** when it had no keys or carried a
+  value its column cannot hold. It is always an `InvalidCursor` now.
+- **`count`, `sum` and `avg` came back as a string on PostgreSQL** (`"2"`), although typed
+  `number`.
+- **`bulkUpsert` failed on a model with mapped column names** (`naming = "snake_case"` or
+  `.name()`): `sql.excluded("writtenAt")` came out as `excluded."writtenAt"`. The same went
+  for `col(...)` inside `set()`, and in an upsert's patch `col(...)` became a parameter.
+- **`onConflictDoUpdate(..., { updateWhere })` failed on PostgreSQL** with `column reference
+  is ambiguous`: the column is now qualified by its table.
+- **`repo.count()` read every primary key into memory** to count them. It is a `COUNT(*)` now.
+- **Swapped parameters on SQLite** when the projection and a CTE both had parameters in the
+  same query.
+
 ## [0.9.1] — 2026-09-05
 
 A packaging fix found while validating the published 0.9.0 artifact.

@@ -72,6 +72,7 @@ Chainable modifiers (return a new `Column` with the flag applied):
 | `.notNull()` | Makes the inferred type non-nullable. |
 | `.default(value)` | Default on insert (a `T` value or an `sql` expression); marks it optional on insert. |
 | `.onUpdate(value)` | Reapplied on every UPDATE (e.g. `updated_at`). |
+| `.identity({ always? })` | The database numbers the column (`GENERATED ... AS IDENTITY`); implies `notNull`, optional on insert. PostgreSQL. |
 
 ### `sql` — portable defaults
 
@@ -404,10 +405,11 @@ Database identified by URL; execution **async by default**, sync optional for SQ
 | `TenantScopedRepository(Model, session, { column, id })` | Injects the tenant into every read and stamps every write; another tenant throws. |
 | `repo.existsExcluding(filters, key)` | Uniqueness on an update, ignoring the row itself. |
 | `repo.bulkUpsert(rows, opts)` | Batch `ON CONFLICT`, with `sql.excluded()` in the `SET`. |
+| `repo.bulkInsertIgnore(rows, opts)` | Batch `ON CONFLICT DO NOTHING`, split at the parameter limit; returns how many went in. |
 | `repo.softDelete(key)` / `repo.restore(key)` | Require `deletedAt` (mixin); throw without it. |
 | `repo.deleteBatch(keys)` | `DELETE ... IN (...)`; a composite PK throws. |
 | `repo.changesSince(filter)` | Delta sync: a page plus `serverTime` as the watermark. |
-| `repo.cursorPaginate(filter)` | A cursor page: `{ items, nextCursor }`, no `COUNT(*)`, primary key as tie-break. `InvalidCursor` on a bad cursor. |
+| `repo.cursorPaginate(filter)` | A cursor page: `{ items, nextCursor }`, no `COUNT(*)`, primary key as tie-break; `orderBy` takes one column or several. `InvalidCursor` on a bad cursor. |
 | `select(...).compute({ alias: expr })` | Projects an expression by alias, **without grouping** — where windows live. |
 | `over(fn, { partitionBy, orderBy, frame })` | `rowNumber`/`rank`/`denseRank`/`lag`/`lead`/`firstValue`/`lastValue` and aggregates. |
 | `cte(name, Model, body)` / `cteRecursive(name, Model, self => body)` | `WITH` / `WITH RECURSIVE`; `.model` works wherever a model does. |
@@ -419,7 +421,9 @@ Database identified by URL; execution **async by default**, sync optional for SQ
 | `insert(M).fromSelect(cols, query)` | `INSERT ... SELECT` — the rows never pass through the process. |
 | `update(M).from(Other, alias)` / `del(M).using(Other, alias)` | Writes that read another table; explicit error where the dialect lacks it. |
 | `caseWhen(branches, else?)` / `cast(expr, type)` | `CASE WHEN ... END` and `CAST(x AS type)`; the type is portable and mapped per dialect. |
-| `sum/avg/min/max(column \| expression)` | Aggregation over an expression — what makes `SUM(CASE WHEN ...)` possible. |
+| `sum/avg/min/max(column \| expression)` | Aggregation over an expression — what makes `SUM(CASE WHEN ...)` possible. `min`/`max` of a column have its type. |
+| `count().filter(cond)` | `COUNT(*) FILTER (WHERE ...)`, on any aggregate; MySQL throws. |
+| `firstOf(column, { orderBy })` | The column's value in the group's first row; PostgreSQL and SQLite 3.44+. |
 | `parseIntegrityError(error, Model?)` | Driver error → `{ violation, constraint, table, columns, detail }`, or `null`. |
 | `contains(cols, term, opts?)` / `{ iContains }` | Case-insensitive **escaped** substring, portable. |
 | `fullText(cols, term, opts?)` / `fullTextRank(...)` | Full text on PostgreSQL; falls back to `contains` elsewhere. |

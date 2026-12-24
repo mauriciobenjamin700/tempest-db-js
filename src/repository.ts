@@ -10,13 +10,17 @@
 import type { AsyncSession } from "./engine.js";
 import {
   type Column,
-  type Condition,
+  type Dialect,
+  type Expression,
   type InferInsert,
   type InferModel,
   type ModelClass,
+  type WhereArg,
   type WhereInput,
   and,
+  cast,
   columnsOf,
+  count as countRows,
   decodeColumnValue,
   del,
   encodeColumnValue,
@@ -28,6 +32,7 @@ import {
   select,
   sql,
   update,
+  val,
 } from "./index.js";
 import { type RepositorySignal, emitSignal, hasHandlers } from "./signals.js";
 
@@ -37,7 +42,7 @@ export interface PaginationFilter<Row> {
   readonly pageSize?: number;
   readonly orderBy?: keyof Row & string;
   readonly ascending?: boolean;
-  readonly filters?: WhereInput<Row>;
+  readonly filters?: WhereArg<Row>;
 }
 
 /** A page of results plus metadata (mirrors `BasePaginationSchema`). */
@@ -63,12 +68,15 @@ export interface CursorPaginationFilter<Row> {
   readonly cursor?: string | null;
   /** Maximum rows to return (default 20). */
   readonly limit?: number;
-  /** Column to sort by. Defaults to the first primary-key column. */
-  readonly orderBy?: keyof Row & string;
+  /**
+   * Column to sort by, or several, most significant first. Defaults to the primary
+   * key. They all sort in the direction `ascending` gives.
+   */
+  readonly orderBy?: (keyof Row & string) | readonly (keyof Row & string)[];
   /** Sort ascending. Defaults to `false`, so the newest rows come first. */
   readonly ascending?: boolean;
   /** Domain filters, applied to every page. */
-  readonly filters?: WhereInput<Row>;
+  readonly filters?: WhereArg<Row>;
 }
 
 /** One cursor-paginated page. */
@@ -93,7 +101,34 @@ interface CursorPayload {
   readonly k: Record<string, unknown>;
 }
 
-/** Encode the ordering-key values of a row into an opaque cursor. */
+/** Prefix of the result aliases carrying an instant as the database spells it. */
+const EXACT_PREFIX = "__cursor_";
+
+/**
+ * Whether a cursor has to carry this column as the database's own text.
+ *
+ * PostgreSQL stores microseconds and `now()` fills them in, while a `Date` holds
+ * milliseconds: a boundary that went through a `Date` lands before or after its own
+ * row, and the walk repeats that page or skips the rest of the tie. The other
+ * dialects write what a `Date` can hold.
+ *
+ * @param column The ordering column.
+ * @param dialect The database being read.
+ * @returns True for a PostgreSQL instant.
+ */
+function needsExactText(column: Column<unknown>, dialect: Dialect): boolean {
+  const { kind } = column.type;
+  return dialect === "postgresql" && (kind === "timestamp" || kind === "datetime");
+}
+
+/**
+ * Encode the ordering-key values of a row into an opaque cursor.
+ *
+ * @param columns The model's columns, for per-column encoding.
+ * @param keys The ordering keys this page is using.
+ * @param row The last row of the page, with the exact text of the keys that need it.
+ * @returns The cursor.
+ */
 function encodeCursor(
   columns: Record<string, Column<unknown>>,
   keys: readonly string[],
@@ -101,10 +136,42 @@ function encodeCursor(
 ): string {
   const k: Record<string, unknown> = {};
   for (const key of keys) {
-    k[key] = encodeColumnValue(columns[key] as Column<unknown>, row[key]);
+    const exact = row[`${EXACT_PREFIX}${key}`];
+    k[key] =
+      exact === undefined
+        ? encodeColumnValue(columns[key] as Column<unknown>, row[key])
+        : exact;
   }
   const payload: CursorPayload = { v: 1, k };
   return Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
+}
+
+/**
+ * Read one key of a cursor back into its column's type.
+ *
+ * @param key The property name, for the error.
+ * @param column The ordering column.
+ * @param raw What the cursor carries.
+ * @returns The value.
+ * @throws InvalidCursor When the value is not one the column can hold.
+ */
+function decodeKey(key: string, column: Column<unknown>, raw: unknown): unknown {
+  const reason = `${JSON.stringify(key)} is not a value of its column`;
+  const structured =
+    column.codec !== null || column.type.kind === "json" || column.type.kind === "array";
+  if (raw !== null && typeof raw === "object" && !structured) {
+    throw new InvalidCursor(reason);
+  }
+  let value: unknown;
+  try {
+    value = decodeColumnValue(column, raw);
+  } catch {
+    throw new InvalidCursor(reason);
+  }
+  if (value instanceof Date && Number.isNaN(value.getTime())) {
+    throw new InvalidCursor(reason);
+  }
+  return value;
 }
 
 /**
@@ -113,7 +180,9 @@ function encodeCursor(
  * @param columns The model's columns, for per-column decoding.
  * @param keys The ordering keys this page is using.
  * @param cursor The opaque cursor.
- * @returns The key values, coerced to their column types.
+ * @param dialect The database being read.
+ * @returns The key values, coerced to their column types. An instant that needs its
+ *   exact text comes back as an expression casting that text in the database.
  * @throws InvalidCursor When the cursor is malformed, of another version, or was
  *   produced for a different ordering.
  */
@@ -121,6 +190,7 @@ function decodeCursor(
   columns: Record<string, Column<unknown>>,
   keys: readonly string[],
   cursor: string,
+  dialect: Dialect,
 ): Record<string, unknown> {
   let payload: CursorPayload;
   try {
@@ -131,6 +201,9 @@ function decodeCursor(
   if (payload === null || typeof payload !== "object" || payload.v !== 1) {
     throw new InvalidCursor("unknown cursor version");
   }
+  if (payload.k === null || typeof payload.k !== "object") {
+    throw new InvalidCursor("it carries no ordering keys");
+  }
   const values: Record<string, unknown> = {};
   for (const key of keys) {
     if (!(key in payload.k)) {
@@ -138,7 +211,19 @@ function decodeCursor(
         `it does not carry ${JSON.stringify(key)} — the ordering changed between pages`,
       );
     }
-    values[key] = decodeColumnValue(columns[key] as Column<unknown>, payload.k[key]);
+    const column = columns[key] as Column<unknown>;
+    const raw = payload.k[key];
+    if (raw === null || !needsExactText(column, dialect)) {
+      values[key] = decodeKey(key, column, raw);
+      continue;
+    }
+    if (typeof raw !== "string" || Number.isNaN(Date.parse(raw))) {
+      throw new InvalidCursor(`${JSON.stringify(key)} is not an instant`);
+    }
+    values[key] = cast(
+      cast(val(raw), "text"),
+      column.type.meta?.withTimezone === true ? "timestamptz" : "timestamp",
+    );
   }
   return values;
 }
@@ -146,10 +231,14 @@ function decodeCursor(
 /**
  * The `where` fragment for "strictly after the row this cursor points at".
  *
- * Written as the expanded comparison (`a > v OR (a = v AND b > w)`) rather than a
- * row-value comparison (`(a, b) > (v, w)`): PostgreSQL supports the tuple form,
- * SQLite's support varies by version, and the expanded form compiles the same
- * everywhere.
+ * Written as `a <= v AND (a < v OR rest)`, the same rows as the shorter
+ * `a < v OR (a = v AND rest)`. The difference is the bound standing on its own: an
+ * index on the ordering columns can seek to it, where the shorter form is a filter
+ * over every row of the pages already read. A row-value comparison
+ * (`(a, b) < (v, w)`) would do too, but SQLite's support for it varies by version.
+ *
+ * A null has nothing to compare against, so a key holding one keeps the
+ * equality form.
  *
  * @param keys The ordering keys, most significant first.
  * @param values The key values of the last row of the previous page.
@@ -160,16 +249,19 @@ function afterCursor<Row>(
   keys: readonly string[],
   values: Record<string, unknown>,
   ascending: boolean,
-): WhereInput<Row> {
-  const op = ascending ? "gt" : "lt";
-  const build = (index: number): WhereInput<Row> => {
+): WhereArg<Row> {
+  const [strictly, orEqual] = ascending ? ["gt", "gte"] : ["lt", "lte"];
+  const build = (index: number): WhereArg<Row> => {
     const key = keys[index] as string;
-    const strict = { [key]: { [op]: values[key] } } as WhereInput<Row>;
-    if (index === keys.length - 1) return strict;
-    return or<Row>(
-      strict,
-      and<Row>({ [key]: values[key] } as WhereInput<Row>, build(index + 1)),
-    ) as unknown as WhereInput<Row>;
+    const value = values[key];
+    const beyond = { [key]: { [strictly as string]: value } } as WhereInput<Row>;
+    if (index === keys.length - 1) return beyond;
+    const rest = build(index + 1);
+    if (value === null || value === undefined) {
+      return or<Row>(beyond, and<Row>({ [key]: null } as WhereInput<Row>, rest));
+    }
+    const bound = { [key]: { [orEqual as string]: value } } as WhereInput<Row>;
+    return and<Row>(bound, or<Row>(beyond, rest));
   };
   return build(0);
 }
@@ -186,7 +278,7 @@ export interface ChangesSinceFilter<Row> {
   /** Maximum rows per page (default 50). */
   readonly limit?: number;
   /** Domain filters, applied to every page. */
-  readonly filters?: WhereInput<Row>;
+  readonly filters?: WhereArg<Row>;
 }
 
 /** One page of changes, plus the watermark to persist for the next pull. */
@@ -211,6 +303,30 @@ export interface BulkUpsertOptions<Row> {
    * incoming rows except the conflict target is written.
    */
   readonly update?: readonly (keyof Row & string)[];
+}
+
+/** Options for {@link BaseRepository.bulkInsertIgnore}. */
+export interface BulkInsertIgnoreOptions<Row> {
+  /** The columns forming the conflict target (a unique constraint or index). */
+  readonly conflictColumns: readonly (keyof Row & string)[];
+}
+
+/**
+ * Most parameters one statement may bind.
+ *
+ * SQLite's default since 3.32, and below PostgreSQL's 65535, so one number is safe
+ * on both.
+ */
+const MAX_BOUND_PARAMETERS = 32_766;
+
+/**
+ * Every column named by at least one row of a batch.
+ *
+ * @param rows The rows being written.
+ * @returns The property names, in the order they first appear.
+ */
+function columnsWritten(rows: readonly object[]): string[] {
+  return [...new Set(rows.flatMap((row) => Object.keys(row)))];
 }
 
 /** Raised by single-record lookups (`getById`) when nothing matches (404). */
@@ -247,8 +363,8 @@ export class BaseRepository<C extends ModelClass> {
    * @returns The filters actually sent to the database.
    */
   protected scopeFilters(
-    filters?: WhereInput<InferModel<C>>,
-  ): WhereInput<InferModel<C>> | undefined {
+    filters?: WhereArg<InferModel<C>>,
+  ): WhereArg<InferModel<C>> | undefined {
     return filters;
   }
 
@@ -266,14 +382,14 @@ export class BaseRepository<C extends ModelClass> {
   }
 
   /** All rows matching `filters` (or everything). Empty list when none match. */
-  async list(input?: WhereInput<InferModel<C>>): Promise<InferModel<C>[]> {
+  async list(input?: WhereArg<InferModel<C>>): Promise<InferModel<C>[]> {
     const filters = this.scopeFilters(input);
     const query = filters ? select(this.model).where(filters) : select(this.model);
     return this.session.execute(query).all();
   }
 
   /** The first row matching `filters`, or `null`. */
-  async first(input?: WhereInput<InferModel<C>>): Promise<InferModel<C> | null> {
+  async first(input?: WhereArg<InferModel<C>>): Promise<InferModel<C> | null> {
     const filters = this.scopeFilters(input);
     const query = filters ? select(this.model).where(filters) : select(this.model);
     return this.session.execute(query).first();
@@ -290,8 +406,8 @@ export class BaseRepository<C extends ModelClass> {
    */
   async getByIdOrNull(id: unknown): Promise<InferModel<C> | null> {
     const filter = this.scopeFilters(
-      primaryKeyFilter(this.model, id) as WhereInput<InferModel<C>>,
-    ) as WhereInput<InferModel<C>>;
+      primaryKeyFilter(this.model, id) as WhereArg<InferModel<C>>,
+    ) as WhereArg<InferModel<C>>;
     return this.session.execute(select(this.model).where(filter)).first();
   }
 
@@ -304,25 +420,34 @@ export class BaseRepository<C extends ModelClass> {
    */
   async getById(id: unknown): Promise<InferModel<C>> {
     const filter = this.scopeFilters(
-      primaryKeyFilter(this.model, id) as WhereInput<InferModel<C>>,
-    ) as WhereInput<InferModel<C>>;
+      primaryKeyFilter(this.model, id) as WhereArg<InferModel<C>>,
+    ) as WhereArg<InferModel<C>>;
     const row = await this.session.execute(select(this.model).where(filter)).first();
     if (row === null) throw new RecordNotFound(this.model.tablename, filter);
     return row;
   }
 
   /** Whether any row matches `filters`. */
-  async exists(filters: WhereInput<InferModel<C>>): Promise<boolean> {
+  async exists(filters: WhereArg<InferModel<C>>): Promise<boolean> {
     return (await this.first(filters)) !== null;
   }
 
-  /** How many rows match `filters` (or the whole table). */
-  async count(input?: WhereInput<InferModel<C>>): Promise<number> {
+  /**
+   * How many rows match `filters` (or the whole table).
+   *
+   * Counted by the database (`COUNT(*)`), so the cost in this process does not grow
+   * with the table.
+   *
+   * @param input Which rows to count.
+   * @returns The number of rows.
+   */
+  async count(input?: WhereArg<InferModel<C>>): Promise<number> {
     const filters = this.scopeFilters(input);
-    const query = filters
-      ? select(this.model, [this.pks[0] as keyof InferModel<C> & string]).where(filters)
-      : select(this.model, [this.pks[0] as keyof InferModel<C> & string]);
-    return (await this.session.execute(query).all()).length;
+    const query = filters ? select(this.model).where(filters) : select(this.model);
+    const { total } = await this.session
+      .execute(query.aggregate([], { total: countRows() }))
+      .one();
+    return total;
   }
 
   /**
@@ -358,18 +483,12 @@ export class BaseRepository<C extends ModelClass> {
    */
   async createMany(data: readonly InferInsert<C>[]): Promise<InferModel<C>[]> {
     if (data.length === 0) return [];
-    const scoped = data.map((row) =>
-      this.scopeWrite(row as unknown as Record<string, unknown>),
-    );
+    const scoped = this.scopeRows(data);
     for (const row of scoped) {
       await this.fire("preSave", row as unknown as InferModel<C>, true);
     }
     const rows = await this.session
-      .execute(
-        insert(this.model)
-          .values(scoped as unknown as InferInsert<C>[])
-          .returning(),
-      )
+      .execute(insert(this.model).values(scoped).returning())
       .all();
     for (const row of rows) await this.fire("postSave", row, true);
     return rows;
@@ -387,10 +506,10 @@ export class BaseRepository<C extends ModelClass> {
    * @returns The number of rows affected.
    */
   async update(
-    input: WhereInput<InferModel<C>>,
+    input: WhereArg<InferModel<C>>,
     set: Partial<InferModel<C>>,
   ): Promise<number> {
-    const filters = this.scopeFilters(input) as WhereInput<InferModel<C>>;
+    const filters = this.scopeFilters(input) as WhereArg<InferModel<C>>;
     const listening =
       hasHandlers(this.model, "preSave") || hasHandlers(this.model, "postSave");
     const before = listening ? await this.list(filters) : [];
@@ -414,8 +533,8 @@ export class BaseRepository<C extends ModelClass> {
    * @param filters Which rows to delete.
    * @returns The number of rows affected.
    */
-  async delete(input: WhereInput<InferModel<C>>): Promise<number> {
-    const filters = this.scopeFilters(input) as WhereInput<InferModel<C>>;
+  async delete(input: WhereArg<InferModel<C>>): Promise<number> {
+    const filters = this.scopeFilters(input) as WhereArg<InferModel<C>>;
     const listening =
       hasHandlers(this.model, "preDelete") || hasHandlers(this.model, "postDelete");
     const doomed = listening ? await this.list(filters) : [];
@@ -485,8 +604,10 @@ export class BaseRepository<C extends ModelClass> {
    * the two reasons to reach for this instead of {@link paginate} on a large table.
    * The trade-off is losing random access: there is no "page 7".
    *
-   * The primary key is always appended as a tie-break, so rows sharing an
-   * `orderBy` value cannot be skipped or repeated across pages.
+   * The primary key is appended as a tie-break, so rows sharing an `orderBy` value
+   * cannot be skipped or repeated across pages. It is left out when the ordering
+   * already names a `unique().notNull()` column, which breaks every tie by itself
+   * and lets an index on just the ordering columns answer the page.
    *
    * @param filter Cursor, page size, ordering and filters.
    * @returns The page and the next cursor (`null` on the last page).
@@ -499,30 +620,19 @@ export class BaseRepository<C extends ModelClass> {
     const limit = Math.max(1, Math.trunc(filter.limit ?? 20));
     const ascending = filter.ascending === true;
     const columns = columnsOf(this.model);
-    const primary = filter.orderBy ?? (this.pks[0] as keyof InferModel<C> & string);
-    const keys = [primary as string, ...this.pks.filter((k) => k !== primary)];
+    const keys = this.cursorKeys(filter.orderBy);
+    const dialect = this.session.dialectName;
 
-    const parts: WhereInput<InferModel<C>>[] = [];
+    const parts: WhereArg<InferModel<C>>[] = [];
     const scoped = this.scopeFilters(filter.filters);
     if (scoped) parts.push(scoped);
     if (filter.cursor) {
-      parts.push(
-        afterCursor<InferModel<C>>(
-          keys,
-          decodeCursor(columns, keys, filter.cursor),
-          ascending,
-        ),
-      );
+      const values = decodeCursor(columns, keys, filter.cursor, dialect);
+      parts.push(afterCursor(keys, values, ascending));
     }
 
-    let query =
-      parts.length === 0
-        ? select(this.model)
-        : select(this.model).where(
-            parts.length === 1
-              ? (parts[0] as WhereInput<InferModel<C>>)
-              : (and<InferModel<C>>(...parts) as unknown as WhereInput<InferModel<C>>),
-          );
+    let query = select(this.model);
+    if (parts.length > 0) query = query.where(and<InferModel<C>>(...parts));
     for (const key of keys) {
       query = query.orderBy(
         key as keyof InferModel<C> & string,
@@ -530,16 +640,45 @@ export class BaseRepository<C extends ModelClass> {
       );
     }
 
-    const rows = await this.session.execute(query.limit(limit + 1)).all();
-    const items = rows.slice(0, limit);
-    const last = items[items.length - 1];
-    return {
-      items,
-      nextCursor:
-        rows.length > limit && last !== undefined
-          ? encodeCursor(columns, keys, last as Record<string, unknown>)
-          : null,
-    };
+    const exact: Record<string, Expression<unknown>> = {};
+    for (const key of keys) {
+      if (needsExactText(columns[key] as Column<unknown>, dialect)) {
+        exact[`${EXACT_PREFIX}${key}`] = cast(key, "text");
+      }
+    }
+
+    const rows: Record<string, unknown>[] = await this.session
+      .execute(query.limit(limit + 1).compute(exact))
+      .all();
+    const page = rows.slice(0, limit);
+    const last = page[page.length - 1];
+    const nextCursor =
+      rows.length > limit && last !== undefined
+        ? encodeCursor(columns, keys, last)
+        : null;
+    for (const row of page) {
+      for (const alias of Object.keys(exact)) Reflect.deleteProperty(row, alias);
+    }
+    return { items: page as InferModel<C>[], nextCursor };
+  }
+
+  /**
+   * The columns a cursor page is ordered by, tie-break included.
+   *
+   * @param orderBy What the caller asked to sort by.
+   * @returns The property names, most significant first.
+   */
+  private cursorKeys(
+    orderBy: CursorPaginationFilter<InferModel<C>>["orderBy"],
+  ): string[] {
+    const columns = columnsOf(this.model);
+    const asked: readonly string[] =
+      orderBy === undefined ? [] : typeof orderBy === "string" ? [orderBy] : orderBy;
+    const total = asked.some((name) => {
+      const flags = columns[name]?.flags;
+      return flags?.unique === true && flags.notNull;
+    });
+    return [...new Set(total ? asked : [...asked, ...this.pks])];
   }
 
   /**
@@ -553,12 +692,12 @@ export class BaseRepository<C extends ModelClass> {
    * @returns True when a different row matches.
    */
   async existsExcluding(
-    filters: WhereInput<InferModel<C>>,
+    filters: WhereArg<InferModel<C>>,
     key: unknown,
   ): Promise<boolean> {
-    const excluded = primaryKeyFilter(this.model, key) as WhereInput<InferModel<C>>;
+    const excluded = primaryKeyFilter(this.model, key) as WhereArg<InferModel<C>>;
     const condition = and<InferModel<C>>(filters, not<InferModel<C>>(excluded));
-    return (await this.first(condition as unknown as WhereInput<InferModel<C>>)) !== null;
+    return (await this.first(condition)) !== null;
   }
 
   /**
@@ -581,34 +720,29 @@ export class BaseRepository<C extends ModelClass> {
   ): Promise<ChangesPage<InferModel<C>>> {
     this.requireColumn("updatedAt", "changesSince");
     const serverTime = new Date();
-    const clauses: WhereInput<InferModel<C>>[] = [];
+    const clauses: WhereArg<InferModel<C>>[] = [];
     if (filter.filters) clauses.push(filter.filters);
     if (filter.since) {
-      clauses.push({
-        updatedAt: { gt: filter.since },
-      } as unknown as WhereInput<InferModel<C>>);
+      clauses.push({ updatedAt: { gt: filter.since } } as unknown as WhereInput<
+        InferModel<C>
+      >);
     }
     const page = await this.cursorPaginate({
       cursor: filter.cursor ?? null,
       limit: filter.limit ?? 50,
       orderBy: "updatedAt" as keyof InferModel<C> & string,
       ascending: true,
-      ...(clauses.length === 0
-        ? {}
-        : {
-            filters:
-              clauses.length === 1
-                ? (clauses[0] as WhereInput<InferModel<C>>)
-                : (and<InferModel<C>>(...clauses) as unknown as WhereInput<
-                    InferModel<C>
-                  >),
-          }),
+      ...(clauses.length > 0 ? { filters: and<InferModel<C>>(...clauses) } : {}),
     });
     return { ...page, serverTime };
   }
 
   /**
    * Insert many rows, overwriting the ones that conflict — one statement.
+   *
+   * A scoped repository stamps its scope on every row and only overwrites rows
+   * inside it: a conflict with a row of another scope leaves that row alone, and it
+   * is absent from the result.
    *
    * @param rows The rows to write.
    * @param options The conflict target, and optionally which columns to overwrite.
@@ -623,22 +757,81 @@ export class BaseRepository<C extends ModelClass> {
     if (options.conflictColumns.length === 0) {
       throw new Error("bulkUpsert needs at least one conflict column.");
     }
-    const target = new Set<string>(options.conflictColumns as readonly string[]);
-    const columns =
-      options.update ??
-      ([
-        ...new Set(rows.flatMap((row) => Object.keys(row as Record<string, unknown>))),
-      ].filter((name) => !target.has(name)) as (keyof InferModel<C> & string)[]);
+    const scoped = this.scopeRows(rows);
+    const target = new Set<string>(options.conflictColumns);
+    const columns: readonly string[] =
+      options.update ?? columnsWritten(scoped).filter((name) => !target.has(name));
     const patch: Record<string, unknown> = {};
     for (const name of columns) patch[name] = sql.excluded(name);
+    const scope = this.scopeFilters();
     return this.session
       .execute(
         insert(this.model)
-          .values(rows)
-          .onConflictDoUpdate(options.conflictColumns, patch as Partial<InferModel<C>>)
+          .values(scoped)
+          .onConflictDoUpdate(
+            options.conflictColumns,
+            patch as Partial<InferModel<C>>,
+            scope ? { updateWhere: scope } : undefined,
+          )
           .returning(),
       )
       .all();
+  }
+
+  /**
+   * Insert many rows, skipping the ones that conflict with a row already stored.
+   *
+   * The write of an importer or a webhook receiver, where seeing the same row twice
+   * is expected and the first copy wins. Rows are stored in the order given, so a
+   * generated sequence follows it.
+   *
+   * Split into statements small enough for the driver's limit on bound parameters.
+   * More than one statement runs inside a transaction, so the call still stores
+   * everything or nothing. No signal fires: which rows were skipped is only known
+   * to the database.
+   *
+   * @param rows The rows to write.
+   * @param options The conflict target.
+   * @returns How many rows were actually inserted.
+   * @throws Error When no conflict column is given.
+   */
+  async bulkInsertIgnore(
+    rows: readonly InferInsert<C>[],
+    options: BulkInsertIgnoreOptions<InferModel<C>>,
+  ): Promise<number> {
+    if (rows.length === 0) return 0;
+    if (options.conflictColumns.length === 0) {
+      throw new Error("bulkInsertIgnore needs at least one conflict column.");
+    }
+    const scoped = this.scopeRows(rows);
+    const perRow = Math.max(1, columnsWritten(scoped).length);
+    const size = Math.max(1, Math.floor(MAX_BOUND_PARAMETERS / perRow));
+    const write = (session: AsyncSession, chunk: InferInsert<C>[]): Promise<number> =>
+      session
+        .execute(
+          insert(this.model).values(chunk).onConflictDoNothing(options.conflictColumns),
+        )
+        .rowsAffected();
+    if (scoped.length <= size) return write(this.session, scoped);
+    return this.session.transaction(async (tx) => {
+      let inserted = 0;
+      for (let start = 0; start < scoped.length; start += size) {
+        inserted += await write(tx, scoped.slice(start, start + size));
+      }
+      return inserted;
+    });
+  }
+
+  /**
+   * Stamp the repository's scope on every row of a batch.
+   *
+   * @param rows The caller's rows.
+   * @returns The rows actually written.
+   */
+  private scopeRows(rows: readonly InferInsert<C>[]): InferInsert<C>[] {
+    return rows.map(
+      (row) => this.scopeWrite(row as Record<string, unknown>) as InferInsert<C>,
+    );
   }
 
   /**
@@ -651,7 +844,7 @@ export class BaseRepository<C extends ModelClass> {
    */
   async softDelete(key: unknown): Promise<InferModel<C>> {
     this.requireColumn("deletedAt", "softDelete");
-    const filter = primaryKeyFilter(this.model, key) as WhereInput<InferModel<C>>;
+    const filter = primaryKeyFilter(this.model, key) as WhereArg<InferModel<C>>;
     const affected = await this.update(filter, {
       deletedAt: sql.now(),
     } as unknown as Partial<InferModel<C>>);
@@ -669,7 +862,7 @@ export class BaseRepository<C extends ModelClass> {
    */
   async restore(key: unknown): Promise<InferModel<C>> {
     this.requireColumn("deletedAt", "restore");
-    const filter = primaryKeyFilter(this.model, key) as WhereInput<InferModel<C>>;
+    const filter = primaryKeyFilter(this.model, key) as WhereArg<InferModel<C>>;
     const affected = await this.update(filter, {
       deletedAt: null,
     } as unknown as Partial<InferModel<C>>);
@@ -697,7 +890,7 @@ export class BaseRepository<C extends ModelClass> {
     const values = keys.map(
       (key) => (primaryKeyFilter(this.model, key) as Record<string, unknown>)[pk],
     );
-    return this.delete({ [pk]: { in: values } } as WhereInput<InferModel<C>>);
+    return this.delete({ [pk]: { in: values } } as WhereArg<InferModel<C>>);
   }
 
   /**

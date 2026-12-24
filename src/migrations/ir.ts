@@ -13,6 +13,7 @@ import {
   type DefaultValue,
   type FkAction,
   type ForeignKeyRef,
+  type IdentityMode,
   type ModelClass,
   columnNamesOf,
   columnsOf,
@@ -32,6 +33,11 @@ export interface ColumnIR {
   readonly unique: boolean;
   /** A column-level foreign-key reference, or `null` for none. */
   readonly references: ForeignKeyRef | null;
+  /**
+   * How the database numbers the column. Absent when it does not, and in the
+   * migrations written before the field existed.
+   */
+  readonly identity?: IdentityMode | undefined;
 }
 
 /** A (composite) `UNIQUE` table constraint in the IR. */
@@ -183,6 +189,7 @@ export function reflectTable(model: ModelClass): TableIR {
       default: col.defaultValue,
       unique: col.flags.unique,
       references: col.reference,
+      ...(col.identityMode ? { identity: col.identityMode } : {}),
     };
     if (isPk) primaryKey.push(name);
   }

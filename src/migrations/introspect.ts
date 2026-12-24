@@ -609,7 +609,7 @@ export async function introspectPostgres(driver: AsyncDriver): Promise<SchemaIR>
   for (const row of tablesResult.rows) {
     const tableName = String(row.table_name);
     const colsResult = await driver.execute(
-      "SELECT column_name, data_type, udt_name, is_nullable FROM information_schema.columns WHERE table_name = $1",
+      "SELECT column_name, data_type, udt_name, is_nullable, column_default, identity_generation FROM information_schema.columns WHERE table_schema = 'public' AND table_name = $1",
       [tableName],
     );
     const pkResult = await driver.execute(
@@ -632,6 +632,7 @@ export async function introspectPostgres(driver: AsyncDriver): Promise<SchemaIR>
         default: null,
         unique: false,
         references: null,
+        ...pgIdentity(col.identity_generation, col.column_default),
       };
       if (isPk) primaryKey.push(name);
     }
@@ -646,6 +647,27 @@ export async function introspectPostgres(driver: AsyncDriver): Promise<SchemaIR>
     };
   }
   return { tables };
+}
+
+/**
+ * How PostgreSQL numbers a column, from `information_schema`.
+ *
+ * A `SERIAL` column is not an identity to the catalog — it is a default calling
+ * `nextval` — but it numbers rows the same way, so it reads as `"byDefault"`.
+ *
+ * @param generation The `identity_generation` value.
+ * @param columnDefault The `column_default` value.
+ * @returns The IR field, or an empty object when the database does not number it.
+ */
+function pgIdentity(
+  generation: unknown,
+  columnDefault: unknown,
+): Pick<ColumnIR, "identity"> {
+  if (generation === "ALWAYS") return { identity: "always" };
+  if (generation === "BY DEFAULT") return { identity: "byDefault" };
+  return String(columnDefault ?? "").startsWith("nextval(")
+    ? { identity: "byDefault" }
+    : {};
 }
 
 /** Read a table's foreign keys from `pg_constraint` (best-effort, no CI). */
@@ -779,6 +801,11 @@ export async function checkDriftPostgres(
       }
       if (expectedCol.notNull !== actualCol.notNull) {
         issues.push(`column "${tableName}.${colName}" nullability differs`);
+      }
+      if (expectedCol.identity && expectedCol.identity !== actualCol.identity) {
+        issues.push(
+          `column "${tableName}.${colName}" identity differs: model ${expectedCol.identity}, db ${actualCol.identity ?? "none"}`,
+        );
       }
     }
     for (const colName of Object.keys(actualTable.columns)) {

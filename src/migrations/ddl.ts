@@ -310,12 +310,32 @@ export function renderDropIndex(table: string, ix: IndexIR, dialect: Dialect): s
 }
 
 /**
+ * Render the `GENERATED ... AS IDENTITY` clause.
+ *
+ * @param col The column, whose `identity` is set.
+ * @param dialect The target dialect.
+ * @returns The clause.
+ * @throws Error On a dialect that cannot number a column that is not its key.
+ *   Creating the column without the numbering would only fail later, on the first
+ *   insert.
+ */
+function renderIdentity(col: ColumnIR, dialect: Dialect): string {
+  if (dialect !== "postgresql") {
+    throw new Error(
+      `${dialect === "sqlite" ? "SQLite" : "MySQL"} only numbers a lone integer primary key; column ${col.name} declares identity().`,
+    );
+  }
+  return `GENERATED ${col.identity === "always" ? "ALWAYS" : "BY DEFAULT"} AS IDENTITY`;
+}
+
+/**
  * Render one column definition: `"name" TYPE [NOT NULL] [DEFAULT x] [UNIQUE]
  * [REFERENCES ...]`.
  */
 export function renderColumnDef(col: ColumnIR, dialect: Dialect): string {
   let sql = `${quoteId(col.name, dialect)} ${renderColumnType(col.type, dialect)}`;
   if (col.notNull) sql += " NOT NULL";
+  if (col.identity) sql += ` ${renderIdentity(col, dialect)}`;
   if (col.default !== null) {
     sql += ` DEFAULT ${renderDefault(col.default, dialect, col.type)}`;
   }
@@ -370,11 +390,14 @@ function renderCreateTable(table: TableIR, dialect: Dialect): string[] {
       }
       return def + columnConstraintSuffix(c, dialect);
     }
-    if (dialect === "postgresql" && isAutoIncrementPk(table, c)) {
+    if (dialect === "postgresql" && isAutoIncrementPk(table, c) && !c.identity) {
       return `${quoteId(c.name, dialect)} ${postgresSerialType(c.type.kind)}${columnConstraintSuffix(c, dialect)}`;
     }
     if (dialect === "mysql" && isAutoIncrementPk(table, c)) {
       return `${quoteId(c.name, dialect)} ${renderColumnType(c.type, dialect)} NOT NULL AUTO_INCREMENT${columnConstraintSuffix(c, dialect)}`;
+    }
+    if (dialect === "sqlite" && isAutoIncrementPk(table, c)) {
+      return renderColumnDef({ ...c, identity: undefined }, dialect);
     }
     return renderColumnDef(c, dialect);
   });
@@ -427,7 +450,7 @@ export function renderOperation(op: Operation, dialect: Dialect): string[] {
         `ALTER TABLE ${quoteId(op.table, dialect)} RENAME COLUMN ${quoteId(op.from, dialect)} TO ${quoteId(op.to, dialect)}`,
       ];
     case "alter_column":
-      return renderAlterColumn(op.table, op.to, dialect);
+      return renderAlterColumn(op.table, op.from, op.to, dialect);
     case "recreate_table":
       return dialect === "sqlite"
         ? renderSqliteRebuild(op.from, op.to)
@@ -531,12 +554,13 @@ function renderSqliteRebuild(from: TableIR, to: TableIR): string[] {
 function renderTableDiff(from: TableIR, to: TableIR, dialect: Dialect): string[] {
   const stmts: string[] = [];
   for (const [name, col] of Object.entries(to.columns)) {
-    if (!(name in from.columns)) {
+    const current = from.columns[name];
+    if (!current) {
       stmts.push(
         `ALTER TABLE ${quoteId(to.name, dialect)} ADD COLUMN ${renderColumnDef(col, dialect)}`,
       );
     } else {
-      stmts.push(...renderAlterColumn(to.name, col, dialect));
+      stmts.push(...renderAlterColumn(to.name, current, col, dialect));
     }
   }
   for (const name of Object.keys(from.columns)) {
@@ -554,7 +578,12 @@ function renderTableDiff(from: TableIR, to: TableIR, dialect: Dialect): string[]
  * uses a single `MODIFY COLUMN` (type + NOT NULL + DEFAULT together); PostgreSQL
  * uses separate `ALTER COLUMN ... TYPE / SET|DROP NOT NULL / SET|DROP DEFAULT`.
  */
-function renderAlterColumn(table: string, to: ColumnIR, dialect: Dialect): string[] {
+function renderAlterColumn(
+  table: string,
+  from: ColumnIR,
+  to: ColumnIR,
+  dialect: Dialect,
+): string[] {
   if (dialect === "sqlite") {
     throw new Error(
       `alter_column on SQLite needs a table-rebuild (recreate_table); column ${table}.${to.name}`,
@@ -570,11 +599,27 @@ function renderAlterColumn(table: string, to: ColumnIR, dialect: Dialect): strin
   const stmts = [
     `ALTER TABLE ${t} ALTER COLUMN ${c} TYPE ${renderColumnType(to.type, dialect)}`,
   ];
+  if (from.identity && !to.identity) {
+    stmts.push(`ALTER TABLE ${t} ALTER COLUMN ${c} DROP IDENTITY`);
+  }
   stmts.push(
     to.notNull
       ? `ALTER TABLE ${t} ALTER COLUMN ${c} SET NOT NULL`
       : `ALTER TABLE ${t} ALTER COLUMN ${c} DROP NOT NULL`,
   );
+  if (to.identity) {
+    if (!from.identity) {
+      if (from.default !== null) {
+        stmts.push(`ALTER TABLE ${t} ALTER COLUMN ${c} DROP DEFAULT`);
+      }
+      stmts.push(`ALTER TABLE ${t} ALTER COLUMN ${c} ADD ${renderIdentity(to, dialect)}`);
+    } else if (from.identity !== to.identity) {
+      stmts.push(
+        `ALTER TABLE ${t} ALTER COLUMN ${c} SET GENERATED ${to.identity === "always" ? "ALWAYS" : "BY DEFAULT"}`,
+      );
+    }
+    return stmts;
+  }
   stmts.push(
     to.default !== null
       ? `ALTER TABLE ${t} ALTER COLUMN ${c} SET DEFAULT ${renderDefault(to.default, dialect, to.type)}`

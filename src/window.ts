@@ -42,9 +42,18 @@ export interface WindowSpec {
 }
 
 /** Turn a window function, aggregate or expression into the node a window wraps. */
-function functionNode(fn: Expression | Agg<unknown> | WindowFn<unknown>): ExprNode {
+function functionNode(
+  fn: Expression | Agg<unknown, string> | WindowFn<unknown>,
+): ExprNode {
   if ("call" in fn) return fn.call;
   if (fn instanceof Agg) {
+    if (fn.fn === "first" || fn.condition) {
+      throw new Error(
+        fn.fn === "first"
+          ? "firstOf() is an aggregate, not a window function — use firstValue() inside over()."
+          : "A filtered aggregate is not supported inside over(); aggregate a caseWhen() instead.",
+      );
+    }
     const arg: ExprNode =
       fn.column === "*"
         ? { kind: "star" }
@@ -73,12 +82,12 @@ function functionNode(fn: Expression | Agg<unknown> | WindowFn<unknown>): ExprNo
  * ```
  */
 export function over<T = unknown>(
-  fn: WindowFn<T> | Expression<T> | Agg<T>,
+  fn: WindowFn<T> | Expression<T> | Agg<T, string>,
   spec: WindowSpec = {},
 ): Expression<T> {
   return expressionFromNode<T>({
     kind: "window",
-    fn: functionNode(fn as Expression | Agg<unknown> | WindowFn<unknown>),
+    fn: functionNode(fn as Expression | Agg<unknown, string> | WindowFn<unknown>),
     partitionBy: [...(spec.partitionBy ?? [])],
     orderBy: (spec.orderBy ?? []).map((term) =>
       typeof term === "string"

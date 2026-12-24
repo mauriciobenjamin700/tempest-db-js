@@ -72,6 +72,7 @@ Modificadores encadeáveis (retornam um novo `Column` com a flag aplicada):
 | `.notNull()` | Torna o tipo inferido não-anulável. |
 | `.default(value)` | Default no insert (valor `T` ou expressão de `sql`); marca opcional no insert. |
 | `.onUpdate(value)` | Reaplica a cada UPDATE (ex.: `updated_at`). |
+| `.identity({ always? })` | O banco numera a coluna (`GENERATED ... AS IDENTITY`); implica `notNull`, opcional no insert. PostgreSQL. |
 
 ### `sql` — defaults portáveis
 
@@ -403,10 +404,11 @@ Banco identificado pela URL; execução **async por padrão**, sync opcional pra
 | `TenantScopedRepository(Model, session, { column, id })` | Injeta o tenant em toda leitura e carimba em toda escrita; outro tenant lança. |
 | `repo.existsExcluding(filtros, chave)` | Unicidade num update, ignorando a própria linha. |
 | `repo.bulkUpsert(linhas, opts)` | `ON CONFLICT` em lote, com `sql.excluded()` no `SET`. |
+| `repo.bulkInsertIgnore(linhas, opts)` | `ON CONFLICT DO NOTHING` em lote, quebrado no limite de parâmetros; devolve quantas entraram. |
 | `repo.softDelete(chave)` / `repo.restore(chave)` | Exigem `deletedAt` (mixin); lançam sem ele. |
 | `repo.deleteBatch(chaves)` | `DELETE ... IN (...)`; PK composta lança. |
 | `repo.changesSince(filter)` | Delta sync: página + `serverTime` como marca d'água. |
-| `repo.cursorPaginate(filter)` | Página por cursor: `{ items, nextCursor }`, sem `COUNT(*)`, PK como desempate. `InvalidCursor` em cursor inválido. |
+| `repo.cursorPaginate(filter)` | Página por cursor: `{ items, nextCursor }`, sem `COUNT(*)`, PK como desempate; `orderBy` aceita uma ou várias colunas. `InvalidCursor` em cursor inválido. |
 | `select(...).compute({ alias: expr })` | Projeta expressão por alias, **sem agrupar** — é onde a janela entra. |
 | `over(fn, { partitionBy, orderBy, frame })` | `rowNumber`/`rank`/`denseRank`/`lag`/`lead`/`firstValue`/`lastValue` e agregações. |
 | `cte(nome, Model, corpo)` / `cteRecursive(nome, Model, self => corpo)` | `WITH` / `WITH RECURSIVE`; `.model` é usável onde um model é. |
@@ -418,7 +420,9 @@ Banco identificado pela URL; execução **async por padrão**, sync opcional pra
 | `insert(M).fromSelect(cols, query)` | `INSERT ... SELECT` — as linhas não passam pelo processo. |
 | `update(M).from(Other, alias)` / `del(M).using(Other, alias)` | Escrita que lê outra tabela; erro explícito onde o dialeto não tem. |
 | `caseWhen(branches, else?)` / `cast(expr, tipo)` | `CASE WHEN ... END` e `CAST(x AS tipo)`; o tipo é portátil e mapeado por dialeto. |
-| `sum/avg/min/max(coluna \| expressão)` | Agregação sobre expressão — é o que dá `SUM(CASE WHEN ...)`. |
+| `sum/avg/min/max(coluna \| expressão)` | Agregação sobre expressão — é o que dá `SUM(CASE WHEN ...)`. `min`/`max` de coluna têm o tipo dela. |
+| `count().filter(cond)` | `COUNT(*) FILTER (WHERE ...)`, em qualquer agregação; MySQL lança. |
+| `firstOf(coluna, { orderBy })` | Valor da coluna na primeira linha do grupo; PostgreSQL e SQLite 3.44+. |
 | `parseIntegrityError(error, Model?)` | Erro do driver → `{ violation, constraint, table, columns, detail }`, ou `null`. |
 | `contains(cols, termo, opts?)` / `{ iContains }` | Substring case-insensitive **escapada**, portátil. |
 | `fullText(cols, termo, opts?)` / `fullTextRank(...)` | Full-text no PostgreSQL; cai para `contains` nos demais. |

@@ -119,9 +119,35 @@ do {
 
     Ordering only by `createdAt` with rows sharing the same instant puts the page
     boundary in the middle of the tie — and a row then falls out of the walk without
-    ever being read. The primary key is appended as the second sort key, so the
-    (`orderBy`, key) pair is unique and the comparison is total. A composite key is
-    appended in full.
+    ever being read. The primary key is appended as the last sort key, so the set is unique
+    and the comparison is total. A composite key is appended in full. The exception is an
+    ordering that already names a `unique().notNull()` column: it breaks every tie by
+    itself, and the primary key stays out.
+
+!!! info "PostgreSQL's `now()` has microseconds; a `Date` has milliseconds"
+
+    The cursor carries the instant as the **database's own text**, never through a `Date`.
+    Otherwise several rows written at the same `now()` would land before or after the
+    boundary, and the walk would repeat the page or skip the rest.
+
+### Ordering by more than one column
+
+`orderBy` takes a list, most significant first:
+
+```ts
+await messages.cursorPaginate({
+  cursor,
+  limit: 50,
+  orderBy: ["sentAt", "seq"],   // within one second, storage order decides
+  filters: { room },
+});
+// WHERE "room" = $1 AND "sent_at" <= $2 AND ("sent_at" < $3 OR "seq" < $4)
+// ORDER BY "sent_at" DESC, "seq" DESC
+```
+
+They all follow the direction of `ascending`. The bound standing alone on the first column
+(`"sent_at" <= $2`) is what lets an index on `(room, sent_at, seq)` seek to the page
+instead of reading everything before it again.
 
 !!! tip "The cursor is opaque — and validated"
 

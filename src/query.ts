@@ -51,7 +51,8 @@ export interface OrderTerm {
 
 /** One aggregate expression in a grouped SELECT (`COUNT(*) AS "n"`). */
 export interface AggregateTerm {
-  readonly fn: "count" | "sum" | "avg" | "min" | "max";
+  /** The function; `"first"` is {@link firstOf}, which each dialect spells its own way. */
+  readonly fn: "count" | "sum" | "avg" | "min" | "max" | "first";
   /**
    * What is aggregated: a column name, `"*"` (only valid for `count`), or an
    * expression — which is how a conditional aggregate
@@ -60,6 +61,10 @@ export interface AggregateTerm {
   readonly column: string | "*" | ExprNode;
   /** The result alias. */
   readonly alias: string;
+  /** Only the rows matching this enter the aggregate (`FILTER (WHERE ...)`). */
+  readonly filter?: CondNode | undefined;
+  /** The order rows are read in; only {@link firstOf} has one. */
+  readonly orderBy?: readonly OrderTerm[] | undefined;
 }
 
 /**
@@ -355,13 +360,47 @@ export type Operator = (typeof OPERATORS)[number];
 // aggregate expressions
 // --------------------------------------------------------------------------
 
-/** An aggregate expression carrying its result type `T` as a phantom. */
-export class Agg<T> {
+/**
+ * An aggregate expression carrying its result type as a phantom.
+ *
+ * @typeParam T - the result type when it does not depend on the model.
+ * @typeParam K - the column whose own type the result takes ({@link min},
+ *   {@link max}, {@link firstOf}), or `never` when the result is always `T`.
+ */
+export class Agg<T, K extends string = never> {
   declare readonly __t: T;
+  declare readonly __column: K;
   constructor(
     readonly fn: AggregateTerm["fn"],
     readonly column: string | "*" | ExprNode,
+    /** The condition a row has to meet to be aggregated, or `null` for all. */
+    readonly condition: CondNode | null = null,
+    /** The order rows are read in, for {@link firstOf}. */
+    readonly order: readonly OrderTerm[] = [],
   ) {}
+
+  /**
+   * Aggregate only the rows matching a condition (`FILTER (WHERE ...)`).
+   *
+   * Several aggregates with different filters read the table once, where one
+   * query per condition would read it once each. PostgreSQL and SQLite; MySQL
+   * has no such clause and its dialect throws.
+   *
+   * @param condition The object form, or an `and`/`or`/`not`.
+   * @returns The same aggregate, narrowed. A second call replaces the first.
+   *
+   * @example
+   * ```ts
+   * select(Order).aggregate(["region"], {
+   *   all: count(),
+   *   paid: count().filter({ status: "paid" }),
+   * });
+   * // COUNT(*) AS "all", COUNT(*) FILTER (WHERE "status" = $1) AS "paid"
+   * ```
+   */
+  filter(condition: Record<string, unknown> | Condition): Agg<T, K> {
+    return new Agg<T, K>(this.fn, this.column, toCondNode(condition), this.order);
+  }
 }
 
 /** `COUNT(*)` — the number of rows in the group (never null). */
@@ -376,17 +415,94 @@ export function sum(column: string | Expression): Agg<number | null> {
 export function avg(column: string | Expression): Agg<number | null> {
   return new Agg<number | null>("avg", typeof column === "string" ? column : column.node);
 }
-/** `MIN(column)` — numeric columns; null on an empty group. */
+/**
+ * `MIN(column)` — null on an empty group.
+ *
+ * Named by column, the result has the **column's** type: the earliest `Date`, the
+ * smallest `bigint`, the first string. Over an expression the model has no type
+ * to offer, so it is `number | null`.
+ *
+ * @param column The column, or an expression.
+ * @returns The aggregate.
+ */
+export function min<const K extends string>(column: K): Agg<number | null, K>;
+export function min(column: Expression): Agg<number | null>;
 export function min(column: string | Expression): Agg<number | null> {
   return new Agg<number | null>("min", typeof column === "string" ? column : column.node);
 }
-/** `MAX(column)` — numeric columns; null on an empty group. */
+/**
+ * `MAX(column)` — null on an empty group. Typed the way {@link min} is.
+ *
+ * @param column The column, or an expression.
+ * @returns The aggregate.
+ */
+export function max<const K extends string>(column: K): Agg<number | null, K>;
+export function max(column: Expression): Agg<number | null>;
 export function max(column: string | Expression): Agg<number | null> {
   return new Agg<number | null>("max", typeof column === "string" ? column : column.node);
 }
 
-/** Extract the phantom result type of an aggregate expression. */
-type AggResult<A> = A extends Agg<infer T> ? T : never;
+/** How {@link firstOf} decides which row of the group comes first. */
+export interface FirstOfOptions {
+  /** The ordering, most significant first. A bare name sorts ascending. */
+  readonly orderBy: readonly (string | readonly [string, SortDirection])[];
+}
+
+/**
+ * The value a column has in the **first row** of each group, by an ordering.
+ *
+ * `max(name)` answers the alphabetically last name; this answers the name in the
+ * latest row — the "current value per group" question, without a self-join or a
+ * window query wrapped in another one. Null when the group is empty, and also when
+ * that row holds null: add `.filter({ column: { isNull: false } })` to skip those.
+ *
+ * PostgreSQL renders `(ARRAY_AGG(x ORDER BY ...))[1]`. SQLite (3.44+, the first
+ * with `ORDER BY` inside an aggregate) renders `json_extract(json_group_array(x
+ * ORDER BY ...), '$[0]')`, which cannot carry a blob. MySQL throws.
+ *
+ * @param column The column to read.
+ * @param options The ordering that picks the row.
+ * @returns The aggregate, typed as the column.
+ * @throws Error When `orderBy` is empty — without an order there is no first row.
+ *
+ * @example
+ * ```ts
+ * select(Message).aggregate(["author"], {
+ *   name: firstOf("authorName", { orderBy: [["sentAt", "desc"]] }),
+ *   last: max("sentAt"),
+ * });
+ * ```
+ */
+export function firstOf<const K extends string>(
+  column: K,
+  options: FirstOfOptions,
+): Agg<unknown, K> {
+  if (options.orderBy.length === 0) {
+    throw new Error("firstOf needs an orderBy — without one there is no first row.");
+  }
+  return new Agg<unknown, K>(
+    "first",
+    column,
+    null,
+    options.orderBy.map((term) =>
+      typeof term === "string"
+        ? { column: term, direction: "asc" as const }
+        : { column: term[0], direction: term[1] },
+    ),
+  );
+}
+
+/**
+ * The result type of an aggregate over rows of type `Full`: the column's own type
+ * when the aggregate returns one of its values, its phantom type otherwise.
+ */
+type AggResult<A, Full> = A extends Agg<infer T, infer K>
+  ? [K] extends [never]
+    ? T
+    : K extends keyof Full
+      ? Full[K] | null
+      : T
+  : never;
 
 /** Flatten an intersection into a single object literal. */
 type SimplifyProj<T> = { [K in keyof T]: T[K] } & {};
@@ -467,7 +583,7 @@ export class SelectBuilder<Full, Proj = Full, Grouped extends boolean = false> {
    * @param groupBy The columns to group by (checked against the model). Pass `[]`
    *   for a whole-table aggregate.
    * @param spec A map of result alias → aggregate expression ({@link count},
-   *   {@link sum}, {@link avg}, {@link min}, {@link max}).
+   *   {@link sum}, {@link avg}, {@link min}, {@link max}, {@link firstOf}).
    * @returns A builder whose row is `Pick<Full, K> & { [alias]: aggResult }`.
    *
    * @example
@@ -476,25 +592,30 @@ export class SelectBuilder<Full, Proj = Full, Grouped extends boolean = false> {
    * // rows: { status: string; n: number; total: number | null }[]
    * ```
    */
-  aggregate<K extends keyof Full & string, S extends Record<string, Agg<unknown>>>(
+  aggregate<
+    K extends keyof Full & string,
+    S extends Record<string, Agg<unknown, string>>,
+  >(
     groupBy: readonly K[],
     spec: S,
   ): SelectBuilder<
     Full,
-    SimplifyProj<Pick<Full, K> & { [A in keyof S]: AggResult<S[A]> }>,
+    SimplifyProj<Pick<Full, K> & { [A in keyof S]: AggResult<S[A], Full> }>,
     true
   > {
     const aggregates: AggregateTerm[] = Object.entries(spec).map(([alias, agg]) => ({
       fn: agg.fn,
       column: agg.column,
       alias,
+      ...(agg.condition ? { filter: agg.condition } : {}),
+      ...(agg.order.length > 0 ? { orderBy: agg.order } : {}),
     }));
     return new SelectBuilder(
       { ...this.node, aggregates, groupBy },
       this.source,
     ) as unknown as SelectBuilder<
       Full,
-      SimplifyProj<Pick<Full, K> & { [A in keyof S]: AggResult<S[A]> }>,
+      SimplifyProj<Pick<Full, K> & { [A in keyof S]: AggResult<S[A], Full> }>,
       true
     >;
   }
