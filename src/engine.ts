@@ -23,6 +23,7 @@ import {
 import { type ModelClass, columnNamesOf, columnsOf } from "./index.js";
 import type { JoinBuilder, JoinNode } from "./join.js";
 import type { InsertBuilder, InsertNode, UpdateBuilder } from "./mutations.js";
+import { createPostgresDriver } from "./postgres-driver.js";
 import { type SelectBuilder, select } from "./query.js";
 import { type AggregateShape, coerceAggregateRow, coerceRow } from "./serialize.js";
 import type { SetBuilder } from "./setops.js";
@@ -793,7 +794,7 @@ export class SyncSession {
       this.exec("COMMIT", []);
       return out;
     } catch (error) {
-      this.exec("ROLLBACK", []);
+      this.undo("ROLLBACK");
       throw error;
     } finally {
       this.depth = 0;
@@ -810,8 +811,26 @@ export class SyncSession {
       this.exec(`RELEASE ${name}`, []);
       return out;
     } catch (error) {
-      this.exec(`ROLLBACK TO ${name}`, []);
+      this.undo(`ROLLBACK TO ${name}`);
       throw error;
+    }
+  }
+
+  /**
+   * Undo a failed block without replacing the error that failed it.
+   *
+   * SQLite rolls back on its own for some errors, and the statement then fails
+   * with "no transaction is active". Letting that escape would hide the reason the
+   * block failed, which is what the caller has to act on; `onQueryEnd` still
+   * reports it.
+   *
+   * @param statement The `ROLLBACK` to run.
+   */
+  private undo(statement: string): void {
+    try {
+      this.exec(statement, []);
+    } catch {
+      return;
     }
   }
 
@@ -1122,7 +1141,7 @@ export class AsyncSession {
         await scoped.exec("COMMIT", []);
         return out;
       } catch (error) {
-        await scoped.exec("ROLLBACK", []);
+        await scoped.undo("ROLLBACK");
         throw error;
       } finally {
         scoped.depth = 0;
@@ -1136,7 +1155,7 @@ export class AsyncSession {
       await this.exec("COMMIT", []);
       return out;
     } catch (error) {
-      await this.exec("ROLLBACK", []);
+      await this.undo("ROLLBACK");
       throw error;
     } finally {
       this.depth = 0;
@@ -1167,8 +1186,26 @@ export class AsyncSession {
       await this.exec(`RELEASE ${name}`, []);
       return out;
     } catch (error) {
-      await this.exec(`ROLLBACK TO ${name}`, []);
+      await this.undo(`ROLLBACK TO ${name}`);
       throw error;
+    }
+  }
+
+  /**
+   * Undo a failed block without replacing the error that failed it.
+   *
+   * When the connection died there is nothing left to roll back: the server
+   * already did. Letting that failure escape would report "ROLLBACK failed"
+   * instead of the reason the block failed, which is what the caller has to act
+   * on; `onQueryEnd` still reports it.
+   *
+   * @param statement The `ROLLBACK` to run.
+   */
+  private async undo(statement: string): Promise<void> {
+    try {
+      await this.exec(statement, []);
+    } catch {
+      return;
     }
   }
 
@@ -1784,7 +1821,9 @@ export function createEngine(url: string, options?: EngineOptions): AsyncEngine 
   checkSqliteOptions("postgresql", options);
   // PostgreSQL: postgres.js is lazy-loaded the first time a query runs.
   return new AsyncEngine(
-    createPostgresDriver(parsed.raw, options),
+    createPostgresDriver(parsed.raw, options, (notice) =>
+      emitNotice(options?.onNotice, notice),
+    ),
     "postgresql",
     queryHooks(options),
   );
@@ -1868,85 +1907,6 @@ function createMysqlDriver(url: string, options?: EngineOptions): AsyncDriver {
     },
     async close(): Promise<void> {
       if (poolHandle) await poolHandle.end();
-    },
-  };
-}
-
-/** Shape a postgres.js result array into our `DriverResult`. */
-function toPostgresResult(rows: unknown): DriverResult {
-  const arr = rows as Record<string, unknown>[] & { count?: number };
-  return { rows: Array.from(arr), changes: arr.count ?? arr.length };
-}
-
-/**
- * PostgreSQL driver backed by postgres.js (lazy-loaded peer dependency).
- *
- * Transactions reserve a single connection via {@link AsyncDriver.reserve} —
- * postgres.js pools connections, so a raw `BEGIN` on the shared client would run
- * on a different connection than the statements that follow (and is rejected with
- * `UNSAFE_TRANSACTION`). The reserved connection runs `BEGIN`/`COMMIT`/`ROLLBACK`
- * and every statement between them on one socket, then is released back.
- */
-function createPostgresDriver(url: string, options?: EngineOptions): AsyncDriver {
-  const pool = options?.pool;
-  // biome-ignore lint/suspicious/noExplicitAny: postgres.js client typed at call site.
-  let client: any;
-  const ensure = async (): Promise<void> => {
-    if (client) return;
-    // Non-literal specifier so the optional peer dep is not type-resolved at build.
-    const moduleName = "postgres";
-    // biome-ignore lint/suspicious/noExplicitAny: dynamic import of the peer dep.
-    const mod = (await import(/* @vite-ignore */ moduleName)) as any;
-    // Map our PoolOptions onto postgres.js's option names (seconds, not ms).
-    const opts: Record<string, unknown> = {};
-    if (pool?.size !== undefined) opts.max = pool.size;
-    if (pool?.idleTimeoutMs !== undefined)
-      opts.idle_timeout = Math.ceil(pool.idleTimeoutMs / 1000);
-    if (pool?.connectTimeoutMs !== undefined) {
-      opts.connect_timeout = Math.ceil(pool.connectTimeoutMs / 1000);
-    }
-    if (pool?.recycleMs !== undefined) {
-      opts.max_lifetime = Math.ceil(pool.recycleMs / 1000);
-    }
-    opts.onnotice = (notice: unknown): void => emitNotice(options?.onNotice, notice);
-    Object.assign(opts, options?.driverOptions ?? {});
-    client = (mod.default ?? mod)(url, opts);
-  };
-  return {
-    async execute(sql: string, params: readonly unknown[]): Promise<DriverResult> {
-      await ensure();
-      // postgres.js `unsafe` runs a parameterized string with positional params.
-      return toPostgresResult(await client.unsafe(sql, params as unknown[]));
-    },
-    async reserve(): Promise<ReservedAsyncDriver> {
-      await ensure();
-      // biome-ignore lint/suspicious/noExplicitAny: reserved connection from postgres.js.
-      let conn: any = await client.reserve();
-      if (pool?.prePing) {
-        try {
-          await conn.unsafe("SELECT 1", []);
-        } catch {
-          // The connection died while it sat in the pool. Drop it and take
-          // another one — the pool opens a fresh one when none is idle.
-          conn.release();
-          conn = await client.reserve();
-          await conn.unsafe("SELECT 1", []);
-        }
-      }
-      return {
-        async execute(sql: string, params: readonly unknown[]): Promise<DriverResult> {
-          return toPostgresResult(await conn.unsafe(sql, params as unknown[]));
-        },
-        async release(): Promise<void> {
-          conn.release();
-        },
-        async close(): Promise<void> {
-          conn.release();
-        },
-      };
-    },
-    async close(): Promise<void> {
-      if (client) await client.end();
     },
   };
 }

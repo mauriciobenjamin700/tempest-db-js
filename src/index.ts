@@ -8,6 +8,7 @@
  * This is a SPIKE, not the final API. It validates the type machinery only.
  */
 
+import { toCalendarDate } from "./calendar-date.js";
 import {
   type CondNode,
   type Condition,
@@ -571,10 +572,24 @@ export function customType<Domain, Stored>(spec: {
 const codecCache = new WeakMap<ModelClass, Record<string, ColumnCodec> | null>();
 
 /**
- * The codecs a model declares, by property name.
+ * What a `date` column does to a value on its way in, over the codec it declares.
  *
- * `null` when the model has no custom type, which is the common case — the write
- * and read paths skip the whole conversion step on that answer.
+ * @param codec The column's own codec, if it has one.
+ * @returns A codec that marks the stored value as a calendar day.
+ */
+function dateCodec(codec: ColumnCodec | null): ColumnCodec {
+  return {
+    toDb: (value) => toCalendarDate(codec ? codec.toDb(value) : value),
+    fromDb: codec ? codec.fromDb : (value) => value,
+  };
+}
+
+/**
+ * How each column of a model converts a value, by property name: the custom types,
+ * and `date`, whose day has to survive the trip to the server.
+ *
+ * `null` when the model has neither, which is the common case — the write path
+ * skips the whole conversion step on that answer.
  *
  * @param model The model class.
  * @returns The codec map, or `null`.
@@ -585,8 +600,9 @@ export function codecsOf(model: ModelClass): Record<string, ColumnCodec> | null 
   const codecs: Record<string, ColumnCodec> = {};
   let found = false;
   for (const [prop, col] of Object.entries(columnsOf(model))) {
-    if (col.codec) {
-      codecs[prop] = col.codec;
+    const codec = col.type.kind === "date" ? dateCodec(col.codec) : col.codec;
+    if (codec) {
+      codecs[prop] = codec;
       found = true;
     }
   }

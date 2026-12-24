@@ -71,6 +71,15 @@ console.log(fresh.updatedAt > fresh.createdAt); // true — updatedAt advanced o
     it's exactly what feeds the migration IR. In other words: the same model drives both
     execution and the generation of `CREATE TABLE`. A single source of truth.
 
+!!! warning "On PostgreSQL, prefer `{ timezone: true }`"
+
+    `column.datetime()` becomes a `TIMESTAMP` without time zone: it stores wall-clock time,
+    and what gives it meaning is the **session's** `TimeZone`. The package writes and reads by
+    that zone, so the `Date` that comes back is the one that was written, whatever the zone of
+    the process. But the hour repeated at the end of daylight saving time is ambiguous, and
+    changing the server's `TimeZone` changes what the old rows mean.
+    `column.datetime({ timezone: true })` (`TIMESTAMPTZ`) has neither problem.
+
 ## Useful variations
 
 === "created_at only"

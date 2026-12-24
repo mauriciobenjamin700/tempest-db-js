@@ -1,23 +1,28 @@
 /**
- * PostgreSQL integration for the pool's connection-health options — the part only
- * a real server can show: a connection killed server-side, and what the next
- * transaction does about it.
+ * PostgreSQL integration for the pool's connection health — the part only a real
+ * server can show: a connection killed server-side, before and during a
+ * transaction, and what the caller and the next transaction see.
  *
- * Gated on `TEST_DATABASE_URL`; uses its own table so it can run in parallel with
- * the other integration files.
+ * Gated on `TEST_DATABASE_URL`; uses its own table and only kills connections it
+ * opened, so it can run in parallel with the other integration files.
  */
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   type AsyncDriver,
   type AsyncEngine,
   BaseRepository,
+  type EngineOptions,
   Model,
+  type PoolOptions,
   column,
   createEngine,
 } from "../src/index.js";
 import { reflectTable, renderOperation } from "../src/migrations/index.js";
 
 const url = process.env.TEST_DATABASE_URL;
+
+/** Marks the connections these tests are allowed to kill. */
+const VICTIM = "tempest-db-js-pool-victim";
 
 class PoolRow extends Model {
   static override tablename = "pool_rows";
@@ -26,13 +31,27 @@ class PoolRow extends Model {
   label = column.text().notNull();
 }
 
-/** Kill every backend of this database except the one asking. */
-async function killOtherBackends(driver: AsyncDriver): Promise<void> {
+/** Open an engine whose connections {@link killVictims} can find. */
+function victimEngine(pool: PoolOptions, extra?: Partial<EngineOptions>): AsyncEngine {
+  return createEngine(url as string, {
+    ...extra,
+    pool,
+    driverOptions: { connection: { application_name: VICTIM } },
+  });
+}
+
+/** Kill every connection opened by {@link victimEngine}. */
+async function killVictims(driver: AsyncDriver): Promise<void> {
   await driver.execute(
     `SELECT pg_terminate_backend(pid) FROM pg_stat_activity
-       WHERE datname = current_database() AND pid <> pg_backend_pid()`,
-    [],
+       WHERE datname = current_database() AND application_name = $1`,
+    [VICTIM],
   );
+}
+
+/** Let the event loop deliver a close that is already on its way. */
+async function settle(): Promise<void> {
+  await new Promise((resolve) => setTimeout(resolve, 100));
 }
 
 describe.skipIf(!url)("PostgreSQL — pool health options", () => {
@@ -57,35 +76,164 @@ describe.skipIf(!url)("PostgreSQL — pool health options", () => {
   });
 
   it("runs a transaction on a fresh connection after the old one was killed", async () => {
-    const engine = createEngine(url as string, { pool: { size: 1, prePing: true } });
+    const engine = victimEngine({ size: 1, prePing: true });
     try {
       const repo = new BaseRepository(PoolRow, engine.session());
-      await repo.delete({ id: 1 });
       await engine.session().transaction(async (tx) => {
         await new BaseRepository(PoolRow, tx).create({ id: 1, label: "before" });
       });
 
-      await killOtherBackends(adminDriver);
+      await killVictims(adminDriver);
 
       await engine.session().transaction(async (tx) => {
         await new BaseRepository(PoolRow, tx).update({ id: 1 }, { label: "after" });
       });
       expect((await repo.getById(1)).label).toBe("after");
-      await repo.delete({ id: 1 });
+    } finally {
+      await engine.close();
+    }
+  });
+
+  it("gets past a whole pool of dead connections", async () => {
+    const engine = victimEngine({ size: 4, prePing: true });
+    try {
+      const open = async (): Promise<void> => {
+        await engine.session().raw("SELECT pg_sleep(0.1)").all();
+      };
+      await Promise.all([open(), open(), open(), open()]);
+
+      await killVictims(adminDriver);
+
+      const outcomes = await Promise.all(
+        [1, 2, 3, 4].map((n) => engine.session().transaction(async () => n)),
+      );
+      expect(outcomes).toEqual([1, 2, 3, 4]);
+    } finally {
+      await engine.close();
+    }
+  });
+
+  it("rejects when the connection dies between two statements of a transaction", async () => {
+    const engine = victimEngine({ size: 1 });
+    try {
+      const failed = engine.session().transaction(async (tx) => {
+        const repo = new BaseRepository(PoolRow, tx);
+        await repo.create({ id: 10, label: "lost" });
+        await killVictims(adminDriver);
+        await settle();
+        await repo.create({ id: 11, label: "never sent" });
+      });
+      await expect(failed).rejects.toThrow(/CONNECTION_CLOSED[\s\S]*INSERT/);
+
+      const repo = new BaseRepository(PoolRow, engine.session());
+      expect(await repo.list({ label: { in: ["lost", "never sent"] } })).toEqual([]);
+    } finally {
+      await engine.close();
+    }
+  });
+
+  it("rejects when the connection dies under a running statement", async () => {
+    const statements: string[] = [];
+    const engine = victimEngine(
+      { size: 1 },
+      { onQueryEnd: ({ sql, error }) => error && statements.push(sql) },
+    );
+    try {
+      const failed = engine.session().transaction(async (tx) => {
+        setTimeout(() => void killVictims(adminDriver), 100);
+        await tx.raw("SELECT pg_sleep(5)").all();
+      });
+      await expect(failed).rejects.toThrow(/pg_sleep/);
+      expect(statements).toEqual(["SELECT pg_sleep(5)", "ROLLBACK"]);
+      expect(await engine.session().transaction(async () => "alive")).toBe("alive");
+    } finally {
+      await engine.close();
+    }
+  });
+
+  it("does not run a dead transaction's statements on somebody else's connection", async () => {
+    const engine = victimEngine({ size: 1 });
+    try {
+      let reused: Promise<unknown> = Promise.resolve();
+      const failed = engine.session().transaction(async (tx) => {
+        await killVictims(adminDriver);
+        await settle();
+        reused = engine.session().raw("SELECT pg_sleep(0.3)").all();
+        await settle();
+        await new BaseRepository(PoolRow, tx).create({ id: 20, label: "stray" });
+      });
+      await expect(failed).rejects.toThrow(/CONNECTION_CLOSED/);
+      await reused;
+      const repo = new BaseRepository(PoolRow, engine.session());
+      expect(await repo.list({ id: 20 })).toEqual([]);
+    } finally {
+      await engine.close();
+    }
+  });
+
+  it("does not hand the old error to the next statement", async () => {
+    const engine = victimEngine({ size: 1 });
+    try {
+      const running = engine.session().raw("SELECT pg_sleep(5)").all();
+      const failed = expect(running).rejects.toThrow(/pg_sleep/);
+      await settle();
+      await killVictims(adminDriver);
+      await failed;
+      for (const n of [1, 2, 3]) {
+        const rows = await engine.session().raw<{ n: number }>(`SELECT ${n} AS n`).all();
+        expect(rows).toEqual([{ n }]);
+      }
+    } finally {
+      await engine.close();
+    }
+  });
+
+  it("lets a healthy transaction finish when another connection dies", async () => {
+    const engine = victimEngine({ size: 2 });
+    const pidOf = "SELECT pg_backend_pid() AS pid";
+    try {
+      let dying = 0;
+      const healthy = engine.session().transaction(async (tx) => {
+        await tx.raw(pidOf).all();
+        while (dying === 0) await settle();
+        await adminDriver.execute("SELECT pg_terminate_backend($1)", [dying]);
+        await settle();
+        const rows = await tx.raw<{ n: number }>("SELECT 7 AS n").all();
+        return rows[0]?.n;
+      });
+      const doomed = engine.session().transaction(async (tx) => {
+        const rows = await tx.raw<{ pid: number }>(pidOf).all();
+        dying = rows[0]?.pid as number;
+        await tx.raw("SELECT pg_sleep(5)").all();
+      });
+      await expect(doomed).rejects.toThrow(/pg_sleep/);
+      expect(await healthy).toBe(7);
+      expect(await engine.session().transaction(async () => "next")).toBe("next");
+    } finally {
+      await engine.close();
+    }
+  });
+
+  it("opens one pool when the first statements arrive together", async () => {
+    const engine = victimEngine({ size: 1 });
+    try {
+      const pids = await Promise.all(
+        [1, 2, 3, 4].map(() =>
+          engine.session().raw<{ pid: number }>("SELECT pg_backend_pid() AS pid").all(),
+        ),
+      );
+      expect(new Set(pids.map(([row]) => row?.pid)).size).toBe(1);
     } finally {
       await engine.close();
     }
   });
 
   it("accepts recycleMs as a connection max lifetime", async () => {
-    const engine = createEngine(url as string, {
-      pool: { size: 1, recycleMs: 60_000, prePing: true },
-    });
+    const engine = victimEngine({ size: 1, recycleMs: 60_000, prePing: true });
     try {
       const repo = new BaseRepository(PoolRow, engine.session());
       await repo.create({ id: 2, label: "recycled" });
       expect((await repo.getById(2)).label).toBe("recycled");
-      await repo.delete({ id: 2 });
     } finally {
       await engine.close();
     }

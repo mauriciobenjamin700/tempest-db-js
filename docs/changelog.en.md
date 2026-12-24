@@ -3,6 +3,34 @@
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project adopts [Semantic Versioning](https://semver.org/).
 
+## [0.11.0] — 2026-12-24
+
+Connections that die and times without a zone: two places where PostgreSQL was right and the
+package handed back something else.
+
+### Behavior change
+
+- **A `timestamp` without time zone is read in the PostgreSQL session's zone**, not in the
+  process's. With the server in UTC and Node in São Paulo, every value came back three hours
+  ahead. Whoever already read it right (both zones equal) still reads the same value. **Remove
+  any manual compensation for the difference.** `timestamptz` and SQLite do not change.
+- **A `date` stores the UTC day of the `Date`**, which is how it reads back. With postgres.js 3
+  and a session west of Greenwich it stored the **day before**. Rows already written are not
+  corrected.
+
+### Fixed
+
+- **A connection lost in the middle of a transaction took the process down.** With postgres.js
+  3, the `ROLLBACK` that followed wrote to a closed socket and threw outside of any `catch`.
+  The transaction now rejects with the connection's error.
+- **After a disconnect, the next transaction failed with the old error and the one after waited
+  forever.** When a connection dies, new work goes to a new pool, and the old one closes when
+  it finishes what was running.
+- **`prePing` could hand back the same dead connection.**
+- **A failing `ROLLBACK` hid the error that failed the transaction**, on PostgreSQL and on
+  SQLite. The original error is the one thrown; the `ROLLBACK`'s is still in `onQueryEnd`.
+- **The first queries, when run in parallel, opened a pool each.**
+
 ## [0.10.0] — 2026-12-24
 
 What a messaging gateway had to write by hand on top of the package, brought into it, and

@@ -1,0 +1,431 @@
+/**
+ * The PostgreSQL driver, over postgres.js (an optional peer dependency).
+ *
+ * Most of this module is about connections that die, because postgres.js 3 leaves
+ * three traps for whoever holds one:
+ *
+ * - A statement on a reserved connection that already closed writes to a socket
+ *   that is gone and throws from a timer, where no `catch` reaches it: the process
+ *   exits.
+ * - Releasing that connection puts it back among the idle ones, and the next
+ *   caller gets it.
+ * - When a statement was in flight, the connection reopens still holding the old
+ *   error. The next `reserve()` is rejected with it and its slot is never given
+ *   back, so the one after waits forever.
+ *
+ * {@link pinConnection} answers the first two. For the third there is no way to
+ * clean the connection from outside, so {@link PostgresPool} does what SQLAlchemy
+ * does on a disconnect: it opens a new pool for new work and lets the old one
+ * finish what it is running. postgres.js 4 has none of the three, and works the
+ * same way here.
+ */
+import { CalendarDate } from "./calendar-date.js";
+import type {
+  AsyncDriver,
+  DriverResult,
+  EngineOptions,
+  ReservedAsyncDriver,
+} from "./engine.js";
+import { formatNaiveTimestamp, parseNaiveTimestamp } from "./naive-timestamp.js";
+
+/** The type id PostgreSQL gives `timestamp` without time zone. */
+const TIMESTAMP_OID: number = 1114;
+
+/** What a statement rejects with when the socket closed under it. */
+const SOCKET_LOST: ReadonlySet<unknown> = new Set([
+  "CONNECTION_CLOSED",
+  "ECONNRESET",
+  "EPIPE",
+  "ETIMEDOUT",
+]);
+
+/**
+ * The server ending a session it had already accepted: shutdown, crash of another
+ * backend, `idle_session_timeout`, `idle_in_transaction_session_timeout` and
+ * `transaction_timeout`. None of them answers a new connection.
+ */
+const SESSION_ENDED: ReadonlySet<unknown> = new Set([
+  "57P01",
+  "57P02",
+  "57P05",
+  "25P03",
+  "25P04",
+]);
+
+/** The part of a postgres.js 3 connection that says when it dies. */
+interface PostgresConnection {
+  onclose: ((error: unknown) => void) | null;
+}
+
+/** Query options, as far as this driver uses them. */
+interface PostgresQueryOptions {
+  onexecute(connection: PostgresConnection): boolean;
+}
+
+/** What runs a statement: the pool, or one reserved connection. */
+interface PostgresRunner {
+  unsafe(
+    sql: string,
+    params: readonly unknown[],
+    options?: PostgresQueryOptions,
+  ): Promise<unknown>;
+}
+
+/** A connection taken out of the pool. */
+interface PostgresReserved extends PostgresRunner {
+  release(): void;
+}
+
+/** The postgres.js client, as far as this driver uses it. */
+interface PostgresClient extends PostgresRunner {
+  reserve(): Promise<PostgresReserved>;
+  end(options?: { timeout: number }): Promise<void>;
+  /** What the server reported about the session, `TimeZone` included. */
+  readonly parameters?: Readonly<Record<string, string>>;
+}
+
+/** The function the `postgres` module exports. */
+type PostgresFactory = (url: string, options: Record<string, unknown>) => PostgresClient;
+
+/** The `code` of an error, when it has one. */
+function codeOf(error: unknown): unknown {
+  return (error as { code?: unknown } | null | undefined)?.code;
+}
+
+/** Whether an error means the connection it came from is gone. */
+function lostConnection(error: unknown): boolean {
+  const code: unknown = codeOf(error);
+  return SOCKET_LOST.has(code) || SESSION_ENDED.has(code);
+}
+
+/** Send a `date` column its day; everything else is postgres.js's to encode. */
+function encodeParams(params: readonly unknown[]): unknown[] {
+  return params.map((value) => (value instanceof CalendarDate ? value.toDay() : value));
+}
+
+/** Shape a postgres.js result array into our `DriverResult`. */
+function toResult(rows: unknown): DriverResult {
+  const list = rows as Record<string, unknown>[] & { count?: number };
+  return { rows: Array.from(list), changes: list.count ?? list.length };
+}
+
+/**
+ * Wrap a reserved connection so it is left alone once it dies.
+ *
+ * postgres.js 3 tells nobody that a reserved connection closed, but `sql.begin`
+ * needs to know too: it reaches the connection with the `onexecute` query option
+ * and listens on its `onclose`. This does the same on the first statement.
+ * postgres.js 4 ignores the option, and rejects by itself.
+ *
+ * @param reserved The client `reserve()` returned.
+ * @param settle Called once, when the caller is done, with the error that ended
+ *   the connection, if one did.
+ * @returns A driver that rejects once the connection is lost, and only gives a
+ *   live one back to the pool.
+ */
+function pinConnection(
+  reserved: PostgresReserved,
+  settle: (lost: unknown) => void,
+): ReservedAsyncDriver {
+  let connection: PostgresConnection | null = null;
+  let lost: { readonly error: unknown } | null = null;
+  let released = false;
+  const watch: PostgresQueryOptions = {
+    onexecute(current: PostgresConnection): boolean {
+      connection = current;
+      current.onclose = (error: unknown): void => {
+        lost ??= { error };
+      };
+      return true;
+    },
+  };
+  const release = async (): Promise<void> => {
+    if (released) return;
+    released = true;
+    if (!lost) {
+      if (connection) connection.onclose = null;
+      reserved.release();
+    }
+    settle(lost?.error);
+  };
+  return {
+    async execute(sql: string, params: readonly unknown[]): Promise<DriverResult> {
+      if (lost) throw lost.error;
+      try {
+        return toResult(
+          await reserved.unsafe(
+            sql,
+            encodeParams(params),
+            connection ? undefined : watch,
+          ),
+        );
+      } catch (error) {
+        if (lostConnection(error)) lost ??= { error };
+        throw error;
+      }
+    },
+    release,
+    close: release,
+  };
+}
+
+/** One postgres.js pool, and how much work is still using it. */
+interface Generation {
+  readonly client: PostgresClient;
+  active: number;
+  /** Aborted when the pool is replaced. */
+  readonly retired: AbortController;
+  /** Resolves when a retired pool finished its work. */
+  readonly drained: Promise<void>;
+  readonly drain: () => void;
+}
+
+/**
+ * Reserve a connection, giving up when the pool is retired.
+ *
+ * A postgres.js 3 pool that lost a connection can hand a reserved one to a caller
+ * it had already rejected, and whoever is waiting then waits forever.
+ *
+ * @param generation The pool to take it from.
+ * @returns The connection, or `null` when the pool was retired first. One that
+ *   arrives after that goes straight back.
+ */
+async function reserveFrom(generation: Generation): Promise<PostgresReserved | null> {
+  const { signal } = generation.retired;
+  if (signal.aborted) return null;
+  let abandoned = false;
+  let giveUp: () => void = () => undefined;
+  const retirement = new Promise<null>((resolve) => {
+    giveUp = () => {
+      abandoned = true;
+      resolve(null);
+    };
+  });
+  signal.addEventListener("abort", giveUp, { once: true });
+  const reserving = generation.client.reserve().then(
+    (reserved) => {
+      if (abandoned) reserved.release();
+      return reserved;
+    },
+    (error: unknown) => {
+      if (abandoned) return null;
+      throw error;
+    },
+  );
+  try {
+    return await Promise.race([reserving, retirement]);
+  } finally {
+    signal.removeEventListener("abort", giveUp);
+  }
+}
+
+/**
+ * The pool in use, replaced when one of its connections dies.
+ *
+ * New work goes to the new pool. The old one closes when the last statement or
+ * transaction that was already running on it ends, so a healthy transaction is
+ * not cut short because another connection died.
+ */
+class PostgresPool {
+  private current: Generation | null = null;
+  private readonly draining = new Set<Promise<void>>();
+
+  /** @param open Opens a new postgres.js pool. */
+  constructor(private readonly open: () => PostgresClient) {}
+
+  /** Run one statement on whichever connection is free. */
+  async run(sql: string, params: readonly unknown[]): Promise<DriverResult> {
+    const generation: Generation = this.enter();
+    let failure: unknown;
+    try {
+      return toResult(await generation.client.unsafe(sql, encodeParams(params)));
+    } catch (error) {
+      failure = error;
+      throw error;
+    } finally {
+      this.leave(generation, failure);
+    }
+  }
+
+  /**
+   * Take a connection out of the pool.
+   *
+   * Nothing has run on it yet, so losing it here is not the caller's problem:
+   * another one is taken from the pool that replaced it, once.
+   *
+   * @param check Whether to run `SELECT 1` on it first.
+   * @returns The pinned connection.
+   */
+  async pin(check: boolean): Promise<ReservedAsyncDriver> {
+    let failed = false;
+    for (;;) {
+      try {
+        const pinned: ReservedAsyncDriver | null = await this.take(check);
+        if (pinned) return pinned;
+      } catch (error) {
+        if (failed || !lostConnection(error)) throw error;
+        failed = true;
+      }
+    }
+  }
+
+  /** Close the pool in use, and wait for the retired ones to finish. */
+  async close(): Promise<void> {
+    await Promise.all([this.current?.client.end(), ...this.draining]);
+  }
+
+  /**
+   * Reserve one connection, and check it when asked to.
+   *
+   * @param check Whether to run `SELECT 1` on it first.
+   * @returns The connection, or `null` when the pool was replaced meanwhile.
+   */
+  private async take(check: boolean): Promise<ReservedAsyncDriver | null> {
+    const generation: Generation = this.enter();
+    let reserved: PostgresReserved | null;
+    try {
+      reserved = await reserveFrom(generation);
+    } catch (error) {
+      this.leave(generation, error);
+      throw error;
+    }
+    if (!reserved) {
+      this.leave(generation, undefined);
+      return null;
+    }
+    const pinned: ReservedAsyncDriver = pinConnection(reserved, (lost) =>
+      this.leave(generation, lost),
+    );
+    if (!check) return pinned;
+    try {
+      await pinned.execute("SELECT 1", []);
+      return pinned;
+    } catch (error) {
+      await pinned.release();
+      throw error;
+    }
+  }
+
+  /** Count one more user of the pool in use, opening it when there is none. */
+  private enter(): Generation {
+    if (!this.current) {
+      let drain: () => void = () => undefined;
+      const drained = new Promise<void>((resolve) => {
+        drain = resolve;
+      });
+      this.current = {
+        client: this.open(),
+        active: 0,
+        retired: new AbortController(),
+        drained,
+        drain,
+      };
+    }
+    this.current.active += 1;
+    return this.current;
+  }
+
+  /**
+   * Count one user less, retiring the pool when it lost a connection.
+   *
+   * The retired pool closes without a deadline, and nobody waits for it: a
+   * connection that died with a statement in flight never reports that it ended,
+   * and forcing the others to stop throws outside of any `catch`.
+   */
+  private leave(generation: Generation, failure: unknown): void {
+    generation.active -= 1;
+    const { signal } = generation.retired;
+    if (!signal.aborted && lostConnection(failure)) {
+      this.draining.add(generation.drained);
+      if (this.current === generation) this.current = null;
+      generation.retired.abort();
+    }
+    if (signal.aborted && generation.active === 0) {
+      void generation.client.end().catch(() => undefined);
+      this.draining.delete(generation.drained);
+      generation.drain();
+    }
+  }
+}
+
+/** Map our options onto postgres.js's names, which count seconds. */
+function clientOptions(options: EngineOptions | undefined): Record<string, unknown> {
+  const pool = options?.pool;
+  const mapped: Record<string, unknown> = {};
+  if (pool?.size !== undefined) mapped.max = pool.size;
+  if (pool?.idleTimeoutMs !== undefined) {
+    mapped.idle_timeout = Math.ceil(pool.idleTimeoutMs / 1000);
+  }
+  if (pool?.connectTimeoutMs !== undefined) {
+    mapped.connect_timeout = Math.ceil(pool.connectTimeoutMs / 1000);
+  }
+  if (pool?.recycleMs !== undefined) {
+    mapped.max_lifetime = Math.ceil(pool.recycleMs / 1000);
+  }
+  return mapped;
+}
+
+/**
+ * Create the PostgreSQL driver. The `postgres` module loads on first use.
+ *
+ * Transactions pin a single connection via {@link AsyncDriver.reserve}:
+ * postgres.js pools connections, so a raw `BEGIN` on the shared client would run
+ * on a different connection than the statements that follow (and is rejected with
+ * `UNSAFE_TRANSACTION`). The pinned connection runs `BEGIN`/`COMMIT`/`ROLLBACK`
+ * and every statement between them, then goes back to the pool.
+ *
+ * @param url The database URL.
+ * @param options The engine options.
+ * @param onnotice Receives what the server sends as a `NOTICE`.
+ * @returns The driver.
+ */
+export function createPostgresDriver(
+  url: string,
+  options: EngineOptions | undefined,
+  onnotice: (notice: unknown) => void,
+): AsyncDriver {
+  const moduleName: string = "postgres";
+  let loading: Promise<PostgresPool> | null = null;
+  let opened: PostgresPool | null = null;
+  const load = async (): Promise<PostgresPool> => {
+    const loaded = (await import(/* @vite-ignore */ moduleName)) as {
+      default?: PostgresFactory;
+    };
+    const connect = loaded.default ?? (loaded as unknown as PostgresFactory);
+    opened = new PostgresPool(() => {
+      const client: PostgresClient = connect(url, {
+        ...clientOptions(options),
+        onnotice,
+        ...options?.driverOptions,
+        types: {
+          naiveTimestamp: {
+            to: TIMESTAMP_OID,
+            from: [TIMESTAMP_OID],
+            parse: (text: string): Date =>
+              parseNaiveTimestamp(text, client.parameters?.TimeZone),
+            serialize: (value: Date | string | number): string =>
+              formatNaiveTimestamp(value, client.parameters?.TimeZone),
+          },
+          ...(options?.driverOptions?.types as Record<string, unknown> | undefined),
+        },
+      });
+      return client;
+    });
+    return opened;
+  };
+  const ready = (): Promise<PostgresPool> => {
+    loading ??= load();
+    return loading;
+  };
+  return {
+    async execute(sql: string, params: readonly unknown[]): Promise<DriverResult> {
+      return (await ready()).run(sql, params);
+    },
+    async reserve(): Promise<ReservedAsyncDriver> {
+      return (await ready()).pin(options?.pool?.prePing === true);
+    },
+    async close(): Promise<void> {
+      await opened?.close();
+    },
+  };
+}
