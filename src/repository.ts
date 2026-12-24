@@ -7,6 +7,7 @@
  * return `[]` (never a "not found" error for an empty list).
  */
 
+import { columnsWritten, definedOnly, inBatches } from "./batches.js";
 import {
   EXACT_PREFIX,
   afterCursor,
@@ -15,6 +16,7 @@ import {
   needsExactText,
 } from "./cursor.js";
 import type { AsyncSession } from "./engine.js";
+import { keyText } from "./fingerprint.js";
 import {
   type Column,
   type Expression,
@@ -30,6 +32,7 @@ import {
   del,
   insert,
   not,
+  or,
   primaryKeyFilter,
   primaryKeysOf,
   select,
@@ -134,22 +137,12 @@ export interface BulkInsertIgnoreOptions<Row> {
   readonly conflictColumns: readonly (keyof Row & string)[];
 }
 
-/**
- * Most parameters one statement may bind.
- *
- * SQLite's default since 3.32, and below PostgreSQL's 65535, so one number is safe
- * on both.
- */
-const MAX_BOUND_PARAMETERS = 32_766;
-
-/**
- * Every column named by at least one row of a batch.
- *
- * @param rows The rows being written.
- * @returns The property names, in the order they first appear.
- */
-function columnsWritten(rows: readonly object[]): string[] {
-  return [...new Set(rows.flatMap((row) => Object.keys(row)))];
+/** What an update wrote; see `BaseRepository.applyUpdate`. */
+export interface UpdatedRows<Row> {
+  /** How many rows were written. */
+  readonly affected: number;
+  /** The stored rows, when they were asked for or observed. */
+  readonly rows: Row[];
 }
 
 /** Raised by single-record lookups (`getById`) when nothing matches (404). */
@@ -321,8 +314,9 @@ export class BaseRepository<C extends ModelClass> {
    * Update rows matching `filters`; returns the number of rows affected.
    *
    * With a `preSave`/`postSave` handler registered, the matching rows are read
-   * first so the handler can see them — that extra `SELECT` is skipped entirely
-   * when nothing is listening.
+   * first so the handler can see them as they were — that extra `SELECT` is skipped
+   * entirely when nothing is listening. `postSave` fires for the rows the update
+   * wrote, whether or not they still match `filters` afterwards.
    *
    * @param filters Which rows to update.
    * @param set The columns to change.
@@ -332,39 +326,127 @@ export class BaseRepository<C extends ModelClass> {
     input: WhereArg<InferModel<C>>,
     set: Partial<InferModel<C>>,
   ): Promise<number> {
+    return (await this.applyUpdate(input, set, false)).affected;
+  }
+
+  /**
+   * Run an update with its signals, and hand back the stored rows when they are
+   * needed: by a `postSave` handler, or by the caller.
+   *
+   * @param input Which rows to update.
+   * @param set The columns to change.
+   * @param wantRows Whether the caller reads `rows`.
+   * @returns How many rows were written, and the rows themselves when they were
+   *   asked for or observed.
+   */
+  protected async applyUpdate(
+    input: WhereArg<InferModel<C>>,
+    set: Partial<InferModel<C>>,
+    wantRows: boolean,
+  ): Promise<UpdatedRows<InferModel<C>>> {
     const filters = this.scopeFilters(input) as WhereArg<InferModel<C>>;
-    const listening =
-      hasHandlers(this.model, "preSave") || hasHandlers(this.model, "postSave");
-    const before = listening ? await this.list(filters) : [];
-    for (const row of before) await this.fire("preSave", { ...row, ...set }, false);
-    const affected = await this.session
-      .execute(update(this.model).set(set).where(filters))
-      .rowsAffected();
-    if (hasHandlers(this.model, "postSave")) {
-      for (const row of await this.list(filters)) await this.fire("postSave", row, false);
+    const rereads: boolean = this.session.dialectName === "mysql";
+    const observed: boolean = hasHandlers(this.model, "postSave");
+    const listening: boolean = observed || hasHandlers(this.model, "preSave");
+    const before = listening || (wantRows && rereads) ? await this.read(filters) : [];
+    for (const row of before) {
+      await this.fire("preSave", { ...row, ...definedOnly(set) }, false, row);
     }
-    return affected;
+
+    const statement = update(this.model).set(set).where(filters);
+    if (!observed && !wantRows) {
+      return { affected: await this.session.execute(statement).rowsAffected(), rows: [] };
+    }
+    const previous = new Map<string, InferModel<C>>();
+    for (const row of before) previous.set(this.keyAfter(row, set), row);
+    let affected: number;
+    let rows: InferModel<C>[];
+    if (rereads) {
+      affected = await this.session.execute(statement).rowsAffected();
+      rows = await this.reread(before, set);
+    } else {
+      rows = await this.session.execute(statement.returning()).all();
+      affected = rows.length;
+    }
+    if (observed) {
+      for (const row of rows) {
+        await this.fire("postSave", row, false, previous.get(keyText(this.model, row)));
+      }
+    }
+    return { affected, rows };
+  }
+
+  /**
+   * The key a row carries once a patch has been applied to it, as text.
+   *
+   * @param row The row before the update.
+   * @param set The patch.
+   * @returns The key's text.
+   */
+  private keyAfter(row: InferModel<C>, set: Partial<InferModel<C>>): string {
+    return keyText(this.model, { ...row, ...definedOnly(set) });
+  }
+
+  /**
+   * Read updated rows back by primary key, for a dialect without `RETURNING`.
+   *
+   * @param before The rows as they were.
+   * @param set The patch that was applied; a key it changed to a literal is followed.
+   * @returns The rows as stored now.
+   */
+  private async reread(
+    before: readonly InferModel<C>[],
+    set: Partial<InferModel<C>>,
+  ): Promise<InferModel<C>[]> {
+    const rows: InferModel<C>[] = [];
+    for (const part of inBatches(before, this.pks.length)) {
+      const keys = part.map(
+        (row) =>
+          primaryKeyFilter(this.model, { ...row, ...definedOnly(set) }) as WhereInput<
+            InferModel<C>
+          >,
+      );
+      rows.push(...(await this.read(or<InferModel<C>>(...keys))));
+    }
+    return rows;
+  }
+
+  /**
+   * Read rows by a filter that already carries the repository's scope.
+   *
+   * @param filters The filter.
+   * @returns The rows.
+   */
+  private async read(filters: WhereArg<InferModel<C>>): Promise<InferModel<C>[]> {
+    return this.session.execute(select(this.model).where(filters)).all();
   }
 
   /**
    * Delete rows matching `filters`; returns the number of rows affected.
    *
    * `preDelete` and `postDelete` receive the row as it was **before** the delete —
-   * the only chance to see it. Reading it costs a `SELECT`, which is skipped when
-   * no handler is registered.
+   * the only chance to see it. Reading it for `preDelete` costs a `SELECT`, which is
+   * skipped when no handler is registered. `postDelete` fires for the rows the
+   * delete removed, which it returns itself (MySQL has no `RETURNING`: there it
+   * fires for the rows read beforehand).
    *
    * @param filters Which rows to delete.
    * @returns The number of rows affected.
    */
   async delete(input: WhereArg<InferModel<C>>): Promise<number> {
     const filters = this.scopeFilters(input) as WhereArg<InferModel<C>>;
-    const listening =
-      hasHandlers(this.model, "preDelete") || hasHandlers(this.model, "postDelete");
-    const doomed = listening ? await this.list(filters) : [];
+    const rereads: boolean = this.session.dialectName === "mysql";
+    const observed: boolean = hasHandlers(this.model, "postDelete");
+    const listening: boolean = hasHandlers(this.model, "preDelete");
+    const doomed = listening || (observed && rereads) ? await this.read(filters) : [];
     for (const row of doomed) await this.fire("preDelete", row, false);
-    const affected = await this.session
-      .execute(del(this.model).where(filters))
-      .rowsAffected();
+    const statement = del(this.model).where(filters);
+    if (observed && !rereads) {
+      const gone = await this.session.execute(statement.returning()).all();
+      for (const row of gone) await this.fire("postDelete", row, false);
+      return gone.length;
+    }
+    const affected = await this.session.execute(statement).rowsAffected();
     for (const row of doomed) await this.fire("postDelete", row, false);
     return affected;
   }
@@ -375,17 +457,20 @@ export class BaseRepository<C extends ModelClass> {
    * @param signal Which signal.
    * @param row The row it is about.
    * @param isInsert Whether the write was an insert.
+   * @param previous The row as it was, on an update.
    */
   private async fire(
     signal: RepositorySignal,
     row: InferModel<C>,
     isInsert: boolean,
+    previous?: InferModel<C>,
   ): Promise<void> {
     await emitSignal(signal, {
       row,
       model: this.model,
       session: this.session,
       isInsert,
+      ...(previous === undefined ? {} : { previous }),
     });
   }
 
@@ -627,20 +712,21 @@ export class BaseRepository<C extends ModelClass> {
       throw new Error("bulkInsertIgnore needs at least one conflict column.");
     }
     const scoped = this.scopeRows(rows);
-    const perRow = Math.max(1, columnsWritten(scoped).length);
-    const size = Math.max(1, Math.floor(MAX_BOUND_PARAMETERS / perRow));
-    const write = (session: AsyncSession, chunk: InferInsert<C>[]): Promise<number> =>
+    const [head, ...rest] = inBatches(scoped, columnsWritten(scoped).length);
+    const write = (
+      session: AsyncSession,
+      chunk: readonly InferInsert<C>[],
+    ): Promise<number> =>
       session
         .execute(
           insert(this.model).values(chunk).onConflictDoNothing(options.conflictColumns),
         )
         .rowsAffected();
-    if (scoped.length <= size) return write(this.session, scoped);
+    if (!head) return 0;
+    if (rest.length === 0) return write(this.session, head);
     return this.session.transaction(async (tx) => {
       let inserted = 0;
-      for (let start = 0; start < scoped.length; start += size) {
-        inserted += await write(tx, scoped.slice(start, start + size));
-      }
+      for (const chunk of [head, ...rest]) inserted += await write(tx, chunk);
       return inserted;
     });
   }

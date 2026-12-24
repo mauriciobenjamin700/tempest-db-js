@@ -428,8 +428,8 @@ Database identified by URL; execution **async by default**, sync optional for SQ
 | `contains(cols, term, opts?)` / `{ iContains }` | Case-insensitive **escaped** substring, portable. |
 | `fullText(cols, term, opts?)` / `fullTextRank(...)` | Full text on PostgreSQL; falls back to `contains` elsewhere. |
 | `escapeLike(value)` | Escapes `%`, `_` and `\\` for use with raw `like`/`ilike`. |
-| `auditLogModel(table)` / `enableAudit(Model, opts)` | Append-only trail with a diff; written in the change's own transaction. |
-| `onSignal(Model, signal, handler)` | `preSave`/`postSave`/`preDelete`/`postDelete` on the repository path; a throwing `pre*` vetoes. |
+| `auditLogModel(table)` / `enableAudit(Model, opts)` | Append-only trail with a diff; written on the change's session, so in its transaction when there is one. |
+| `onSignal(Model, signal, handler)` | `preSave`/`postSave`/`preDelete`/`postDelete` on the repository path; a throwing `pre*` vetoes. On an update, `payload.previous` is the row as it was. |
 | `hasHandlers` / `clearSignals` | Whether anything listens (the repository skips the extra SELECT otherwise); test cleanup. |
 | `backupDatabase(url, file)` / `restoreDatabase(url, file)` | `pg_dump`/`pg_restore`/`psql`, or `VACUUM INTO` on SQLite. Also `tempest-db backup\|restore`. |
 | `customType({ base, toDb, fromDb })` | A column type of your own; converts on writes, reads and `where`. The schema keeps the base type. |

@@ -427,8 +427,8 @@ Banco identificado pela URL; execução **async por padrão**, sync opcional pra
 | `contains(cols, termo, opts?)` / `{ iContains }` | Substring case-insensitive **escapada**, portátil. |
 | `fullText(cols, termo, opts?)` / `fullTextRank(...)` | Full-text no PostgreSQL; cai para `contains` nos demais. |
 | `escapeLike(valor)` | Escapa `%`, `_` e `\\` para usar com `like`/`ilike` crus. |
-| `auditLogModel(tabela)` / `enableAudit(Model, opts)` | Trilha append-only com diff; escreve na mesma transação da mudança. |
-| `onSignal(Model, signal, handler)` | `preSave`/`postSave`/`preDelete`/`postDelete` no caminho do repository; `pre*` que lança veta. |
+| `auditLogModel(tabela)` / `enableAudit(Model, opts)` | Trilha append-only com diff; escreve na session da mudança, então na mesma transação quando há uma. |
+| `onSignal(Model, signal, handler)` | `preSave`/`postSave`/`preDelete`/`postDelete` no caminho do repository; `pre*` que lança veta. Num update, `payload.previous` é a linha como era. |
 | `hasHandlers` / `clearSignals` | Se há handler (o repository evita o SELECT extra sem eles); limpeza em teste. |
 | `backupDatabase(url, file)` / `restoreDatabase(url, file)` | `pg_dump`/`pg_restore`/`psql`, ou `VACUUM INTO` no SQLite. Também `tempest-db backup\|restore`. |
 | `customType({ base, toDb, fromDb })` | Tipo de coluna próprio; converte na escrita, leitura e no `where`. Schema usa o tipo base. |

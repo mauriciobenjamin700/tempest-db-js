@@ -23,7 +23,7 @@ enableAudit(Order, {
 
 | Column | Content |
 | --- | --- |
-| `tableName` / `rowKey` | which table and which primary key (an object; a composite key in full) |
+| `tableName` / `rowKey` | which table and which primary key (an object; a composite key in full; a `bigInteger` becomes a string) |
 | `action` | `insert` · `update` · `delete` |
 | `actor` | whatever the resolver returned, or `null` |
 | `changes` | `{ column: [before, after] }` — only what changed on an update; the whole row on insert/delete |
@@ -47,16 +47,26 @@ await session.transaction(async () => {
     That is why the entry is not written "afterwards", in another transaction: a trail
     that records a change which never committed is worse than no trail.
 
+!!! warning "Outside a transaction, they are two statements"
+
+    The guarantee comes from `transaction()`. Without it the change commits first and the
+    entry is written next: a failure between the two leaves the change unrecorded.
+
 !!! info "An update that changes nothing writes nothing"
 
     `update({ id }, { total: 10 })` on an order already worth 10 stores nothing — the
     diff comes out empty. A trail full of delta-less entries hides the ones that matter.
 
+!!! info "Changing the primary key is recorded too"
+
+    The diff carries the key column like any other (`{ id: [1, 5] }`), and `rowKey` is the
+    key the row has **now**.
+
 !!! warning "The `before` side costs a SELECT"
 
-    To have the "before" of the diff, the `preSave` handler reads the current row. Every
-    diffing trail pays that; if it hurts on a hot table, audit only the models that need
-    it.
+    The "before" of the diff is the [signal's `previous`](signals.en.md#what-changed-previous):
+    one `SELECT` per `update`, run before the write. Every diffing trail pays that; if it
+    hurts on a hot table, audit only the models that need it.
 
 ## Recap
 
