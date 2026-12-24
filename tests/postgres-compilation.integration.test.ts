@@ -11,6 +11,7 @@ import {
   type AsyncEngine,
   type AsyncSession,
   Model,
+  caseWhen,
   col,
   column,
   count,
@@ -19,15 +20,19 @@ import {
   cteRecursive,
   customType,
   del,
+  escapeLike,
   exists,
+  fn,
   insert,
   join,
   max,
   select,
   sql,
+  sum,
   union,
   unionAll,
   update,
+  val,
 } from "../src/index.js";
 import { reflectTable, renderOperation } from "../src/migrations/index.js";
 
@@ -274,6 +279,42 @@ describe.skipIf(!url)("PostgreSQL — SQL compilation", () => {
         .execute(select(Account, ["id"]).where({ id: { in: busiest } }))
         .all();
       expect(rows).toEqual([{ id: 1 }]);
+    });
+  });
+
+  describe("dialect forms", () => {
+    it("types the numbers of a CASE with no column in it", async () => {
+      const first = caseWhen([[{ id: 1 }, 1]], 0);
+      const row = await session
+        .execute(select(Entry).aggregate([], { ones: sum(first) }))
+        .one();
+      expect(row).toEqual({ ones: 1 });
+      const rows = await session
+        .execute(
+          select(Entry, ["id"])
+            .compute({
+              first,
+              half: caseWhen([[{ id: 1 }, 0.5]], 2),
+              total: caseWhen([[{ id: 1 }, col("accountId")]], 0),
+              label: caseWhen([[{ id: 1 }, "x"]], "y"),
+              one: val(1),
+            })
+            .orderBy("id")
+            .limit(2),
+        )
+        .all();
+      expect(rows).toEqual([
+        { id: 1, first: 1, half: 0.5, total: 1, label: "x", one: 1 },
+        { id: 2, first: 0, half: 2, total: 0, label: "y", one: 1 },
+      ]);
+    });
+
+    it("escapes a wildcard in like and ilike", async () => {
+      const text = sql.raw("'50% off'");
+      const matching = (pattern: string) =>
+        session.execute(select(Entry, ["id"]).where(fn.lower(text).ilike(pattern))).all();
+      expect(await matching(`${escapeLike("50%")}%`)).toHaveLength(3);
+      expect(await matching(`${escapeLike("5_")}%`)).toHaveLength(0);
     });
   });
 

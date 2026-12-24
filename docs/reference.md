@@ -368,7 +368,8 @@ const compiled = sqlite.compile(
 | `QueryNode` | União das ASTs compiláveis. |
 
 Diferenças por dialeto: placeholder (`?` vs `$1`), `ilike` (nativo `ILIKE` no
-Postgres; `LIKE` no SQLite, case-insensitive em ASCII), lock de linha
+Postgres; `LIKE` no SQLite, case-insensitive em ASCII), `like` (case-sensitive no Postgres,
+case-insensitive em ASCII no SQLite; `\` escapa um curinga em todos), lock de linha
 (`FOR UPDATE` no Postgres/MySQL, erro no SQLite), predicado de `ON CONFLICT`
 (Postgres/SQLite, erro no MySQL) e arrays nativos (só Postgres).
 

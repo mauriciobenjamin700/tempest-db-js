@@ -131,6 +131,10 @@ insert(Reading)
 emits the same clause, predicate included. The `SET` values are parameterized
 (bound after the row values), never interpolated.
 
+The index predicate is the exception: a value in `where`/`indexWhere` is written into the
+statement, quoted, the way `CREATE INDEX` writes it. The database has to recognize the
+predicate of an index in it, and SQLite does not recognize one with a parameter.
+
 !!! warning "MySQL"
 
     MySQL uses `ON DUPLICATE KEY UPDATE`, which has no conflict target. A plain

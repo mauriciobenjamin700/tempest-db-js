@@ -272,7 +272,12 @@ interface OrderedOperators<T> extends BaseOperators<T> {
 
 /** Extra operators for string-like types. */
 interface StringOperators<T> extends BaseOperators<T> {
-  /** `LIKE` pattern (case-sensitive). `%` and `_` are wildcards. */
+  /**
+   * `LIKE` pattern. `%` and `_` are wildcards, and `\` escapes them (`escapeLike`).
+   *
+   * Whether case matters is the database's answer: it does on PostgreSQL, and does
+   * not on SQLite (for ASCII letters) or under MySQL's default collations.
+   */
   like?: string;
   /**
    * `ILIKE` **pattern** (case-insensitive). This is pattern matching, not

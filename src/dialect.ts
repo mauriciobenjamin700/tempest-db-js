@@ -68,6 +68,15 @@ const MAX_CACHED_TEMPLATES = 1_000_000;
 /** Characters of quoted identifiers to keep: more names than a schema has. */
 const MAX_CACHED_IDENTIFIERS = 200_000;
 
+/** The largest value a 32-bit `INTEGER` holds. */
+const MAX_INTEGER = 2_147_483_647;
+
+/**
+ * The score where there is no ranking. A bare `0` in `ORDER BY` is a **position** in
+ * the projection, and an invalid one.
+ */
+const UNRANKED = "0 + 0";
+
 /** A predicate every row passes, where the grammar does not let one be left out. */
 const ALWAYS_TRUE = "1 = 1";
 
@@ -104,6 +113,25 @@ const VALUE_ONLY_OPERATORS: ReadonlySet<string> = new Set([
 
 /** Aggregates whose result is one of the column's own values. */
 const VALUE_AGGREGATES: ReadonlySet<string> = new Set(["min", "max", "first"]);
+
+/**
+ * The type a place in the statement has when only bound numbers feed it.
+ *
+ * @param nodes Every expression whose value can end up there.
+ * @returns The narrowest type holding all of them, or `undefined` when one of them is
+ *   something else, which either has a type of its own or is not a number.
+ */
+function numberType(nodes: readonly ExprNode[]): CastType | undefined {
+  const values = nodes.map((node) => (node.kind === "value" ? node.value : node));
+  const numbers = values.filter((value) => value !== null);
+  const numeric = numbers.every(
+    (value) => typeof value === "number" || typeof value === "bigint",
+  );
+  if (numbers.length === 0 || !numeric) return undefined;
+  if (numbers.some((value) => !Number.isInteger(Number(value)))) return "real";
+  const wide = numbers.some((value) => Math.abs(Number(value)) > MAX_INTEGER);
+  return wide ? "bigint" : "integer";
+}
 
 /** The property a node refers to, when it is a plain column reference. */
 function columnOf(node: ExprNode): string | undefined {
@@ -337,15 +365,25 @@ export abstract class BaseDialect {
   /** Render the n-th (1-based) placeholder. */
   protected abstract placeholder(index: number): string;
 
+  /**
+   * Render a `LIKE`, with `\` escaping a wildcard in the pattern.
+   *
+   * That is what `escapeLike` writes, and what PostgreSQL and MySQL assume. SQLite
+   * has no escape character until one is declared, and overrides this to declare it.
+   *
+   * @param column The rendered left side.
+   * @param pattern The rendered pattern.
+   * @returns The rendered comparison.
+   */
+  protected like(column: string, pattern: string): string {
+    return `${column} LIKE ${pattern}`;
+  }
+
   /** Render a case-insensitive LIKE for the active dialect. */
   protected abstract ilike(column: string, param: string): string;
 
   /**
-   * Render a case-insensitive LIKE whose pattern carries escaped wildcards.
-   *
-   * The `ESCAPE` clause is not decoration: PostgreSQL treats `\` as the escape
-   * character by default, **SQLite has none at all** until one is declared, so
-   * without this the escaping done on our side would be meaningless there.
+   * Render a case-insensitive LIKE whose pattern this package wrote, escaped.
    *
    * @param column The rendered column.
    * @param param The bound pattern.
@@ -827,7 +865,8 @@ export abstract class BaseDialect {
       aliases.set(agg.alias, () => this.renderAggregate(agg, params, scope));
     }
     for (const [alias, expr] of Object.entries(node.computed ?? {})) {
-      aliases.set(alias, () => this.renderExpr(expr, params, scope));
+      const type = numberType([expr]);
+      aliases.set(alias, () => this.renderResult(expr, type, params, scope));
     }
     return aliases;
   }
@@ -1045,8 +1084,10 @@ export abstract class BaseDialect {
    * `ON CONFLICT (...) [WHERE predicate] DO NOTHING | DO UPDATE SET ... [WHERE ...]`;
    * MySQL overrides this.
    *
-   * The index predicate is rendered before the `DO UPDATE` assignments because
-   * that is where it sits in the statement, so its parameters bind first.
+   * The index predicate is written with its values inline, by the compiler that
+   * writes it into the `CREATE INDEX`. It has to be recognized as the predicate of an
+   * index, and a parameter is no particular value while the statement is prepared:
+   * SQLite answers that no constraint matches.
    *
    * @param onConflict The conflict clause from the node.
    * @param conflictCols The columns to overwrite on `DO UPDATE` (empty for nothing).
@@ -1064,10 +1105,14 @@ export abstract class BaseDialect {
   ): string {
     const idFor = (key: string): string => this.columnId(key, scope.names);
     const target = onConflict.target.map(idFor).join(", ");
-    const indexWhere = this.compileCondition(onConflict.targetWhere, params, {
-      ...scope,
-      id: idFor,
-    });
+    const indexWhere = this.compileCondition(
+      onConflict.targetWhere,
+      new LiteralParams(),
+      {
+        ...scope,
+        id: idFor,
+      },
+    );
     const targetSql = indexWhere ? `(${target}) WHERE ${indexWhere}` : `(${target})`;
     if (onConflict.update === "nothing") return ` ON CONFLICT ${targetSql} DO NOTHING`;
     const assignments = conflictCols
@@ -1432,16 +1477,20 @@ export abstract class BaseDialect {
         return `${node.name}(${args})`;
       }
       case "case": {
+        const type = numberType([
+          ...node.branches.map((branch) => branch.result),
+          ...(node.fallback ? [node.fallback] : []),
+        ]);
         const branches = node.branches
           .map(
             (b) =>
-              `WHEN ${this.compileCondition(b.when, params, scope) || ALWAYS_TRUE} THEN ${this.renderExpr(b.result, params, scope)}`,
+              `WHEN ${this.compileCondition(b.when, params, scope) || ALWAYS_TRUE} THEN ${this.renderResult(b.result, type, params, scope)}`,
           )
           .join(" ");
         const fallback =
           node.fallback === null
             ? ""
-            : ` ELSE ${this.renderExpr(node.fallback, params, scope)}`;
+            : ` ELSE ${this.renderResult(node.fallback, type, params, scope)}`;
         return `CASE ${branches}${fallback} END`;
       }
       case "cast":
@@ -1475,6 +1524,37 @@ export abstract class BaseDialect {
         return `${call} OVER (${parts.join(" ")})`;
       }
     }
+  }
+
+  /**
+   * Render an expression that decides the type of a result.
+   *
+   * @param node The expression.
+   * @param type What {@link numberType} answered for the place it is in.
+   * @param params The parameter collector.
+   * @param scope Resolves the columns it mentions.
+   * @returns The SQL text.
+   */
+  private renderResult(
+    node: ExprNode,
+    type: CastType | undefined,
+    params: Params,
+    scope: ColumnScope,
+  ): string {
+    const sql = this.renderExpr(node, params, scope);
+    const typed = type !== undefined && node.kind === "value" && node.value !== null;
+    return typed ? this.typedNumber(sql, type) : sql;
+  }
+
+  /**
+   * Give a bound number its type, where nothing around it does.
+   *
+   * @param placeholder The rendered parameter.
+   * @param _type The type its value calls for.
+   * @returns The parameter, as this dialect needs it.
+   */
+  protected typedNumber(placeholder: string, _type: CastType): string {
+    return placeholder;
   }
 
   /**
@@ -1639,7 +1719,7 @@ export abstract class BaseDialect {
       case "lte":
         return `${left.render()} <= ${right()}`;
       case "like":
-        return `${left.render()} LIKE ${right()}`;
+        return this.like(left.render(), right());
       case "ilike":
         return this.ilike(left.render(), right());
       case "contains":
@@ -1724,13 +1804,19 @@ export abstract class BaseDialect {
 export class SqliteDialect extends BaseDialect {
   readonly name = "sqlite" as const;
 
-  /** SQLite has no arrays, so the ordered values travel through a JSON one. */
+  /**
+   * SQLite has no arrays, so the ordered values travel through a JSON one.
+   *
+   * JSON text keeps 15 digits of a float and some need 17, so a float goes in as the
+   * literal `quote()` writes for it.
+   */
   protected override firstAggregate(
     operand: string,
     order: string,
     filter: string,
   ): string {
-    return `json_extract(json_group_array(${operand} ORDER BY ${order})${filter}, '$[0]')`;
+    const exact = `CASE typeof(${operand}) WHEN 'real' THEN json(quote(${operand})) ELSE ${operand} END`;
+    return `json_extract(json_group_array(${exact} ORDER BY ${order})${filter}, '$[0]')`;
   }
 
   /**
@@ -1821,7 +1907,7 @@ export class SqliteDialect extends BaseDialect {
 
   /** No text-search engine means no score: a constant, so ordering by it is inert. */
   protected override renderRank(): string {
-    return "0";
+    return UNRANKED;
   }
 
   /**
@@ -1851,8 +1937,17 @@ export class SqliteDialect extends BaseDialect {
     return "?";
   }
 
+  /** SQLite has no escape character in a `LIKE` until the statement declares one. */
+  protected override like(column: string, pattern: string): string {
+    return `${super.like(column, pattern)} ESCAPE '\\'`;
+  }
+
   protected ilike(column: string, param: string): string {
-    return `${column} LIKE ${param}`;
+    return this.like(column, param);
+  }
+
+  protected override ilikeEscaped(column: string, param: string): string {
+    return this.like(column, param);
   }
 
   /**
@@ -1902,6 +1997,15 @@ export class PostgresDialect extends BaseDialect {
     return `${column} ILIKE ${param}`;
   }
 
+  /**
+   * PostgreSQL takes a parameter with nothing to compare it with for text:
+   * `SUM(CASE WHEN … THEN $1 ELSE $2 END)` fails as `sum(text)`, and a projected
+   * number comes back as a string.
+   */
+  protected override typedNumber(placeholder: string, type: CastType): string {
+    return `CAST(${placeholder} AS ${this.castTypeName(type)})`;
+  }
+
   protected override arrayOperator(op: "contains" | "containedBy" | "overlaps"): string {
     if (op === "contains") return "@>";
     if (op === "containedBy") return "<@";
@@ -1941,8 +2045,17 @@ export class MysqlDialect extends BaseDialect {
     return "?";
   }
 
+  /** MySQL's `LIKE` is case-insensitive under its default collations. */
   protected ilike(column: string, param: string): string {
-    return `${column} LIKE ${param}`; // MySQL LIKE is case-insensitive by default
+    return this.like(column, param);
+  }
+
+  /**
+   * `\` already escapes a wildcard in MySQL, and `ESCAPE '\'` does not parse: there
+   * the backslash escapes the closing quote.
+   */
+  protected override ilikeEscaped(column: string, param: string): string {
+    return this.like(column, param);
   }
 
   /** MySQL's `EXPLAIN FORMAT=JSON` spells the option differently. */
@@ -1996,7 +2109,7 @@ export class MysqlDialect extends BaseDialect {
 
   /** No `ts_rank` equivalent in scope: a constant, so ordering by it is inert. */
   protected override renderRank(): string {
-    return "0";
+    return UNRANKED;
   }
 
   /**

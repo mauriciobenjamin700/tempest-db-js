@@ -132,6 +132,10 @@ insert(Reading)
 mesma cláusula, predicado incluído. Os valores do `SET` são parametrizados
 (ligados após os da linha), nunca interpolados.
 
+O predicado do índice é a exceção: um valor em `where`/`indexWhere` é escrito no statement,
+entre aspas, do jeito que o `CREATE INDEX` o escreve. O banco precisa reconhecer ali o
+predicado de um índice, e o SQLite não reconhece um que tenha parâmetro.
+
 !!! warning "MySQL"
 
     O MySQL usa `ON DUPLICATE KEY UPDATE`, que não tem alvo de conflito. O upsert

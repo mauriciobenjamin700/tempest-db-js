@@ -34,7 +34,17 @@ session.execute(select(User).where(contains(["name", "email"], termo)));
 
     O PostgreSQL já trata `\` como caractere de escape por padrão; o **SQLite não tem
     nenhum** até alguém declarar. Sem a cláusula `ESCAPE`, o escape feito do nosso lado
-    não significaria nada lá — por isso ela é sempre emitida.
+    não significaria nada lá — por isso todo `LIKE` compilado para SQLite a carrega,
+    inclusive o dos operadores `like` e `ilike`. O `escapeLike` funciona igual nos dois.
+
+    O outro lado disso: uma `\` num padrão seu é escape, em todo dialeto. Para casar uma
+    barra literal, passe o texto por `escapeLike`, ou escreva `\\`.
+
+!!! note "`like` ignora maiúsculas no SQLite"
+
+    O `LIKE` diferencia maiúsculas no PostgreSQL e não diferencia no SQLite, só para letras
+    ASCII (`a` casa com `A`, `á` não casa com `Á`). A biblioteca não muda isso. Quando
+    maiúscula tem que importar nos dois, compare com `eq`.
 
 ## Camada 2: `fullText` — stemming e ranking no PostgreSQL
 

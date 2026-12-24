@@ -34,7 +34,17 @@ session.execute(select(User).where(contains(["name", "email"], term)));
 
     PostgreSQL already treats `\` as the escape character by default; **SQLite has none
     at all** until one is declared. Without the `ESCAPE` clause the escaping done on our
-    side would mean nothing there — which is why it is always emitted.
+    side would mean nothing there — which is why every `LIKE` compiled for SQLite carries
+    it, the `like` and `ilike` operators included. `escapeLike` works the same on both.
+
+    The other side of that: a `\` in a pattern of yours is an escape, on every dialect. To
+    match a literal backslash, pass the text through `escapeLike`, or write `\\`.
+
+!!! note "`like` ignores case on SQLite"
+
+    `LIKE` is case-sensitive on PostgreSQL and case-insensitive on SQLite, for ASCII
+    letters only (`a` matches `A`, `á` does not match `Á`). The library does not change
+    that. When case has to matter on both, compare with `eq`.
 
 ## Layer 2: `fullText` — stemming and ranking on PostgreSQL
 

@@ -275,7 +275,10 @@ export class Expression<T = unknown> {
   lte(operand: unknown): Condition {
     return this.compare("lte", operand);
   }
-  /** `LIKE` — `%` and `_` in the operand are wildcards. */
+  /**
+   * `LIKE` — `%` and `_` in the operand are wildcards, `\` escapes them. Case-sensitive
+   * on PostgreSQL; not on SQLite, for ASCII letters.
+   */
   like(pattern: string | Expression): Condition {
     return this.compare("like", pattern);
   }
