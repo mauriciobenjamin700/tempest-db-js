@@ -12,6 +12,7 @@
  */
 
 import { createRequire } from "node:module";
+import { CalendarDate } from "./calendar-date.js";
 import { col, fn } from "./conditions.js";
 import { type BaseDialect, getDialect } from "./dialect.js";
 import {
@@ -23,7 +24,7 @@ import {
 import { type ModelClass, columnNamesOf, columnsOf } from "./index.js";
 import type { JoinBuilder, JoinNode } from "./join.js";
 import type { InsertBuilder, InsertNode, UpdateBuilder } from "./mutations.js";
-import { mayBeRounded, narrowIntegers } from "./numbers.js";
+import { mayBeRounded, narrowInteger, narrowIntegers } from "./numbers.js";
 import { createPostgresDriver } from "./postgres-driver.js";
 import { type SelectBuilder, select } from "./query.js";
 import { type AggregateShape, coerceAggregateRow, coerceRow } from "./serialize.js";
@@ -2094,14 +2095,55 @@ export function createEngine(url: string, options?: EngineOptions): AsyncEngine 
   );
 }
 
-/** Encode a JS value into something the MySQL driver (mysql2) can bind. */
+/**
+ * Encode a JS value into something the MySQL driver (mysql2) can bind.
+ *
+ * A `date` goes as its day: mysql2 prints a `Date` in the process's zone, which
+ * west of Greenwich is the day before.
+ */
 function encodeMysqlParam(value: unknown): unknown {
   if (value === undefined || value === null) return null;
   if (typeof value === "boolean") return value ? 1 : 0;
+  if (value instanceof CalendarDate) return value.toDay();
   if (value instanceof Uint8Array) return value;
   if (value instanceof Date) return value;
   if (typeof value === "object") return JSON.stringify(value);
   return value; // number, bigint, string
+}
+
+/** A value of a row, as mysql2 hands it to a `typeCast` function. */
+interface MysqlField {
+  /** The column type, in the protocol's names. */
+  readonly type: string;
+  /** Read the value as text. */
+  string(): string | null;
+}
+
+/**
+ * Build the reader of the two column types mysql2 changes on the way.
+ *
+ * It rounds a `BIGINT` beyond 2^53 to the nearest `number`, and turns a `DATE` into
+ * midnight in the process's zone, while everywhere else in this package a day is
+ * midnight UTC. Whoever asked mysql2 for text through `driverOptions` still gets
+ * text.
+ *
+ * @param custom The `driverOptions` of the engine.
+ * @returns The `typeCast` function.
+ */
+function mysqlCast(
+  custom: Readonly<Record<string, unknown>> | undefined,
+): (field: MysqlField, next: () => unknown) => unknown {
+  return (field, next) => {
+    if (field.type === "LONGLONG" && !custom?.bigNumberStrings) {
+      const text = field.string();
+      return text === null ? null : narrowInteger(BigInt(text));
+    }
+    if (field.type === "DATE" && !custom?.dateStrings) {
+      const text = field.string();
+      return text === null ? null : new Date(`${text}T00:00:00.000Z`);
+    }
+    return next();
+  };
 }
 
 /** Shape a mysql2 result into our `DriverResult`. */
@@ -2130,7 +2172,10 @@ function createMysqlDriver(url: string, options?: EngineOptions): AsyncDriver {
     const moduleName = "mysql2/promise";
     // biome-ignore lint/suspicious/noExplicitAny: dynamic import of the peer dep.
     const mod = (await import(/* @vite-ignore */ moduleName)) as any;
-    const opts: Record<string, unknown> = { uri: url };
+    const opts: Record<string, unknown> = {
+      uri: url,
+      typeCast: mysqlCast(options?.driverOptions),
+    };
     if (pool?.prePing || pool?.recycleMs !== undefined) {
       throw new Error(
         "pool.prePing and pool.recycleMs are PostgreSQL-only; mysql2 has no equivalent knob.",
