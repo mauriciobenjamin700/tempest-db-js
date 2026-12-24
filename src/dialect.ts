@@ -9,6 +9,7 @@
  * It does NOT touch a database — execution is Phase 4b (`session.execute`).
  */
 
+import { BoundedCache } from "./bounded-cache.js";
 import {
   type ColumnScope,
   NO_SOURCES,
@@ -60,6 +61,12 @@ export type QueryNode =
   | SetNode;
 
 const OPERATOR_SET: ReadonlySet<string> = new Set(OPERATORS);
+
+/** Characters of INSERT text to keep: hundreds of statements, or a few bulk ones. */
+const MAX_CACHED_TEMPLATES = 1_000_000;
+
+/** Characters of quoted identifiers to keep: more names than a schema has. */
+const MAX_CACHED_IDENTIFIERS = 200_000;
 
 /** A predicate every row passes, where the grammar does not let one be left out. */
 const ALWAYS_TRUE = "1 = 1";
@@ -318,14 +325,14 @@ export abstract class BaseDialect {
   abstract readonly name: Dialect;
 
   /**
-   * INSERT SQL templates keyed by structure (dialect|table|columns|rowCount|
-   * returning). Shared across dialect instances — the key namespaces by dialect
-   * name, and the placeholder text is dialect-specific but structure-determined.
+   * INSERT SQL templates keyed by structure (see {@link insertTemplate}). Shared
+   * across dialect instances — the key namespaces by dialect name, and the
+   * placeholder text is dialect-specific but structure-determined.
    */
-  private static readonly insertTemplates = new Map<string, string>();
+  private static readonly insertTemplates = new BoundedCache(MAX_CACHED_TEMPLATES);
 
   /** Quoted-identifier cache (see {@link quoteId}). Shared across dialects. */
-  private static readonly quotedIds = new Map<string, string>();
+  private static readonly quotedIds = new BoundedCache(MAX_CACHED_IDENTIFIERS);
 
   /** Render the n-th (1-based) placeholder. */
   protected abstract placeholder(index: number): string;
@@ -972,6 +979,10 @@ export abstract class BaseDialect {
    * conflict shape) — never on the bound values — and placeholder positions are
    * deterministic from the counts (a fresh statement always starts binding at 1).
    * So a per-row insert loop compiles the string once and reuses it every row.
+   *
+   * The key is made of rendered SQL, not of property names: two models can read the
+   * same table under different column names, and quoted identifiers cannot run into
+   * each other the way bare ones joined by a comma can.
    */
   private insertTemplate(
     node: InsertNode,
@@ -979,21 +990,18 @@ export abstract class BaseDialect {
     conflictCols: readonly string[],
     params: Params,
   ): string {
-    const returningKey =
-      node.returning === null
-        ? ""
-        : node.returning === "*"
-          ? "*"
-          : node.returning.join(",");
-    const conflictKey = node.onConflict
-      ? `${node.onConflict.target.join(",")}>${node.onConflict.update === "nothing" ? "nothing" : conflictCols.join(",")}`
+    const names = node.names;
+    const quoted = (props: readonly string[]): string =>
+      props.map((prop) => this.columnId(prop, names)).join(", ");
+    const colSql = quoted(columns);
+    const returning = this.compileReturning(node.returning, names);
+    const conflict = node.onConflict
+      ? `${quoted(node.onConflict.target)}>${quoted(conflictCols)}`
       : "";
-    const key = `${this.name}|${node.table}|${columns.join(",")}|${node.values.length}|${returningKey}|${conflictKey}`;
+    const key = `${this.name}|${this.quoteId(node.table)}|${colSql}|${node.values.length}|${returning}|${conflict}`;
     const cached = BaseDialect.insertTemplates.get(key);
     if (cached !== undefined) return cached;
 
-    const names = node.names;
-    const colSql = columns.map((c) => this.columnId(c, names)).join(", ");
     let position = 0;
     const rowsSql = node.values
       .map(() => `(${columns.map(() => this.placeholder(++position)).join(", ")})`)
@@ -1008,7 +1016,7 @@ export abstract class BaseDialect {
         this.conflictScope(node),
       );
     }
-    sql += this.compileReturning(node.returning, names);
+    sql += returning;
     BaseDialect.insertTemplates.set(key, sql);
     return sql;
   }
@@ -1902,7 +1910,7 @@ export class PostgresDialect extends BaseDialect {
 }
 
 /** Backtick-quoted identifier cache for MySQL (its quoting differs from the base). */
-const mysqlQuotedIds = new Map<string, string>();
+const mysqlQuotedIds = new BoundedCache(MAX_CACHED_IDENTIFIERS);
 
 /**
  * MySQL dialect: `?` placeholders, backtick identifiers, `ON DUPLICATE KEY
