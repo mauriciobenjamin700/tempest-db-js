@@ -35,6 +35,20 @@ import { BaseRepository } from "./repository.js";
 /** Where an outbox row is in its lifecycle. */
 export type OutboxStatus = "pending" | "sending" | "sent" | "failed";
 
+/** How long a claim holds when the relay does not say: five minutes. */
+const DEFAULT_LEASE_MS = 300_000;
+
+/**
+ * An instant as the outbox stores it.
+ *
+ * @param now The epoch milliseconds to count from.
+ * @param delayMs How much later; a backoff such as `1000 * 1.5 ** n` is not whole.
+ * @returns Whole epoch milliseconds.
+ */
+function epochAfter(now: number, delayMs: number): bigint {
+  return BigInt(Math.ceil(now + delayMs));
+}
+
 /**
  * Build the base class for a service's outbox table.
  *
@@ -67,7 +81,10 @@ export function outboxModel(name: string) {
       .default("pending");
     /** How many publish attempts have been made. */
     attempts = column.integer().notNull().default(0);
-    /** Epoch milliseconds before which the row must not be claimed (backoff). */
+    /**
+     * Epoch milliseconds before which the row must not be claimed: the backoff of a
+     * pending event, the end of the lease of one being sent.
+     */
     availableAt = column.bigInteger().notNull().default(0n);
     /** When the row was written. */
     createdAt = column.datetime().notNull().default(sql.now());
@@ -89,12 +106,25 @@ export interface OutboxEventInput {
   readonly delayMs?: number;
 }
 
-/** Options for {@link OutboxRepository.claim}. */
-export interface ClaimOptions {
-  /** Only claim events on these topics. */
+/** Options for {@link OutboxRepository.pending}. */
+export interface PendingOptions {
+  /** Only events on these topics. */
   readonly topics?: readonly string[];
   /** Treat the clock as this instant (tests). */
   readonly now?: number;
+}
+
+/** Options for {@link OutboxRepository.claim}. */
+export interface ClaimOptions extends PendingOptions {
+  /**
+   * How long this relay has to confirm or fail the batch (default 5 minutes).
+   *
+   * A relay that dies with a batch in hand reports nothing, so after this long its
+   * events are handed out again. Make it longer than publishing a whole batch takes:
+   * a relay that is merely slow loses its events to another one, and they go out
+   * twice.
+   */
+  readonly leaseMs?: number;
 }
 
 /** Options for {@link OutboxRepository.markFailed}. */
@@ -103,6 +133,18 @@ export interface FailOptions {
   readonly retryInMs?: number;
   /** Give up permanently instead of scheduling a retry. */
   readonly permanent?: boolean;
+}
+
+/**
+ * Sort claimed events by id: the rows of an UPDATE come back in whatever order the
+ * plan visited them.
+ *
+ * @param events The rows.
+ * @returns The same rows, oldest first.
+ */
+function oldestFirst<Row>(events: Row[]): Row[] {
+  const id = (event: Row): bigint => (event as { id: bigint }).id;
+  return events.sort((a, b) => (id(a) < id(b) ? -1 : 1));
 }
 
 /**
@@ -134,7 +176,7 @@ export class OutboxRepository<C extends ModelClass> extends BaseRepository<C> {
             payload: event.payload,
             status: "pending",
             attempts: 0,
-            availableAt: BigInt(now + (event.delayMs ?? 0)),
+            availableAt: epochAfter(now, event.delayMs ?? 0),
           }) as unknown as InferInsert<C>,
       ),
     );
@@ -148,43 +190,53 @@ export class OutboxRepository<C extends ModelClass> extends BaseRepository<C> {
    * no row locking and throws — a single-process relay there can claim with
    * `pending()` plus an update.
    *
+   * The claim is a lease: an event neither confirmed nor failed within `leaseMs` is
+   * claimable again, because the relay that took it is presumed dead.
+   *
    * @param limit How many events to take.
-   * @param options Topic filter, and a clock override for tests.
+   * @param options Topic filter, the length of the lease, and a clock override for
+   *   tests.
    * @returns The claimed rows, oldest first.
    */
   async claim(limit: number, options?: ClaimOptions): Promise<InferModel<C>[]> {
     const now = options?.now ?? Date.now();
-    const due = this.dueQuery(now, options?.topics)
+    const due = this.dueQuery(["pending", "sending"], now, options?.topics)
       .orderBy("id" as keyof InferModel<C> & string)
       .limit(limit)
       .forUpdate({ skipLocked: true })
       .asSubquery("id" as keyof InferModel<C> & string);
 
-    return this.session
+    const claimed = await this.session
       .execute(
         update(this.model)
           .set({
             status: "sending",
             attempts: sql.raw("attempts + 1"),
+            availableAt: epochAfter(now, options?.leaseMs ?? DEFAULT_LEASE_MS),
           } as unknown as Partial<InferModel<C>>)
           .where({ id: { in: due } } as never)
           .returning(),
       )
-      .all() as Promise<InferModel<C>[]>;
+      .all();
+    return oldestFirst(claimed as InferModel<C>[]);
   }
 
   /**
-   * The events that are due, without claiming them.
+   * The events waiting to be sent, without claiming them.
+   *
+   * Only `pending` ones: an event whose lease ran out is still `sending`, and only
+   * {@link claim} hands it out again. A relay that claims by hand has to put the
+   * events it left in `sending` back to `pending` when it starts.
    *
    * @param limit How many to read.
    * @param options Topic filter and clock override.
    * @returns The due rows, oldest first.
    */
-  async pending(limit: number, options?: ClaimOptions): Promise<InferModel<C>[]> {
+  async pending(limit: number, options?: PendingOptions): Promise<InferModel<C>[]> {
     const now = options?.now ?? Date.now();
     return this.session
       .execute(
-        this.dueQuery(now, options?.topics)
+        this.dueQuery(["pending"], now, options?.topics)
           .orderBy("id" as keyof InferModel<C> & string)
           .limit(limit),
       )
@@ -211,6 +263,9 @@ export class OutboxRepository<C extends ModelClass> extends BaseRepository<C> {
   /**
    * Record a failed publish, scheduling a retry unless it is permanent.
    *
+   * An event already `sent` or `failed` is left alone: a relay that outlived its
+   * lease may be reporting on one that another relay has published since.
+   *
    * The attempt counter was already incremented by {@link claim}, so a row that
    * keeps failing carries its own history — which is what a dead-letter policy
    * reads.
@@ -223,25 +278,30 @@ export class OutboxRepository<C extends ModelClass> extends BaseRepository<C> {
   async markFailed(id: bigint, error: unknown, options?: FailOptions): Promise<number> {
     const message = error instanceof Error ? error.message : String(error);
     return this.update(
-      { id } as never,
+      { id, status: { in: ["pending", "sending"] } } as never,
       {
         status: options?.permanent ? "failed" : "pending",
-        availableAt: BigInt(Date.now() + (options?.retryInMs ?? 0)),
+        availableAt: epochAfter(Date.now(), options?.retryInMs ?? 0),
         lastError: message.slice(0, 1000),
       } as unknown as Partial<InferModel<C>>,
     );
   }
 
   /**
-   * The SELECT of events that may be claimed now.
+   * The SELECT of events in one of these states whose time has come.
    *
+   * @param statuses The states to look at.
    * @param now The current epoch milliseconds.
    * @param topics Optional topic filter.
    * @returns The builder, unordered.
    */
-  private dueQuery(now: number, topics?: readonly string[]) {
+  private dueQuery(
+    statuses: readonly OutboxStatus[],
+    now: number,
+    topics?: readonly string[],
+  ) {
     const where: Record<string, unknown> = {
-      status: "pending",
+      status: { in: statuses },
       availableAt: { lte: BigInt(now) },
     };
     if (topics && topics.length > 0) where.topic = { in: topics };

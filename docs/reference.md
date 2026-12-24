@@ -400,14 +400,14 @@ Banco identificado pela URL; execução **async por padrão**, sync opcional pra
 | `NodeSqliteDriver` / `BetterSqliteDriver` | Os dois drivers SQLite; `.open(path, options?)` abre um handle direto. |
 | `withTimestamps(Base)` / `withSoftDelete(Base)` / `withAudit(Base, actor?)` | Mixins de modelo: `createdAt`/`updatedAt`, `deletedAt`, `createdBy`/`updatedBy`. |
 | `notDeleted()` / `onlyDeleted()` | Fragmentos de `where` para o mixin de soft delete. |
-| `outboxModel(tabela)` / `OutboxRepository` | Schema do outbox e o relay: `publish`, `pending`, `claim`, `markSent`, `markFailed`. |
+| `outboxModel(tabela)` / `OutboxRepository` | Schema do outbox e o relay: `publish`, `pending`, `claim` (com prazo, `leaseMs`), `markSent`, `markFailed`. |
 | `TenantScopedRepository(Model, session, { column, id })` | Injeta o tenant em toda leitura e carimba em toda escrita; outro tenant lança. |
 | `repo.existsExcluding(filtros, chave)` | Unicidade num update, ignorando a própria linha. |
-| `repo.bulkUpsert(linhas, opts)` | `ON CONFLICT` em lote, com `sql.excluded()` no `SET`. |
+| `repo.bulkUpsert(linhas, opts)` | `ON CONFLICT` em lote; cada linha sobrescreve só as colunas que traz. |
 | `repo.bulkInsertIgnore(linhas, opts)` | `ON CONFLICT DO NOTHING` em lote, quebrado no limite de parâmetros; devolve quantas entraram. |
 | `repo.softDelete(chave)` / `repo.restore(chave)` | Exigem `deletedAt` (mixin); lançam sem ele. |
-| `repo.deleteBatch(chaves)` | `DELETE ... IN (...)`; PK composta lança. |
-| `repo.changesSince(filter)` | Delta sync: página + `serverTime` como marca d'água. |
+| `repo.deleteBatch(chaves)` | `DELETE ... IN (...)`, dividido acima do limite de parâmetros; PK composta lança. |
+| `repo.changesSince(filter)` | Delta sync: página + `serverTime`, a marca d'água do pull inteiro. Uma linha pode repetir, nunca faltar. |
 | `repo.cursorPaginate(filter)` | Página por cursor: `{ items, nextCursor }`, sem `COUNT(*)`, PK como desempate; `orderBy` aceita uma ou várias colunas. `InvalidCursor` em cursor inválido. |
 | `select(...).compute({ alias: expr })` | Projeta expressão por alias, **sem agrupar** — é onde a janela entra. |
 | `over(fn, { partitionBy, orderBy, frame })` | `rowNumber`/`rank`/`denseRank`/`lag`/`lead`/`firstValue`/`lastValue` e agregações. |
@@ -427,8 +427,8 @@ Banco identificado pela URL; execução **async por padrão**, sync opcional pra
 | `contains(cols, termo, opts?)` / `{ iContains }` | Substring case-insensitive **escapada**, portátil. |
 | `fullText(cols, termo, opts?)` / `fullTextRank(...)` | Full-text no PostgreSQL; cai para `contains` nos demais. |
 | `escapeLike(valor)` | Escapa `%`, `_` e `\\` para usar com `like`/`ilike` crus. |
-| `auditLogModel(tabela)` / `enableAudit(Model, opts)` | Trilha append-only com diff; escreve na mesma transação da mudança. |
-| `onSignal(Model, signal, handler)` | `preSave`/`postSave`/`preDelete`/`postDelete` no caminho do repository; `pre*` que lança veta. |
+| `auditLogModel(tabela)` / `enableAudit(Model, opts)` | Trilha append-only com diff; escreve na session da mudança, então na mesma transação quando há uma. |
+| `onSignal(Model, signal, handler)` | `preSave`/`postSave`/`preDelete`/`postDelete` no caminho do repository; `pre*` que lança veta. Num update, `payload.previous` é a linha como era. |
 | `hasHandlers` / `clearSignals` | Se há handler (o repository evita o SELECT extra sem eles); limpeza em teste. |
 | `backupDatabase(url, file)` / `restoreDatabase(url, file)` | `pg_dump`/`pg_restore`/`psql`, ou `VACUUM INTO` no SQLite. Também `tempest-db backup\|restore`. |
 | `customType({ base, toDb, fromDb })` | Tipo de coluna próprio; converte na escrita, leitura e no `where`. Schema usa o tipo base. |
@@ -477,7 +477,7 @@ modelo; `leftJoin` produz `null` quando não há correspondência.
 | --- | --- |
 | `hasMany(() => Target, { localKey, foreignKey })` | Relação 1-N. |
 | `belongsTo(() => Target, { localKey, foreignKey })` | Relação N-1. |
-| `loadRelations(session, rows, spec)` | Eager-load (1 query/relação); resultado tipado. |
+| `loadRelations(session, rows, spec)` | Eager-load (1 query/relação); resultado tipado. As linhas precisam trazer o `localKey`. |
 
 `hasMany` → `Row[]`; `belongsTo` → `Row | null`.
 

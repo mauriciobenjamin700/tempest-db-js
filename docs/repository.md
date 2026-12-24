@@ -95,6 +95,16 @@ const withAuthor = await loadRelations(session, posts, {
 withAuthor[0].author; // UserRow | null
 ```
 
+!!! info "Como as chaves são comparadas"
+
+    Pelo valor gravado, não por `===`: um `integer` que aponta para um `bigInteger` casa,
+    e datas e bytes iguais também. Chave nula não tem relação: vem `[]` ou `null`, sem
+    query.
+
+As linhas precisam trazer a coluna do `localKey`. Se a sua projeção a deixou de fora,
+`loadRelations` lança dizendo qual falta. Acima de 32 000 chaves distintas, a leitura é
+dividida em mais de uma query, por causa do limite de parâmetros do driver.
+
 ## Chave primária composta
 
 Modelo com mais de uma coluna `primaryKey()` é identificado por **todas** elas.
@@ -137,10 +147,10 @@ Chave de uma coluna continua aceitando o valor cru (`getById(7)`) **e** o objeto
 | Método | Para quê |
 | --- | --- |
 | `existsExcluding(filtros, chave)` | unicidade **num update**: "outro registro já usa este e-mail?" |
-| `bulkUpsert(linhas, { conflictColumns, update? })` | `ON CONFLICT` em lote, um statement |
+| `bulkUpsert(linhas, { conflictColumns, update? })` | `ON CONFLICT` em lote; cada linha sobrescreve só as colunas que traz |
 | `bulkInsertIgnore(linhas, { conflictColumns })` | insert em lote que pula a linha repetida, devolvendo quantas entraram |
 | `softDelete(chave)` / `restore(chave)` | par do mixin `withSoftDelete` |
-| `deleteBatch(chaves)` | `DELETE ... WHERE id IN (...)`, devolvendo a contagem |
+| `deleteBatch(chaves)` | `DELETE ... WHERE id IN (...)`, devolvendo a contagem; lista grande é dividida, numa transação |
 | `changesSince({ since, cursor, limit })` | sync incremental (delta) para cliente offline |
 
 ### `existsExcluding`
@@ -162,8 +172,28 @@ await settings.bulkUpsert(rows, { conflictColumns: ["key"] });
 
 Numa gravação de N linhas o valor novo não pode ser literal — cada linha tem o seu. Por
 isso o `SET` referencia a linha que está entrando: `sql.excluded("col")`, que vira
-`excluded."col"` no PostgreSQL e no SQLite e `VALUES(col)` no MySQL. `update:` restringe
-quais colunas são sobrescritas.
+`excluded."col"` no PostgreSQL e no SQLite e `VALUES(col)` no MySQL.
+
+**Cada linha sobrescreve só as colunas que ela traz.** As linhas do lote não precisam ter
+o mesmo formato:
+
+```ts
+await users.bulkUpsert(
+  [
+    { id: 1, name: "Ana" },   // grava o nome; a idade continua como está
+    { id: 2, age: 41 },       // grava a idade; o nome continua como está
+  ],
+  { conflictColumns: ["id"] },
+);
+```
+
+Por baixo, sai um statement por conjunto de colunas, e mais de um quando o lote passa do
+limite de parâmetros do driver. Mais de um statement roda dentro de uma transação: grava
+tudo ou nada. O resultado vem na ordem em que você passou as linhas.
+
+`update:` restringe quais colunas são sobrescritas, ainda respeitando o que cada linha
+traz. Citar ali uma coluna que **nenhuma** linha do lote traz a devolve para o default. Uma
+linha sem nada a sobrescrever volta no resultado como estava gravada.
 
 ### `bulkInsertIgnore`
 
@@ -213,10 +243,34 @@ do {
 
 !!! danger "A marca d'água é o `serverTime`, não o maior `updatedAt`"
 
-    `serverTime` é lido **antes** da query rodar. Uma linha commitada enquanto a página
-    era montada carrega timestamp posterior, então aparece no próximo pull. Usar o maior
-    `updatedAt` recebido deixaria essa linha cair no vão entre as duas sincronizações —
-    e sumir para sempre.
+    `updatedAt` diz quando a linha foi **escrita**; você só a enxerga depois do
+    **commit**. Uma transação lenta commita linhas com `updatedAt` antigo, e usar o maior
+    valor recebido como marca d'água as deixaria no vão entre as duas sincronizações —
+    para sempre.
+
+    `serverTime` é lido **antes** da primeira página e é o mesmo em todas as páginas do
+    pull (vai dentro do cursor). No PostgreSQL ele não passa do início da transação
+    aberta mais antiga, então a linha que ela ainda vai commitar aparece no próximo pull.
+
+!!! warning "Aplique as linhas como upsert"
+
+    Uma linha pode vir em **mais de um** pull; o que não acontece é faltar. Uma transação
+    esquecida aberta no PostgreSQL segura a marca d'água, e tudo o que mudou desde o
+    início dela é reenviado a cada pull até ela terminar.
+
+!!! note "Até onde vai a garantia"
+
+    - **PostgreSQL:** as transações abertas vêm de `pg_stat_activity`. Um usuário comum só
+      vê as da própria role; se outras roles escrevem nessa tabela, dê `pg_read_all_stats`
+      à sua. Uma réplica de leitura não mostra as transações do primário: sincronize a
+      partir dele. Chame fora de uma transação `repeatable read`, cujo retrato dos dados é
+      mais velho que a marca d'água.
+    - **SQLite e MySQL:** a marca d'água é o relógio do seu processo. Uma transação de
+      **outro** processo que esteja aberta durante o pull pode commitar linhas mais
+      antigas que ela.
+    - **SQLite com `DEFAULT CURRENT_TIMESTAMP`:** esse texto só tem segundos inteiros. As
+      linhas do mesmo segundo da marca d'água voltam no pull seguinte, por não dar para
+      saber se são novas. `sql.now()`, usado pelo `withTimestamps`, grava milissegundos.
 
 !!! info "Linha apagada volta como tombstone"
 

@@ -1373,6 +1373,7 @@ export {
   OutboxRepository,
   type OutboxStatus,
   outboxModel,
+  type PendingOptions,
 } from "./outbox.js";
 
 export {
@@ -1428,6 +1429,8 @@ export { aliasOf, aliased } from "./aliased.js";
 
 export { type FlushResult, type Tracked, UnitOfWork } from "./unit-of-work.js";
 
+export { InvalidCursor } from "./cursor.js";
+
 export {
   BaseRepository,
   type BulkInsertIgnoreOptions,
@@ -1436,7 +1439,6 @@ export {
   type ChangesSinceFilter,
   type CursorPage,
   type CursorPaginationFilter,
-  InvalidCursor,
   type PaginationFilter,
   type PaginationResult,
   RecordNotFound,

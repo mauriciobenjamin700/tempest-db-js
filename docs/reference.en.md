@@ -401,14 +401,14 @@ Database identified by URL; execution **async by default**, sync optional for SQ
 | `NodeSqliteDriver` / `BetterSqliteDriver` | Both SQLite drivers; `.open(path, options?)` opens a handle directly. |
 | `withTimestamps(Base)` / `withSoftDelete(Base)` / `withAudit(Base, actor?)` | Model mixins: `createdAt`/`updatedAt`, `deletedAt`, `createdBy`/`updatedBy`. |
 | `notDeleted()` / `onlyDeleted()` | `where` fragments for the soft-delete mixin. |
-| `outboxModel(table)` / `OutboxRepository` | The outbox schema and the relay: `publish`, `pending`, `claim`, `markSent`, `markFailed`. |
+| `outboxModel(table)` / `OutboxRepository` | The outbox schema and the relay: `publish`, `pending`, `claim` (a lease, `leaseMs`), `markSent`, `markFailed`. |
 | `TenantScopedRepository(Model, session, { column, id })` | Injects the tenant into every read and stamps every write; another tenant throws. |
 | `repo.existsExcluding(filters, key)` | Uniqueness on an update, ignoring the row itself. |
-| `repo.bulkUpsert(rows, opts)` | Batch `ON CONFLICT`, with `sql.excluded()` in the `SET`. |
+| `repo.bulkUpsert(rows, opts)` | Batch `ON CONFLICT`; each row overwrites only the columns it carries. |
 | `repo.bulkInsertIgnore(rows, opts)` | Batch `ON CONFLICT DO NOTHING`, split at the parameter limit; returns how many went in. |
 | `repo.softDelete(key)` / `repo.restore(key)` | Require `deletedAt` (mixin); throw without it. |
-| `repo.deleteBatch(keys)` | `DELETE ... IN (...)`; a composite PK throws. |
-| `repo.changesSince(filter)` | Delta sync: a page plus `serverTime` as the watermark. |
+| `repo.deleteBatch(keys)` | `DELETE ... IN (...)`, split over the parameter limit; a composite PK throws. |
+| `repo.changesSince(filter)` | Delta sync: a page plus `serverTime`, the watermark of the whole pull. A row may repeat, never go missing. |
 | `repo.cursorPaginate(filter)` | A cursor page: `{ items, nextCursor }`, no `COUNT(*)`, primary key as tie-break; `orderBy` takes one column or several. `InvalidCursor` on a bad cursor. |
 | `select(...).compute({ alias: expr })` | Projects an expression by alias, **without grouping** — where windows live. |
 | `over(fn, { partitionBy, orderBy, frame })` | `rowNumber`/`rank`/`denseRank`/`lag`/`lead`/`firstValue`/`lastValue` and aggregates. |
@@ -428,8 +428,8 @@ Database identified by URL; execution **async by default**, sync optional for SQ
 | `contains(cols, term, opts?)` / `{ iContains }` | Case-insensitive **escaped** substring, portable. |
 | `fullText(cols, term, opts?)` / `fullTextRank(...)` | Full text on PostgreSQL; falls back to `contains` elsewhere. |
 | `escapeLike(value)` | Escapes `%`, `_` and `\\` for use with raw `like`/`ilike`. |
-| `auditLogModel(table)` / `enableAudit(Model, opts)` | Append-only trail with a diff; written in the change's own transaction. |
-| `onSignal(Model, signal, handler)` | `preSave`/`postSave`/`preDelete`/`postDelete` on the repository path; a throwing `pre*` vetoes. |
+| `auditLogModel(table)` / `enableAudit(Model, opts)` | Append-only trail with a diff; written on the change's session, so in its transaction when there is one. |
+| `onSignal(Model, signal, handler)` | `preSave`/`postSave`/`preDelete`/`postDelete` on the repository path; a throwing `pre*` vetoes. On an update, `payload.previous` is the row as it was. |
 | `hasHandlers` / `clearSignals` | Whether anything listens (the repository skips the extra SELECT otherwise); test cleanup. |
 | `backupDatabase(url, file)` / `restoreDatabase(url, file)` | `pg_dump`/`pg_restore`/`psql`, or `VACUUM INTO` on SQLite. Also `tempest-db backup\|restore`. |
 | `customType({ base, toDb, fromDb })` | A column type of your own; converts on writes, reads and `where`. The schema keeps the base type. |
@@ -478,7 +478,7 @@ model; `leftJoin` produces `null` when there's no match.
 | --- | --- |
 | `hasMany(() => Target, { localKey, foreignKey })` | 1-N relation. |
 | `belongsTo(() => Target, { localKey, foreignKey })` | N-1 relation. |
-| `loadRelations(session, rows, spec)` | Eager-load (1 query/relation); typed result. |
+| `loadRelations(session, rows, spec)` | Eager-load (1 query/relation); typed result. The rows have to carry the `localKey`. |
 
 `hasMany` → `Row[]`; `belongsTo` → `Row | null`.
 

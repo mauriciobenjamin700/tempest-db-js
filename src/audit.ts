@@ -5,12 +5,13 @@
  * touched it last. Neither keeps the **history**: one entry per create, update
  * and delete, with the actor, the action and a before/after diff.
  *
- * The entries are written through the repository signals, so they land in the
- * **same transaction** as the change itself — an audit row can never reference a
- * change that was rolled back.
+ * The entries are written through the repository signals, on the session the change
+ * used. Make the change inside a `transaction()` and both commit or neither does;
+ * outside one they are two statements, and a failure between them loses the entry.
  */
 
 import type { AsyncSession } from "./engine.js";
+import { canonicalText } from "./fingerprint.js";
 import {
   type InferInsert,
   type InferModel,
@@ -86,6 +87,9 @@ export interface AuditOptions<L extends ModelClass> {
 /**
  * The columns of a row, encoded for storage in the log's JSON column.
  *
+ * `NaN` and the infinities are written by name: JSON has none of them, and would
+ * record all three as `null`.
+ *
  * @param model The audited model.
  * @param row The row.
  * @param exclude Columns to leave out.
@@ -101,7 +105,9 @@ export function snapshot(
   for (const [name, col] of Object.entries(columns)) {
     if (exclude.includes(name)) continue;
     if (!(name in row)) continue;
-    out[name] = encodeColumnValue(col, row[name]);
+    const value = encodeColumnValue(col, row[name]);
+    out[name] =
+      typeof value === "number" && !Number.isFinite(value) ? String(value) : value;
   }
   return out;
 }
@@ -124,25 +130,17 @@ export function diffSnapshots(
   for (const key of new Set([...Object.keys(before), ...Object.keys(after)])) {
     const from = before[key] ?? null;
     const to = after[key] ?? null;
-    if (JSON.stringify(from) !== JSON.stringify(to)) diff[key] = [from, to];
+    if (canonicalText(from) !== canonicalText(to)) diff[key] = [from, to];
   }
   return diff;
-}
-
-/** Rows read before a write, per session, so the diff has a "before" side. */
-const pending = new WeakMap<AsyncSession, Map<string, Record<string, unknown>>>();
-
-/** Key a row within a session's pending map. */
-function pendingKey(model: ModelClass, key: Record<string, unknown>): string {
-  return `${model.tablename}:${JSON.stringify(key)}`;
 }
 
 /**
  * Record every create, update and delete of a model into an audit log.
  *
  * Wired through the repository signals, so entries are written on the same
- * session — and therefore inside the same transaction — as the change. A change
- * that rolls back takes its audit entry with it.
+ * session. Inside a `transaction()` a change that rolls back takes its audit entry
+ * with it; outside one, the change and its entry are two statements.
  *
  * @param model The model to audit.
  * @param options The log model, the actor resolver and any excluded columns.
@@ -169,7 +167,7 @@ export function enableAudit<C extends ModelClass, L extends ModelClass>(
   ): Promise<void> => {
     await new BaseRepository(options.log, session).create({
       tableName: model.tablename,
-      rowKey: primaryKeyFilter(model, row),
+      rowKey: snapshot(model, primaryKeyFilter(model, row)),
       action,
       actor: options.actor?.() ?? null,
       changes,
@@ -177,38 +175,23 @@ export function enableAudit<C extends ModelClass, L extends ModelClass>(
   };
 
   const offs = [
-    onSignal(model, "preSave", async ({ row, session, isInsert }: SignalPayload<C>) => {
-      if (isInsert) return;
-      const key = primaryKeyFilter(model, row as Record<string, unknown>);
-      const before = await new BaseRepository(model, session).first(key as never);
-      if (!before) return;
-      let bySession = pending.get(session);
-      if (!bySession) {
-        bySession = new Map();
-        pending.set(session, bySession);
-      }
-      bySession.set(
-        pendingKey(model, key),
-        snapshot(model, before as Record<string, unknown>, exclude),
-      );
-    }),
-
-    onSignal(model, "postSave", async ({ row, session, isInsert }: SignalPayload<C>) => {
+    onSignal(model, "postSave", async (payload: SignalPayload<C>) => {
+      const { row, previous, session, isInsert } = payload;
       const record = row as Record<string, unknown>;
       const after = snapshot(model, record, exclude);
       if (isInsert) {
         await write(session, "insert", record, toInsertDiff(after));
         return;
       }
-      const key = pendingKey(model, primaryKeyFilter(model, record));
-      const before = pending.get(session)?.get(key) ?? {};
-      pending.get(session)?.delete(key);
+      const before = previous
+        ? snapshot(model, previous as Record<string, unknown>, exclude)
+        : {};
       const changes = diffSnapshots(before, after);
       if (Object.keys(changes).length === 0) return;
       await write(session, "update", record, changes);
     }),
 
-    onSignal(model, "preDelete", async ({ row, session }: SignalPayload<C>) => {
+    onSignal(model, "postDelete", async ({ row, session }: SignalPayload<C>) => {
       const record = row as Record<string, unknown>;
       await write(
         session,

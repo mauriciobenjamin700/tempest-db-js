@@ -59,16 +59,44 @@ tempo pegam lotes **disjuntos** em vez de brigar pelas mesmas linhas. O contador
 `attempts` é incrementado **no claim**, então a linha carrega o próprio histórico — é o
 que uma política de dead-letter lê.
 
+## O claim é um prazo
+
+Um relay que morre com um lote na mão não chama `markSent` nem `markFailed`. Por isso o
+claim vale por um tempo: passado o prazo (`leaseMs`, 5 minutos por padrão) sem resposta,
+o evento volta a ser entregue pelo próximo `claim`.
+
+```ts
+await outbox.claim(50, { leaseMs: 60_000 });   // um minuto para o lote inteiro
+```
+
+!!! warning "O prazo cobre o lote, não o evento"
+
+    Ele começa no `claim` e vale para todos os eventos dele. Escolha um valor maior que o
+    tempo de publicar o lote inteiro: um relay que só está lento perde os eventos para
+    outro, e eles saem duas vezes.
+
+`markFailed` só altera evento em `pending` ou `sending` e devolve `0` nos outros casos.
+Assim, a falha tardia de um relay que perdeu o prazo não ressuscita um evento que outro
+já publicou.
+
 !!! warning "`claim` não existe no SQLite"
 
     SQLite não tem lock de linha, então `forUpdate` lança lá — a política do projeto é
     erro explícito, não fallback silencioso. Num relay de processo único, use `pending()`
     e um `update` seu.
 
+    `pending()` devolve **só** eventos em `pending`: sem `claim`, não há prazo que
+    devolva o que ficou em `sending`. Quando o seu relay sobe, nada mais está sendo
+    enviado, então é a hora de recuperar:
+
+    ```ts
+    await outbox.update({ status: "sending" }, { status: "pending" });
+    ```
+
 !!! danger "Publicar é *at least once*"
 
-    O relay pode publicar e morrer antes do `markSent`. O evento sai de novo na próxima
-    rodada. Consumidor precisa ser **idempotente** — isso é propriedade do padrão, não
+    O relay pode publicar e morrer antes do `markSent`. O evento sai de novo quando o
+    prazo do claim vence. Consumidor precisa ser **idempotente** — isso é propriedade do padrão, não
     limitação desta implementação.
 
 !!! tip "Backoff e dead letter"
@@ -82,4 +110,5 @@ que uma política de dead-letter lê.
 - `outboxModel(tabela)` dá o schema; `OutboxRepository` dá o relay.
 - Escreva evento e linha de negócio no mesmo `transaction()`.
 - `claim` → publique → `markSent`, ou `markFailed` com backoff.
-- Dois relays concorrentes pegam lotes disjuntos (PostgreSQL). 🚀
+- Dois relays concorrentes pegam lotes disjuntos (PostgreSQL).
+- O claim vence depois de `leaseMs`, e o evento de um relay morto é entregue de novo. 🚀

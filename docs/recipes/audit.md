@@ -23,7 +23,7 @@ enableAudit(Order, {
 
 | Coluna | Conteúdo |
 | --- | --- |
-| `tableName` / `rowKey` | qual tabela e qual chave primária (objeto, chave composta inteira) |
+| `tableName` / `rowKey` | qual tabela e qual chave primária (objeto, chave composta inteira; `bigInteger` vira string) |
 | `action` | `insert` · `update` · `delete` |
 | `actor` | o que o resolver devolveu, ou `null` |
 | `changes` | `{ coluna: [antes, depois] }` — só o que mudou no update; a linha toda no insert/delete |
@@ -47,16 +47,26 @@ await session.transaction(async () => {
     É o motivo de a entrada não ser escrita "depois", em outra transação: uma trilha que
     registra uma mudança que nunca commitou é pior que não ter trilha.
 
+!!! warning "Fora de uma transação, são dois statements"
+
+    A garantia vem do `transaction()`. Sem ele, a mudança commita primeiro e a entrada é
+    gravada em seguida: uma falha entre as duas deixa a mudança sem registro.
+
 !!! info "Update sem mudança real não gera entrada"
 
     `update({ id }, { total: 10 })` num pedido que já vale 10 não escreve nada — o diff
     sai vazio. Trilha cheia de entrada sem delta é ruído que esconde o que importa.
 
+!!! info "Mudar a chave primária também é registrado"
+
+    O diff traz a coluna da chave como qualquer outra (`{ id: [1, 5] }`), e `rowKey` é a
+    chave que a linha tem **agora**.
+
 !!! warning "O `before` custa um SELECT"
 
-    Para ter o lado "antes" do diff, o handler de `preSave` lê a linha atual. É o mesmo
-    custo que qualquer trilha com diff paga; se ele pesa numa tabela quente, audite só os
-    modelos que precisam.
+    O lado "antes" do diff é o [`previous` do signal](signals.md#o-que-mudou-previous):
+    um `SELECT` por `update`, feito antes da escrita. É o mesmo custo que qualquer trilha
+    com diff paga; se ele pesa numa tabela quente, audite só os modelos que precisam.
 
 ## Recapitulando
 

@@ -109,6 +109,30 @@ describe("TenantScopedRepository", () => {
     expect(await tenantOne.update({ id: 1 }, { tenantId: 1, title: "novo" })).toBe(1);
   });
 
+  it("compares a bigInteger tenant by its number", async () => {
+    class Entry extends Model {
+      static override tablename = "entries";
+      id = column.integer().primaryKey();
+      tenantId = column.bigInteger().notNull();
+      note = column.text();
+    }
+    // biome-ignore lint/suspicious/noExplicitAny: driver access for DDL in tests.
+    await (engine as any).driver.execute(
+      "CREATE TABLE entries (id INTEGER PRIMARY KEY, tenantId INTEGER NOT NULL, note TEXT)",
+      [],
+    );
+    const mine = new TenantScopedRepository(Entry, engine.session(), {
+      column: "tenantId",
+      id: 7n,
+    });
+    await mine.create({ id: 1, tenantId: 7 as never, note: "a" });
+    expect(await mine.update({ id: 1 }, { tenantId: 7n, note: "b" })).toBe(1);
+    await expect(mine.create({ id: 2, tenantId: 8n })).rejects.toThrow(
+      "Refusing to write entries.tenantId = 8 from a repository scoped to 7.",
+    );
+    await expect(mine.getById(9)).rejects.toThrow(RecordNotFound);
+  });
+
   it("refuses a model without the tenant column", () => {
     expect(
       () =>
