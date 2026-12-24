@@ -107,4 +107,34 @@ describe("isReadOnlyStatement", () => {
     expect(isReadOnlyStatement("UPDATE t SET a = 1")).toBe(false);
     expect(isReadOnlyStatement("INSERT INTO t VALUES (1)")).toBe(false);
   });
+
+  it("finds the write inside a statement that starts as a read", () => {
+    for (const sql of [
+      'WITH x AS (DELETE FROM "t" RETURNING *) SELECT * FROM x',
+      "with x as (select 1), y as (insert into t values (1) returning id) select 1",
+      "WITH x AS (UPDATE t SET a = 1 RETURNING *) SELECT * FROM x FOR UPDATE",
+      "WITH x AS (SELECT 1) MERGE INTO t USING x ON true WHEN MATCHED THEN DO NOTHING",
+      "SELECT * INTO copy FROM t",
+      "/* SELECT */ DELETE FROM t",
+      "SELECT 'it''s' FROM (WITH d AS (DELETE FROM t RETURNING 1) SELECT * FROM d) q",
+    ]) {
+      expect(isReadOnlyStatement(sql), sql).toBe(false);
+    }
+  });
+
+  it("is not misled by names, texts, comments and row locks", () => {
+    for (const sql of [
+      "SELECT * FROM t FOR UPDATE SKIP LOCKED",
+      "SELECT * FROM t FOR NO KEY UPDATE OF t",
+      'SELECT "update", "delete" FROM "insert"',
+      "SELECT 'delete from t', updated_at FROM t WHERE a = 'it''s an update'",
+      `SELECT * FROM t WHERE a LIKE $1 ESCAPE '\\' AND b = 'insert into'`,
+      "SELECT $$delete from t$$, $tag$ update $tag$ -- delete\nFROM t",
+      "-- the report\nSELECT 1",
+      "(SELECT 1) UNION (SELECT 2)",
+      "VALUES (1)",
+    ]) {
+      expect(isReadOnlyStatement(sql), sql).toBe(true);
+    }
+  });
 });
