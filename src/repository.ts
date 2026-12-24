@@ -14,6 +14,8 @@ import {
   decodeCursor,
   encodeCursor,
   needsExactText,
+  serverTimeOf,
+  withServerTime,
 } from "./cursor.js";
 import type { AsyncSession } from "./engine.js";
 import { canonicalText, fingerprint, keyText } from "./fingerprint.js";
@@ -40,6 +42,7 @@ import {
   update,
 } from "./index.js";
 import { type RepositorySignal, emitSignal, hasHandlers } from "./signals.js";
+import { changedAfter, readWatermark } from "./watermark.js";
 
 /** Pagination request — 1-indexed page. */
 export interface PaginationFilter<Row> {
@@ -110,12 +113,16 @@ export interface ChangesSinceFilter<Row> {
 /** One page of changes, plus the watermark to persist for the next pull. */
 export interface ChangesPage<Row> extends CursorPage<Row> {
   /**
-   * The server's clock, read **before** the query ran.
+   * What a client persists as its next `since`, read **before** the first page of
+   * the pull — not the newest `updatedAt` it saw. Every page of one pull carries the
+   * same value, so a row committed while the client was paging surfaces on the
+   * following pull instead of falling into the gap between the two.
    *
-   * This is what a client persists as its next `since` — not the newest
-   * `updatedAt` it saw. A row committed while this page was being built carries
-   * a later timestamp, so it surfaces on the following pull instead of falling
-   * into the gap between the two.
+   * On PostgreSQL it goes no further than the start of the oldest open transaction,
+   * whose rows carry that instant and are not visible yet. The rows between the two
+   * come back on the next pull too, so apply them as an upsert. On the other
+   * databases it is this process's clock, and a transaction of another process that
+   * is open during the pull may commit rows older than it.
    */
   readonly serverTime: Date;
 }
@@ -681,9 +688,10 @@ export class BaseRepository<C extends ModelClass> {
   /**
    * The rows that changed since a high-water mark — the delta-sync read.
    *
-   * Rows come back oldest change first, tie-broken by primary key, so a client
-   * can advance its watermark monotonically and resume mid-stream with the
-   * cursor. The filter is **strict** (`updatedAt > since`).
+   * Rows come back oldest change first, tie-broken by primary key, so a client can
+   * resume mid-stream with the cursor. Persist the `serverTime` once the last page
+   * has been applied. A row may come back on more than one pull, and is never left
+   * out: apply the rows as an upsert.
    *
    * Soft-deleted rows are included on purpose: they are the tombstones that tell
    * the client to delete its local copy. Filtering them out would strand deleted
@@ -692,27 +700,33 @@ export class BaseRepository<C extends ModelClass> {
    * @param filter The watermark, cursor, page size and domain filters.
    * @returns The page, plus the `serverTime` to persist as the next watermark.
    * @throws Error When the model has no `updatedAt` column (see `withTimestamps`).
+   * @throws InvalidCursor When the cursor is not one this method produced.
    */
   async changesSince(
     filter: ChangesSinceFilter<InferModel<C>> = {},
   ): Promise<ChangesPage<InferModel<C>>> {
     this.requireColumn("updatedAt", "changesSince");
-    const serverTime = new Date();
+    const serverTime =
+      (filter.cursor ? serverTimeOf(filter.cursor) : null) ??
+      (await readWatermark(this.session));
     const clauses: WhereArg<InferModel<C>>[] = [];
     if (filter.filters) clauses.push(filter.filters);
     if (filter.since) {
-      clauses.push({ updatedAt: { gt: filter.since } } as unknown as WhereInput<
-        InferModel<C>
-      >);
+      clauses.push(changedAfter("updatedAt", filter.since, this.session.dialectName));
     }
     const page = await this.cursorPaginate({
       cursor: filter.cursor ?? null,
-      limit: filter.limit ?? 50,
+      limit: wholeNumber(filter.limit, 50),
       orderBy: "updatedAt" as keyof InferModel<C> & string,
       ascending: true,
       ...(clauses.length > 0 ? { filters: and<InferModel<C>>(...clauses) } : {}),
     });
-    return { ...page, serverTime };
+    const { nextCursor } = page;
+    return {
+      items: page.items,
+      nextCursor: nextCursor === null ? null : withServerTime(nextCursor, serverTime),
+      serverTime,
+    };
   }
 
   /**

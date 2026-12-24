@@ -408,7 +408,7 @@ Database identified by URL; execution **async by default**, sync optional for SQ
 | `repo.bulkInsertIgnore(rows, opts)` | Batch `ON CONFLICT DO NOTHING`, split at the parameter limit; returns how many went in. |
 | `repo.softDelete(key)` / `repo.restore(key)` | Require `deletedAt` (mixin); throw without it. |
 | `repo.deleteBatch(keys)` | `DELETE ... IN (...)`, split over the parameter limit; a composite PK throws. |
-| `repo.changesSince(filter)` | Delta sync: a page plus `serverTime` as the watermark. |
+| `repo.changesSince(filter)` | Delta sync: a page plus `serverTime`, the watermark of the whole pull. A row may repeat, never go missing. |
 | `repo.cursorPaginate(filter)` | A cursor page: `{ items, nextCursor }`, no `COUNT(*)`, primary key as tie-break; `orderBy` takes one column or several. `InvalidCursor` on a bad cursor. |
 | `select(...).compute({ alias: expr })` | Projects an expression by alias, **without grouping** — where windows live. |
 | `over(fn, { partitionBy, orderBy, frame })` | `rowNumber`/`rank`/`denseRank`/`lag`/`lead`/`firstValue`/`lastValue` and aggregates. |

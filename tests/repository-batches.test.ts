@@ -149,6 +149,7 @@ describe.each(targets)("repository batches on $name", ({ url, dialect }) => {
     });
     const text = (statements[0] ?? "")
       .replace(/CAST\(CAST\(\$\d+ AS TEXT\) AS TIMESTAMP WITH TIME ZONE\)|\$\d+/g, "?")
+      .replace(/CAST\(\? AS TEXT\)/g, "?")
       .replace(/[()]/g, "");
     expect(text).toContain('"written_at" <= ? AND "written_at" < ? OR "seq" < ?');
     expect(text).toContain('ORDER BY "written_at" DESC, "seq" DESC LIMIT');

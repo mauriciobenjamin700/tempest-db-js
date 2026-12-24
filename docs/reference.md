@@ -407,7 +407,7 @@ Banco identificado pela URL; execução **async por padrão**, sync opcional pra
 | `repo.bulkInsertIgnore(linhas, opts)` | `ON CONFLICT DO NOTHING` em lote, quebrado no limite de parâmetros; devolve quantas entraram. |
 | `repo.softDelete(chave)` / `repo.restore(chave)` | Exigem `deletedAt` (mixin); lançam sem ele. |
 | `repo.deleteBatch(chaves)` | `DELETE ... IN (...)`, dividido acima do limite de parâmetros; PK composta lança. |
-| `repo.changesSince(filter)` | Delta sync: página + `serverTime` como marca d'água. |
+| `repo.changesSince(filter)` | Delta sync: página + `serverTime`, a marca d'água do pull inteiro. Uma linha pode repetir, nunca faltar. |
 | `repo.cursorPaginate(filter)` | Página por cursor: `{ items, nextCursor }`, sem `COUNT(*)`, PK como desempate; `orderBy` aceita uma ou várias colunas. `InvalidCursor` em cursor inválido. |
 | `select(...).compute({ alias: expr })` | Projeta expressão por alias, **sem agrupar** — é onde a janela entra. |
 | `over(fn, { partitionBy, orderBy, frame })` | `rowNumber`/`rank`/`denseRank`/`lag`/`lead`/`firstValue`/`lastValue` e agregações. |

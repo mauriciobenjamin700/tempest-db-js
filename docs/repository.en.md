@@ -242,10 +242,32 @@ do {
 
 !!! danger "The watermark is `serverTime`, not the newest `updatedAt`"
 
-    `serverTime` is read **before** the query runs. A row committed while the page was
-    being built carries a later timestamp, so it surfaces on the next pull. Using the
-    newest `updatedAt` you received would let that row fall into the gap between the two
-    syncs — and disappear for good.
+    `updatedAt` says when the row was **written**; you only see it after the **commit**. A
+    slow transaction commits rows with an old `updatedAt`, and using the newest value you
+    received as the watermark would leave them in the gap between the two syncs — for good.
+
+    `serverTime` is read **before** the first page and is the same on every page of the
+    pull (the cursor carries it). On PostgreSQL it goes no further than the start of the
+    oldest open transaction, so a row that one has yet to commit surfaces on the next pull.
+
+!!! warning "Apply the rows as an upsert"
+
+    A row can come in **more than one** pull; what does not happen is a row going missing.
+    A transaction forgotten open on PostgreSQL holds the watermark back, and everything
+    that changed since it started is sent again on every pull until it ends.
+
+!!! note "How far the guarantee goes"
+
+    - **PostgreSQL:** open transactions come from `pg_stat_activity`. An ordinary user only
+      sees those of its own role; if other roles write to the table, grant yours
+      `pg_read_all_stats`. A read replica does not show the primary's transactions: sync
+      from the primary. Call it outside a `repeatable read` transaction, whose view of the
+      data is older than the watermark.
+    - **SQLite and MySQL:** the watermark is your process's clock. A transaction of
+      **another** process that is open during the pull may commit rows older than it.
+    - **SQLite with `DEFAULT CURRENT_TIMESTAMP`:** that text only has whole seconds. Rows of
+      the same second as the watermark come back on the next pull, since there is no telling
+      whether they are new. `sql.now()`, which `withTimestamps` uses, stores milliseconds.
 
 !!! info "A deleted row comes back as a tombstone"
 
