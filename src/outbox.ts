@@ -38,6 +38,10 @@ export type OutboxStatus = "pending" | "sending" | "sent" | "failed";
 /**
  * Build the base class for a service's outbox table.
  *
+ * `Model` is read when this runs, not in the `extends` clause: this module and
+ * `index` import each other, and Vite reads a superclass while the module loads,
+ * before `Model` exists.
+ *
  * @param tablename The table to store events in.
  * @returns A model base carrying the outbox columns; extend it to add your own.
  *
@@ -47,7 +51,8 @@ export type OutboxStatus = "pending" | "sending" | "sent" | "failed";
  * ```
  */
 export function outboxModel(name: string) {
-  abstract class OutboxBase extends Model {
+  const Base: typeof Model = Model;
+  abstract class OutboxBase extends Base {
     static override tablename = name;
     /** Monotonic id; also the claim order, so events publish in the order written. */
     id = column.bigInteger().primaryKey();

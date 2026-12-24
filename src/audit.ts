@@ -34,6 +34,10 @@ export type AuditDiff = Record<string, readonly [unknown, unknown]>;
 /**
  * Build the base class for a service's audit-log table.
  *
+ * `Model` is read when this runs, not in the `extends` clause: this module and
+ * `index` import each other, and Vite reads a superclass while the module loads,
+ * before `Model` exists.
+ *
  * @param name The table to store entries in.
  * @returns A model base carrying the audit columns; extend it to add your own.
  *
@@ -43,7 +47,8 @@ export type AuditDiff = Record<string, readonly [unknown, unknown]>;
  * ```
  */
 export function auditLogModel(name: string) {
-  abstract class AuditBase extends Model {
+  const Base: typeof Model = Model;
+  abstract class AuditBase extends Base {
     static override tablename = name;
     /** Monotonic id — also the order the changes happened in. */
     id = column.bigInteger().primaryKey();
