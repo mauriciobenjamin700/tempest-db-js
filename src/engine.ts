@@ -23,6 +23,7 @@ import {
 import { type ModelClass, columnNamesOf, columnsOf } from "./index.js";
 import type { JoinBuilder, JoinNode } from "./join.js";
 import type { InsertBuilder, InsertNode, UpdateBuilder } from "./mutations.js";
+import { mayBeRounded, narrowIntegers } from "./numbers.js";
 import { createPostgresDriver } from "./postgres-driver.js";
 import { type SelectBuilder, select } from "./query.js";
 import { type AggregateShape, coerceAggregateRow, coerceRow } from "./serialize.js";
@@ -105,6 +106,20 @@ function encodeSqliteParam(value: unknown): unknown {
   return value; // number, bigint, string
 }
 
+/** A prepared statement of `node:sqlite`, and how it reads integers. */
+interface NodeStatement {
+  // biome-ignore lint/suspicious/noExplicitAny: node:sqlite StatementSync has no shipped types here.
+  readonly stmt: any;
+  /** Whether integers come as `bigint`, to be narrowed here. */
+  exact: boolean;
+}
+
+/** Make a statement return exact integers from now on. */
+function readExactly(prepared: NodeStatement): void {
+  prepared.stmt.setReadBigInts(true);
+  prepared.exact = true;
+}
+
 /** SQLite driver backed by Node's built-in `node:sqlite` (zero install). */
 export class NodeSqliteDriver implements SyncDriver {
   // biome-ignore lint/suspicious/noExplicitAny: node:sqlite DatabaseSync has no shipped types here.
@@ -115,8 +130,7 @@ export class NodeSqliteDriver implements SyncDriver {
    * compiled statement avoids re-`prepare()` on every call (the dominant cost of
    * per-row inserts and point lookups).
    */
-  // biome-ignore lint/suspicious/noExplicitAny: node:sqlite StatementSync has no shipped types here.
-  private readonly statements = new Map<string, any>();
+  private readonly statements = new Map<string, NodeStatement>();
   private closed = false;
 
   // biome-ignore lint/suspicious/noExplicitAny: accept an already-open DatabaseSync handle.
@@ -145,23 +159,45 @@ export class NodeSqliteDriver implements SyncDriver {
   }
 
   /** Return the cached prepared statement for `sql`, preparing it on first use. */
-  // biome-ignore lint/suspicious/noExplicitAny: statement type is unavailable here.
-  private prepare(sql: string): any {
+  private prepare(sql: string): NodeStatement {
     const cached = this.statements.get(sql);
     if (cached) return cached;
-    const stmt = this.db.prepare(sql);
-    this.statements.set(sql, stmt);
-    return stmt;
+    const prepared: NodeStatement = {
+      stmt: this.db.prepare(sql),
+      exact: false,
+    };
+    if (/\breturning\b/i.test(sql)) readExactly(prepared);
+    this.statements.set(sql, prepared);
+    return prepared;
   }
 
   execute(sql: string, params: readonly unknown[]): DriverResult {
-    const stmt = this.prepare(sql);
+    const prepared = this.prepare(sql);
     const bound = params.map(encodeSqliteParam);
-    if (returnsRows(sql)) {
-      return { rows: stmt.all(...bound) as Record<string, unknown>[], changes: 0 };
-    }
-    const info = stmt.run(...bound);
+    if (returnsRows(sql)) return { rows: this.read(prepared, bound), changes: 0 };
+    const info = prepared.stmt.run(...bound);
     return { rows: [], changes: Number(info.changes ?? 0) };
+  }
+
+  /**
+   * Read every row, with exact integers.
+   *
+   * `node:sqlite` refuses to round an integer beyond 2^53: it throws. Asking for
+   * exact ones from the start would make a `bigint` of every integer of every
+   * query, so a query runs plainly until the first time that happens, and exactly
+   * from there on. A write with `RETURNING` cannot run twice, so that one never
+   * runs plainly.
+   */
+  private read(prepared: NodeStatement, bound: unknown[]): Record<string, unknown>[] {
+    if (!prepared.exact) {
+      try {
+        return prepared.stmt.all(...bound);
+      } catch (error) {
+        if ((error as { code?: unknown }).code !== "ERR_OUT_OF_RANGE") throw error;
+        readExactly(prepared);
+      }
+    }
+    return prepared.stmt.all(...bound).map(narrowIntegers);
   }
 
   /**
@@ -175,8 +211,10 @@ export class NodeSqliteDriver implements SyncDriver {
     params: readonly unknown[],
   ): IterableIterator<Record<string, unknown>> {
     const stmt = this.db.prepare(sql);
-    const bound = params.map(encodeSqliteParam);
-    yield* stmt.iterate(...bound) as IterableIterator<Record<string, unknown>>;
+    stmt.setReadBigInts(true);
+    for (const row of stmt.iterate(...params.map(encodeSqliteParam))) {
+      yield narrowIntegers(row);
+    }
   }
 
   /** Close the database. Closing it again does nothing. */
@@ -206,6 +244,8 @@ export class BetterSqliteDriver implements SyncDriver {
   /** Prepared-statement cache keyed by SQL text — see {@link NodeSqliteDriver}. */
   // biome-ignore lint/suspicious/noExplicitAny: see above.
   private readonly statements = new Map<string, any>();
+  /** The cached statements that read integers as `bigint`, to be narrowed here. */
+  private readonly exact = new WeakSet<object>();
 
   // biome-ignore lint/suspicious/noExplicitAny: accept an already-open Database handle.
   constructor(database: any) {
@@ -249,6 +289,7 @@ export class BetterSqliteDriver implements SyncDriver {
     const cached = this.statements.get(sql);
     if (cached) return cached;
     const stmt = this.db.prepare(sql);
+    if (stmt.reader && !stmt.readonly) this.readExactly(stmt);
     this.statements.set(sql, stmt);
     return stmt;
   }
@@ -256,13 +297,34 @@ export class BetterSqliteDriver implements SyncDriver {
   execute(sql: string, params: readonly unknown[]): DriverResult {
     const stmt = this.prepare(sql);
     const bound = params.map(encodeSqliteParam);
-    // better-sqlite3 throws when all()/run() is called on the wrong statement
-    // kind, and it already knows which is which — ask it instead of guessing.
-    if (stmt.reader) {
-      return { rows: stmt.all(...bound) as Record<string, unknown>[], changes: 0 };
-    }
+    if (stmt.reader) return { rows: this.read(stmt, bound), changes: 0 };
     const info = stmt.run(...bound);
     return { rows: [], changes: Number(info.changes ?? 0) };
+  }
+
+  /** Make a statement return exact integers from now on. */
+  // biome-ignore lint/suspicious/noExplicitAny: statement type is optional here.
+  private readExactly(stmt: any): void {
+    stmt.safeIntegers(true);
+    this.exact.add(stmt);
+  }
+
+  /**
+   * Read every row, with exact integers.
+   *
+   * `better-sqlite3` rounds an integer beyond 2^53 without saying so. As in
+   * {@link NodeSqliteDriver}, a query runs plainly until one shows up, and exactly
+   * from there on; a write with `RETURNING` cannot run twice, so that one never
+   * runs plainly.
+   */
+  // biome-ignore lint/suspicious/noExplicitAny: statement type is optional here.
+  private read(stmt: any, bound: unknown[]): Record<string, unknown>[] {
+    if (!this.exact.has(stmt)) {
+      const rows: Record<string, unknown>[] = stmt.all(...bound);
+      if (!mayBeRounded(rows)) return rows;
+      this.readExactly(stmt);
+    }
+    return stmt.all(...bound).map(narrowIntegers);
   }
 
   /**
@@ -275,9 +337,10 @@ export class BetterSqliteDriver implements SyncDriver {
     sql: string,
     params: readonly unknown[],
   ): IterableIterator<Record<string, unknown>> {
-    const stmt = this.db.prepare(sql);
-    const bound = params.map(encodeSqliteParam);
-    yield* stmt.iterate(...bound) as IterableIterator<Record<string, unknown>>;
+    const stmt = this.db.prepare(sql).safeIntegers(true);
+    for (const row of stmt.iterate(...params.map(encodeSqliteParam))) {
+      yield narrowIntegers(row);
+    }
   }
 
   close(): void {

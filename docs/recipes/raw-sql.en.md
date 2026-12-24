@@ -93,6 +93,12 @@ const claimed = await session
 claimed[0].createdAt instanceof Date;  // true
 ```
 
+!!! info "64-bit integers without `as`"
+
+    On SQLite and MySQL an integer comes as a `number` while a number holds it exactly,
+    and as a `bigint` beyond 2^53. On PostgreSQL a `BIGINT` comes as text, whatever its
+    size: that is how `postgres.js` delivers it.
+
 ## When *not* to use it
 
 `raw` is the exception, not the default. Before reaching for it, check whether the

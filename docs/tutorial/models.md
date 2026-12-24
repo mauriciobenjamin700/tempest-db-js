@@ -67,7 +67,8 @@ do SQLAlchemy. Cada um é um **tipo SQL distinto** mapeado pro tipo TS certo:
     - `varchar(n)` é limitado (`VARCHAR(n)`); `text` é ilimitado (`TEXT`) — tipos SQL
       distintos, como no SQLAlchemy.
     - `bigInteger` mapeia pra **`bigint`** (não `number`) pra preservar 64 bits sem
-      perder precisão.
+      perder precisão. Já uma coluna `integer` que guarda um valor além de 2^53 lança
+      ao ser lida: um `number` só poderia arredondá-lo.
     - `numeric`/`decimal` mapeiam pra **`string`** — o JS não tem decimal exato, e
       stringificar preserva a precisão em vez de jogá-la num float.
     - `enum("admin", "user")` infere a **união literal** `"admin" | "user"`.

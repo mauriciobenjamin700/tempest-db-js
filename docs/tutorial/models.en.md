@@ -66,7 +66,8 @@ generic types. Each one is a **distinct SQL type** mapped to the right TS type:
     - `varchar(n)` is bounded (`VARCHAR(n)`); `text` is unbounded (`TEXT`) — distinct
       SQL types, just like in SQLAlchemy.
     - `bigInteger` maps to **`bigint`** (not `number`) to preserve 64 bits without
-      losing precision.
+      losing precision. An `integer` column that holds a value beyond 2^53 throws when
+      read: a `number` could only round it.
     - `numeric`/`decimal` map to **`string`** — JS has no exact decimal, and
       stringifying preserves precision instead of throwing it into a float.
     - `enum("admin", "user")` infers the **literal union** `"admin" | "user"`.
