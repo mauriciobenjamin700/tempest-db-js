@@ -282,19 +282,23 @@ sequência de **table-rebuild**:
 
 ```sql
 -- alter_column / drop_column / mudar constraint em SQLite:
-PRAGMA foreign_keys=off;
-BEGIN;
-CREATE TABLE _users_new ( ...schema novo... );
-INSERT INTO _users_new (col_comuns) SELECT col_comuns FROM users;
+PRAGMA foreign_keys=off;          -- fora da transação, senão é ignorado
+BEGIN IMMEDIATE;
+CREATE TABLE __new_users ( ...schema novo... );
+INSERT INTO __new_users (col_comuns) SELECT col_comuns FROM users;
 DROP TABLE users;
-ALTER TABLE _users_new RENAME TO users;
--- recria índices/triggers
+PRAGMA legacy_alter_table=ON;     -- senão uma view sobre users impede o rename
+ALTER TABLE __new_users RENAME TO users;
+PRAGMA legacy_alter_table=OFF;
+-- recria índices e triggers
+PRAGMA foreign_key_check;         -- órfão novo → ROLLBACK
 COMMIT;
-PRAGMA foreign_keys=on;
+PRAGMA foreign_keys=on;           -- volta ao valor anterior
 ```
 
-Isso é **gerado pelo renderer**, transparente pro autor da migração — ele só
-escreveu `op.alterColumn(...)`. Postgres recebe `ALTER TABLE ... ALTER COLUMN ...`
+Isso é transparente pro autor da migração — ele só escreveu `op.alterColumn(...)`.
+O runner conhece a tabela inteira pelo replay do histórico (`lower.ts`) e troca a
+operação por um `recreate_table`. Postgres recebe `ALTER TABLE ... ALTER COLUMN ...`
 direto. **Mesma migração, dialetos diferentes** — o ponto-chave.
 
 ---
@@ -312,13 +316,24 @@ CREATE TABLE tempest_db_js_migrations (
 );
 ```
 
-- `tempest-db-js upgrade head`: calcula ordem topológica das revisões não aplicadas e
-  aplica cada `up()` numa transação (onde o dialeto suporta DDL transacional —
-  Postgres sim; SQLite sim; alguns DDL no MySQL não, mas MySQL está fora do escopo
-  inicial).
-- `tempest-db-js downgrade <rev>`: aplica `down()` na ordem inversa até a revisão alvo.
-- **Lock**: advisory lock (Postgres) ou arquivo-lock (SQLite) pra evitar duas
-  migrações concorrentes em deploy.
+- `upgrade`: calcula a ordem topológica das revisões não aplicadas e roda cada `up()`
+  numa transação **junto com a linha da tabela de versões**. MySQL não tem DDL
+  transacional: lá cada comando faz commit sozinho.
+- `downgrade [N]`: reverte as N últimas na ordem inversa da aplicação. A ordem vem de
+  `applied_at`; revisões aplicadas juntas têm o mesmo valor, e entre elas (ou quando
+  um valor não é data) vale o inverso da ordem topológica.
+- **Lock**: `pg_try_advisory_xact_lock` no Postgres, `BEGIN IMMEDIATE` no SQLite. O
+  conjunto aplicado é relido com a trava na mão; se mudou, a migração é preparada de
+  novo. No Postgres a trava é pedida em intervalos, e não numa chamada que bloqueia:
+  uma sessão bloqueada segura um snapshot, e o `CREATE INDEX CONCURRENTLY` de quem tem
+  a trava espera por todos os snapshots.
+- **`transaction: false`**: para comandos que recusam transação. No Postgres a trava
+  passa a ser de sessão; no SQLite não há trava que conviva com `VACUUM`.
+- O SQL de `op.execute()` é lido antes de rodar (`sql-text.ts`): `BEGIN`/`COMMIT`
+  próprios são recusados com explicação, o script é dividido em comandos no SQLite, e
+  `PRAGMA foreign_keys` é aplicado fora da transação, onde faz efeito.
+- As duas variantes do runner (sync e async) dirigem **o mesmo procedimento**, escrito
+  como gerador em `apply.ts`.
 
 ---
 

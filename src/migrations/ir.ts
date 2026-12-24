@@ -135,6 +135,15 @@ export function renameConditionColumns(
         return { ...current, args: current.args.map(expr) };
       case "cast":
         return { ...current, operand: expr(current.operand) };
+      case "case":
+        return {
+          ...current,
+          branches: current.branches.map((branch) => ({
+            when: renameConditionColumns(branch.when, toColumn),
+            result: expr(branch.result),
+          })),
+          fallback: current.fallback ? expr(current.fallback) : null,
+        };
       default:
         return current;
     }
@@ -163,6 +172,37 @@ export function renameConditionColumns(
 }
 
 /**
+ * The columns a condition mentions.
+ *
+ * A constraint or a partial index has to be dropped before a column it reads
+ * changes type, and the condition is the only place that says which ones it reads.
+ *
+ * @param node The condition, in database-name space.
+ * @returns The column names.
+ */
+export function columnsInCondition(node: CondNode): Set<string> {
+  const found: Set<string> = new Set();
+  renameConditionColumns(node, (name) => {
+    found.add(name);
+    return name;
+  });
+  return found;
+}
+
+/**
+ * Reduce a default to what the schema stores.
+ *
+ * `sql.now()` arrives with the brand and the empty parameter list the query
+ * builder needs. Neither survives a migration file, so keeping them here would
+ * make a reflected column differ from the same one read back.
+ */
+function defaultOf(value: DefaultValue | null): DefaultIR {
+  return value?.kind === "expression"
+    ? { kind: "expression", expression: value.expression }
+    : value;
+}
+
+/**
  * Reflect one model class into a `TableIR`.
  *
  * The IR is keyed by **database** column names, so a model that maps
@@ -186,7 +226,7 @@ export function reflectTable(model: ModelClass): TableIR {
       type: col.type,
       notNull: col.flags.notNull || isPk,
       primaryKey: isPk,
-      default: col.defaultValue,
+      default: defaultOf(col.defaultValue),
       unique: col.flags.unique,
       references: col.reference,
       ...(col.identityMode ? { identity: col.identityMode } : {}),

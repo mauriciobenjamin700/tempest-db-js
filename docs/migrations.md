@@ -86,6 +86,106 @@ const migration: Migration = {
 };
 ```
 
+### Tudo ou nada, e uma vez só
+
+Cada migração roda **em uma transação**, junto com a linha que a registra como
+aplicada. Se um comando falha no meio, o banco volta a ser o que era antes dela, e as
+anteriores continuam aplicadas:
+
+```ts
+import { MigrationFailed } from "tempest-db-js/migrations";
+
+try {
+  await runner.upgrade(migrations, new Date().toISOString());
+} catch (error) {
+  if (error instanceof MigrationFailed) {
+    error.revision;  // qual falhou
+    error.state;     // "rolled back" | "untouched" | "partly applied"
+    error.sql;       // o comando que falhou
+    error.completed; // as que esta execução já tinha aplicado
+    error.cause;     // o erro do driver
+  }
+}
+```
+
+Dois processos que sobem juntos não rodam a mesma migração duas vezes: o segundo
+espera a trava, relê o que está aplicado e segue.
+
+| Banco | Transação | Trava |
+| --- | --- | --- |
+| PostgreSQL | sim | *advisory lock*, uma por schema |
+| SQLite | sim | `BEGIN IMMEDIATE` (espera até 10 s) |
+| MySQL | não: cada DDL já faz commit | não |
+
+!!! warning "O SQL da migração não leva `BEGIN` nem `COMMIT`"
+
+    Um `COMMIT` dentro de `op.execute()` encerraria a transação que registra a
+    migração. O runner reconhece isso **antes** de rodar qualquer coisa e explica o
+    que mudar.
+
+### Quando o comando não aceita transação
+
+`CREATE INDEX CONCURRENTLY` e `VACUUM` se recusam a rodar dentro de uma transação.
+Coloque o comando numa migração só dele e desligue a transação:
+
+```ts
+const migration: Migration = {
+  revision: "m2",
+  downRevision: ["m1"],
+  transaction: false,                     // (1)!
+  up: (op) =>
+    op.execute(
+      "CREATE INDEX CONCURRENTLY ix_users_name ON users (name)",
+      "DROP INDEX CONCURRENTLY ix_users_name",
+    ),
+  down: () => undefined,                  // (2)!
+};
+```
+
+1. Em um arquivo gerado, acrescente `transaction: false` ao objeto exportado.
+2. Um `down()` que não registra nada recebe o inverso do `up()`.
+
+No PostgreSQL ela continua sob uma trava, agora de sessão. No SQLite não há trava
+nesse modo: rode essa migração a partir de um processo só.
+
+!!! danger "Sem transação, uma falha deixa o que já rodou"
+
+    O erro chega com `state: "partly applied"`, e a migração não fica registrada. Um
+    `CREATE INDEX CONCURRENTLY` que falha deixa um índice inválido: apague-o antes de
+    tentar de novo.
+
+### Reverter
+
+`downgrade(migrations, n)` reverte as `n` últimas, da mais nova para a mais antiga.
+`n` é um inteiro a partir de 1; qualquer outra coisa é um `RangeError`.
+
+Num histórico com branches, "a última" é a que foi aplicada por último, segundo o
+horário gravado na tabela de versões. Revisões aplicadas juntas têm o mesmo horário, e
+entre elas vale a ordem do grafo.
+
+Se o `down()` lança um erro, a reversão para ali e nada muda. É assim que uma migração
+diz que não tem volta:
+
+```ts
+down: () => {
+  throw new Error("os valores antigos foram apagados");
+},
+```
+
+### SQL escrito à mão
+
+`op.execute()` aceita um script com vários comandos. No SQLite cada comando é
+preparado em separado, então o script é dividido, respeitando aspas, comentários e o
+corpo de um `CREATE TRIGGER`:
+
+```ts
+op.execute(`
+  -- preenche a coluna nova
+  UPDATE users SET slug = lower(name);
+  CREATE INDEX ix_users_slug ON users (slug);
+`);
+```
+
 ## 5. Grafo de revisões (DAG)
 
 `downRevision` é uma **lista de pais** — o histórico é um DAG, não uma corrente.
@@ -104,12 +204,32 @@ heads(migrations);      // revisões sem filhos (avisa se > 1)
 O SQLite não faz `ALTER COLUMN`. O tempest-db-js resolve com **table-rebuild** (igual ao
 batch mode do Alembic): a operação `recreate_table` cria uma tabela nova com o
 schema-alvo, copia as colunas comuns, e troca os nomes — **preservando os dados**.
-No PostgreSQL a mesma operação vira `ALTER/ADD/DROP` por coluna.
+No PostgreSQL a mesma operação vira só o que mudou: `ALTER/ADD/DROP` de coluna,
+restrição e índice.
 
 ```ts
 // numa migração:
 up: (op) => op.recreateTable(reflectTable(UserOld), reflectTable(UserNew)),
 ```
+
+Uma migração que registra `alter_column`, `add_constraint` ou `drop_constraint`
+também roda no SQLite: o runner conhece a tabela pelo histórico e a reconstrói.
+
+O que o rebuild cuida por você:
+
+- as **linhas que apontam para a tabela** ficam: as chaves estrangeiras são desligadas
+  fora da transação e voltam ao valor que tinham;
+- as **views** continuam funcionando, e os **triggers** e os índices criados à mão são
+  recriados;
+- antes do commit, `PRAGMA foreign_key_check` procura órfãos **novos**; se houver, a
+  migração falha e é desfeita;
+- uma cópia `__new_<tabela>` deixada por uma execução interrompida não atrapalha a
+  próxima.
+
+!!! warning "Coluna que as migrações não conhecem"
+
+    Se a tabela tem uma coluna criada fora das migrações, o rebuild a apagaria. Ele
+    para e diz qual é: declare-a no modelo, ou apague-a numa migração.
 
 ## 7. Drift: o banco diverge dos modelos?
 
@@ -172,10 +292,10 @@ export default defineMigrationConfig({
 
 !!! info "Sync e async pelo mesmo caminho"
 
-    O CLI adapta o driver com `toAsyncDriver` e roda tudo no
-    `AsyncMigrationRunner`. Um driver sync e um async têm a mesma forma — a
-    diferença só aparece no valor de retorno, e `await` normaliza os dois. Por
-    isso não existe flag `async` no config para você errar.
+    O CLI roda tudo no `AsyncMigrationRunner`, que aceita os dois tipos de
+    driver. Um driver sync e um async têm a mesma forma — a diferença só aparece
+    no valor de retorno, e `await` normaliza os dois. Por isso não existe flag
+    `async` no config para você errar.
 
 !!! warning "`check` por dialeto"
 
@@ -230,5 +350,7 @@ que ainda não migra é exatamente o que alguém precisa dumpar.
 - `generateMigration(...)` → arquivo TS editável com `up()`/`down()` invertido.
 - `MigrationRunner.upgrade/downgrade` aplica/reverte de verdade, com version table;
   o CLI usa o `AsyncMigrationRunner` e roda nos 3 bancos.
+- Cada migração é **uma transação sob uma trava** (PostgreSQL e SQLite); quem não
+  aceita transação declara `transaction: false`.
 - Grafo **DAG** (`topoOrder`/`heads`) suporta branch/merge.
 - **SQL só no renderer do dialeto** — nunca um `.sql` solto.

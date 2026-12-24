@@ -25,8 +25,8 @@ import { AsyncMigrationRunner, type Migration, Op } from "./runner.js";
 export interface CliConfig {
   /**
    * The driver for the live database — sync (SQLite) or async (PostgreSQL,
-   * MySQL). Both are accepted: the CLI adapts either to the async runner, so a
-   * Postgres migration runs through the same commands as a SQLite one.
+   * MySQL). Both are accepted, so a Postgres migration runs through the same
+   * commands as a SQLite one.
    */
   readonly driver: SyncDriver | AsyncDriver;
   readonly dialect: Dialect;
@@ -125,9 +125,8 @@ async function pending(
  * Commands: `current`, `history`, `heads`, `upgrade [--sql]`, `downgrade [N]`,
  * `check`, `revision -m <msg> [--autogenerate]`.
  *
- * Async for every dialect: the config's driver is adapted with
- * {@link toAsyncDriver}, so SQLite and PostgreSQL take the same path and the CLI
- * is not silently SQLite-only.
+ * Async for every dialect: the runner takes either kind of driver, so SQLite and
+ * PostgreSQL take the same path and the CLI is not silently SQLite-only.
  *
  * @param argv The command and its arguments (without the program name).
  * @param config The driver, migrations, and models to operate on.
@@ -138,8 +137,7 @@ export async function runMigrationCli(
   config: CliConfig,
 ): Promise<CliResult> {
   const [command, ...rest] = argv;
-  const driver = toAsyncDriver(config.driver);
-  const runner = new AsyncMigrationRunner(driver, config.dialect);
+  const runner = new AsyncMigrationRunner(config.driver, config.dialect);
   const appliedAt = config.appliedAt ?? "1970-01-01T00:00:00.000Z";
 
   switch (command) {
@@ -191,7 +189,11 @@ export async function runMigrationCli(
 
     case "check": {
       if (!config.models) return fail(["check requires models in the config"]);
-      const drift = await checkDriftAsync(driver, config.dialect, config.models);
+      const drift = await checkDriftAsync(
+        toAsyncDriver(config.driver),
+        config.dialect,
+        config.models,
+      );
       // Pending model changes not yet captured by a migration.
       const undiffed = diffSchema(
         replaySchema(config.migrations),

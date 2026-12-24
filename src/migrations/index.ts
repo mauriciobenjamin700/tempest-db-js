@@ -49,6 +49,8 @@ export {
   type MigrationDraft,
 } from "./codegen.js";
 
+export { type FailureState, MigrationFailed } from "./failure.js";
+
 export {
   AsyncMigrationRunner,
   type Migration,
