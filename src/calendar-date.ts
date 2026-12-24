@@ -18,18 +18,24 @@ export class CalendarDate extends Date {
   }
 }
 
+/** Operators that ask which day it is, rather than what comes before or after. */
+const DAY_OPERATORS: ReadonlySet<string> = new Set(["eq", "ne", "in", "notIn"]);
+
 /**
  * Prepare a value to be compared with a `date` column.
  *
- * Storing a `Date` keeps its day, but comparing has to keep the time: `day < now`
- * includes today, and cutting `now` to its day would leave today out. Only an
- * operand at midnight UTC stands for a day.
+ * A day never equals a moment within it, so an equality asks for the day: whoever
+ * stored a `Date` finds the row with the same `Date`. An ordering has to keep the
+ * time: `day < now` includes today, and cutting `now` to its day would leave today
+ * out.
  *
  * @param value The operand, already in stored representation.
- * @returns The operand, as a plain `Date` when it has a time of day.
+ * @param operator The operator it belongs to, when there is one.
+ * @returns The operand, as a plain `Date` when its time of day counts.
  */
-export function toComparable(value: unknown): unknown {
+export function toComparable(value: unknown, operator?: string): unknown {
   if (!(value instanceof CalendarDate)) return value;
+  if (operator !== undefined && DAY_OPERATORS.has(operator)) return value;
   return value.getTime() % MS_PER_DAY === 0 ? value : new Date(value);
 }
 

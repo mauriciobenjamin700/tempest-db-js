@@ -307,6 +307,7 @@ parseDatabaseUrl("postgresql://app:secret@localhost:5432/mydb");
 //   password: "secret", database: "mydb", driver: null, options: {}, raw: "..." }
 
 parseDatabaseUrl("sqlite:///app.db");      // { dialect: "sqlite", database: "app.db", ... }
+parseDatabaseUrl("sqlite:///app.db?mode=ro"); // + options: { mode: "ro" } → abre só para leitura
 detectDialect("sqlite://:memory:");        // "sqlite"
 ```
 
@@ -315,7 +316,7 @@ detectDialect("sqlite://:memory:");        // "sqlite"
 | `parseDatabaseUrl(url)` | `ParsedDatabaseUrl` (dialeto + partes de conexão). |
 | `detectDialect(url)` | Só o `Dialect` (`"sqlite" \| "postgresql"`). |
 | `ParsedDatabaseUrl` | Tipo do resultado. |
-| `InvalidDatabaseUrl` | Erro lançado em URL sem scheme ou dialeto desconhecido. |
+| `InvalidDatabaseUrl` | Erro lançado em URL sem scheme, dialeto desconhecido ou opção que o SQLite ignoraria. A mensagem mostra a URL com `***` no lugar da senha. |
 
 ## Serialização
 
@@ -383,11 +384,12 @@ Banco identificado pela URL; execução **async por padrão**, sync opcional pra
 | `engine.session()` | Abre uma `Session`/`SyncSession`. |
 | `engine.transaction(fn)` | Bloco transacional (commit/rollback automático). |
 | `engine.close()` | Fecha o driver. |
-| `session.execute(builder)` | Roda e coage; retorna um `Result`. |
+| `session.execute(builder)` | Roda e coage; retorna um `Result`. No async, `await` direto espera e devolve o `SyncResult`. |
 | `session.raw(sql, params?, opts?)` | Statement cru **parametrizado**; mesmo `Result`. `{ as: Model }` coage as linhas. |
 | `toAsyncDriver(driver)` | Adapta driver sync **ou** async à interface async (usado pelo CLI). |
 | `session.stream(builder)` | Iteração preguiçosa (sync: `Iterable`; async: `AsyncIterable`). |
-| `session.beginNested(fn)` | Savepoint (transação aninhada), nas duas sessions. Recuperável: falha só descarta o savepoint. |
+| `session.beginNested(fn)` | Savepoint (transação aninhada), nas duas sessions. Recuperável: falha só descarta o savepoint. Fora de uma transação lança `TransactionError`. |
+| `TransactionError` | Transação usada de um jeito que não funciona: `tx` depois do fim, savepoint fora de bloco, `COMMIT` recusado (motivo em `cause`), segunda transação independente no SQLite. |
 | `transaction(fn, { isolation, readOnly })` | Características do bloco. SQLite só aceita `serializable`; nível/`readOnly` em bloco aninhado lança. |
 | `session.unitOfWork()` | Identity map + change log; `get`/`track`/`add`/`remove` e `flush()` numa transação. |
 | `session.transactionDepth` / `session.inTransaction` | Profundidade dos blocos abertos; `transaction()` aninhado adere ao de fora. |

@@ -151,3 +151,47 @@ describe("customType — execution", () => {
     expect(row.amount).toBeNull();
   });
 });
+
+describe("customType — declared values", () => {
+  class Wallet extends Model {
+    static override tablename = "wallets";
+    id = column.integer().primaryKey();
+    balance = money().notNull().default(new Money(500n));
+    limit = money().onUpdate(new Money(900n));
+    reviewedAt = money().default(sql.raw("1"));
+  }
+
+  it("goes through toDb in a default, in the DDL and in the row", async () => {
+    const table = reflectTable(Wallet);
+    expect(table.columns.balance?.default).toEqual({ kind: "literal", value: 500n });
+    const ddl = renderOperation({ kind: "create_table", table }, "sqlite");
+    expect(ddl[0]).toContain('"balance" INTEGER NOT NULL DEFAULT 500');
+    expect(ddl[0]).toContain('"reviewedAt" INTEGER DEFAULT 1');
+
+    const engine = createEngine("sqlite://:memory:");
+    for (const statement of ddl) await engine.session().raw(statement);
+    const wallets = new BaseRepository(Wallet, engine.session());
+    expect((await wallets.create({ id: 1 })).balance).toEqual(new Money(500n));
+    await wallets.update({ id: 1 }, { balance: new Money(7n) });
+    const updated = await wallets.getById(1);
+    expect(updated.balance).toEqual(new Money(7n));
+    expect(updated.limit).toEqual(new Money(900n));
+    await engine.close();
+  });
+
+  it("keeps everything the base column declares", () => {
+    const sequence = customType<Money, bigint>({
+      base: () => column.bigInteger().identity({ always: true }).unique().name("seq_no"),
+      toDb: (value) => value.cents,
+      fromDb: (cents) => new Money(cents),
+    });
+    class Entry extends Model {
+      static override tablename = "entries";
+      id = column.uuid().primaryKey();
+      seq = sequence();
+    }
+    const table = reflectTable(Entry);
+    const [ddl] = renderOperation({ kind: "create_table", table }, "postgresql");
+    expect(ddl).toContain('"seq_no" BIGINT NOT NULL GENERATED ALWAYS AS IDENTITY UNIQUE');
+  });
+});

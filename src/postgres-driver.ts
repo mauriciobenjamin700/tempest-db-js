@@ -27,6 +27,7 @@ import type {
   ReservedAsyncDriver,
 } from "./engine.js";
 import { formatNaiveTimestamp, parseNaiveTimestamp } from "./naive-timestamp.js";
+import { type ClientOptions, correctPostgresJs3 } from "./postgres-js3.js";
 
 /** The type id PostgreSQL gives `timestamp` without time zone. */
 const TIMESTAMP_OID: number = 1114;
@@ -78,8 +79,16 @@ interface PostgresReserved extends PostgresRunner {
 
 /** The postgres.js client, as far as this driver uses it. */
 interface PostgresClient extends PostgresRunner {
+  readonly options?: ClientOptions;
+  typed(value: unknown, type: number): unknown;
   reserve(): Promise<PostgresReserved>;
   end(): Promise<void>;
+}
+
+/** A type the application registered through `driverOptions.types`. */
+interface CustomType {
+  /** The type ids it reads. */
+  readonly from?: unknown;
 }
 
 /** Hears each session parameter the server reports. */
@@ -99,15 +108,100 @@ function lostConnection(error: unknown): boolean {
   return SOCKET_LOST.has(code) || SESSION_ENDED.has(code);
 }
 
-/** Send a `date` column its day; everything else is postgres.js's to encode. */
-function encodeParams(params: readonly unknown[]): unknown[] {
-  return params.map((value) => (value instanceof CalendarDate ? value.toDay() : value));
+/** Whether a statement is one PostgreSQL opens a cursor for. */
+const READS: RegExp = /^[\s(]*(?:select|values|with)\b/i;
+
+/** A write in a `WITH`, or after it. PostgreSQL has no cursor for those. */
+const WRITES_IN_WITH: RegExp = /[()]\s*(?:insert|update|delete|merge)\b/i;
+
+/** How many rows a cursor brings per round trip. */
+const CURSOR_ROWS = 1000;
+
+/** The rows of one round trip. */
+type Batch = readonly Record<string, unknown>[];
+
+/**
+ * Hand the rows of each batch one by one.
+ *
+ * Only the outermost generator does it: every one a row goes through costs it a trip
+ * around the event loop.
+ */
+async function* rowsIn(
+  batches: AsyncIterableIterator<Batch>,
+): AsyncIterableIterator<Record<string, unknown>> {
+  for await (const batch of batches) {
+    for (const row of batch) yield row;
+  }
+}
+
+/** The number of the last cursor, which makes its name unique in a transaction. */
+let lastCursor = 0;
+
+/**
+ * Read the rows of a query in batches, on a connection with an open transaction.
+ *
+ * The cursor is one of SQL, not the one of postgres.js: that one keeps the
+ * connection to itself until the last row, so a statement awaited inside the loop
+ * would wait for the loop, and the loop for it.
+ *
+ * @param driver The connection.
+ * @param sql The query.
+ * @param params Its parameters.
+ * @returns Its batches.
+ */
+async function* readCursor(
+  driver: AsyncDriver,
+  sql: string,
+  params: readonly unknown[],
+): AsyncIterableIterator<Batch> {
+  if (!READS.test(sql) || WRITES_IN_WITH.test(sql)) {
+    yield (await driver.execute(sql, params)).rows;
+    return;
+  }
+  lastCursor += 1;
+  const name = `tdbjs_${lastCursor}`;
+  await driver.execute(`DECLARE ${name} NO SCROLL CURSOR FOR ${sql}`, params);
+  try {
+    let size: number = CURSOR_ROWS;
+    while (size === CURSOR_ROWS) {
+      const { rows } = await driver.execute(`FETCH ${CURSOR_ROWS} FROM ${name}`, []);
+      size = rows.length;
+      yield rows;
+    }
+  } finally {
+    await driver.execute(`CLOSE ${name}`, []).catch(() => undefined);
+  }
+}
+
+/** Turns the parameters of a statement into what postgres.js binds. */
+type ParamEncoder = (params: readonly unknown[]) => unknown[];
+
+/** The type id that leaves the type of a parameter for the server to say. */
+const UNKNOWN_TYPE = 0;
+
+/**
+ * Build the parameter encoder of a client.
+ *
+ * A `date` column gets its day. An array goes with no type: postgres.js 3 takes the
+ * type of its first element for the whole of it, so a `boolean[]` is announced as a
+ * `boolean` and the server refuses it. Everything else is postgres.js's to encode.
+ */
+function paramEncoder(client: PostgresClient): ParamEncoder {
+  const encode = (value: unknown): unknown => {
+    if (value instanceof CalendarDate) return value.toDay();
+    return Array.isArray(value) ? client.typed(value, UNKNOWN_TYPE) : value;
+  };
+  return (params) => params.map(encode);
 }
 
 /** Shape a postgres.js result array into our `DriverResult`. */
 function toResult(rows: unknown): DriverResult {
-  const list = rows as Record<string, unknown>[] & { count?: number };
-  return { rows: Array.from(list), changes: list.count ?? list.length };
+  const list = rows as Record<string, unknown>[] & { count?: number; command?: string };
+  return {
+    rows: Array.from(list),
+    changes: list.count ?? list.length,
+    command: list.command,
+  };
 }
 
 /**
@@ -123,6 +217,7 @@ function toResult(rows: unknown): DriverResult {
  * forever.
  *
  * @param reserved The client `reserve()` returned.
+ * @param encodeParams Prepares the parameters of a statement.
  * @param settle Called once, when the caller is done, with the error that ended
  *   the connection, if one did.
  * @returns A driver that rejects once the connection is lost, and only gives a
@@ -130,6 +225,7 @@ function toResult(rows: unknown): DriverResult {
  */
 function pinConnection(
   reserved: PostgresReserved,
+  encodeParams: ParamEncoder,
   settle: (lost: unknown) => void,
 ): ReservedAsyncDriver {
   let connection: PostgresConnection | null = null;
@@ -159,8 +255,9 @@ function pinConnection(
     }
     settle(lost?.error);
   };
-  return {
+  const pinned: ReservedAsyncDriver = {
     async execute(sql: string, params: readonly unknown[]): Promise<DriverResult> {
+      if (released) throw new Error("This connection went back to the pool.");
       if (lost) throw lost.error;
       try {
         return toResult(
@@ -174,18 +271,45 @@ function pinConnection(
         throw error;
       }
     },
+    iterate: (sql, params) => rowsIn(readCursor(pinned, sql, params)),
     release,
     close: release,
   };
+  return pinned;
+}
+
+/**
+ * Read the rows of a query in a transaction of their own.
+ *
+ * It commits even when the loop stops early: a query that calls a function which
+ * writes keeps what it wrote, as it does outside of a cursor.
+ */
+async function* inTransaction(
+  driver: AsyncDriver,
+  sql: string,
+  params: readonly unknown[],
+): AsyncIterableIterator<Batch> {
+  await driver.execute("BEGIN", []);
+  let failed = false;
+  try {
+    yield* readCursor(driver, sql, params);
+  } catch (error) {
+    failed = true;
+    throw error;
+  } finally {
+    if (failed) await driver.execute("ROLLBACK", []).catch(() => undefined);
+    else await driver.execute("COMMIT", []);
+  }
 }
 
 /** One postgres.js pool, and how much work is still using it. */
 interface Generation {
   readonly client: PostgresClient;
+  readonly encodeParams: ParamEncoder;
   active: number;
   /** Aborted when the pool is replaced. */
   readonly retired: AbortController;
-  /** Resolves when a retired pool finished its work. */
+  /** Resolves when a pool that takes no more work finished what it had. */
   readonly drained: Promise<void>;
   readonly drain: () => void;
 }
@@ -239,6 +363,8 @@ async function reserveFrom(generation: Generation): Promise<PostgresReserved | n
 class PostgresPool {
   private current: Generation | null = null;
   private closed = false;
+  /** How many streams hold a connection. */
+  private streams = 0;
   private readonly draining = new Set<Promise<void>>();
 
   /** @param open Opens a new postgres.js pool. */
@@ -249,13 +375,56 @@ class PostgresPool {
     const generation: Generation = this.enter();
     let failure: unknown;
     try {
-      return toResult(await generation.client.unsafe(sql, encodeParams(params)));
+      const { client, encodeParams } = generation;
+      return toResult(await client.unsafe(sql, encodeParams(params)));
     } catch (error) {
       failure = error;
       throw error;
     } finally {
       this.leave(generation, failure);
     }
+  }
+
+  /**
+   * Read the rows of a query in batches.
+   *
+   * A cursor only lives in a transaction, so it holds a connection until the loop
+   * ends, and the loop usually needs another one for what it does with each row. If
+   * streams could take them all, each loop would wait for the others forever, so
+   * they leave one free: past that point the rows come all at once.
+   *
+   * @param sql The query.
+   * @param params Its parameters.
+   * @param check Whether to run `SELECT 1` on the connection first.
+   * @returns Its batches.
+   */
+  async *stream(
+    sql: string,
+    params: readonly unknown[],
+    check: boolean,
+  ): AsyncIterableIterator<Batch> {
+    if (!READS.test(sql) || this.streams >= this.size() - 1) {
+      yield (await this.run(sql, params)).rows;
+      return;
+    }
+    this.streams += 1;
+    try {
+      const pinned: ReservedAsyncDriver = await this.pin(check);
+      try {
+        yield* inTransaction(pinned, sql, params);
+      } finally {
+        await pinned.release();
+      }
+    } finally {
+      this.streams -= 1;
+    }
+  }
+
+  /** How many connections the pool in use can open. */
+  private size(): number {
+    const generation: Generation = this.enter();
+    this.leave(generation, undefined);
+    return generation.client.options?.max ?? 1;
   }
 
   /**
@@ -281,19 +450,20 @@ class PostgresPool {
   }
 
   /**
-   * Close the pool in use, and wait for the retired ones to finish.
+   * Refuse new work, and close once what is running ends: statements, transactions
+   * and streams.
    *
-   * The pool in use can lose a connection while it closes, and postgres.js 3 then
-   * never reports that it ended. Losing it retires the pool, so its work being
-   * over counts as closed too.
+   * Waiting is done here because postgres.js 3 does not: asked to end while a
+   * connection is reserved, it never finishes, not even after the connection is
+   * given back. A pool that lost a connection meanwhile was retired, and is closed
+   * by {@link PostgresPool.leave}.
    */
   async close(): Promise<void> {
     this.closed = true;
     const current: Generation | null = this.current;
-    await Promise.all([
-      current && Promise.race([current.client.end(), current.drained]),
-      ...this.draining,
-    ]);
+    if (current && current.active > 0) await current.drained;
+    if (current && !current.retired.signal.aborted) await current.client.end();
+    await Promise.all(this.draining);
   }
 
   /**
@@ -315,8 +485,10 @@ class PostgresPool {
       this.leave(generation, undefined);
       return null;
     }
-    const pinned: ReservedAsyncDriver = pinConnection(reserved, (lost) =>
-      this.leave(generation, lost),
+    const pinned: ReservedAsyncDriver = pinConnection(
+      reserved,
+      generation.encodeParams,
+      (lost) => this.leave(generation, lost),
     );
     if (!check) return pinned;
     try {
@@ -345,8 +517,10 @@ class PostgresPool {
       const drained = new Promise<void>((resolve) => {
         drain = resolve;
       });
+      const client: PostgresClient = this.open();
       this.current = {
-        client: this.open(),
+        client,
+        encodeParams: paramEncoder(client),
         active: 0,
         retired: new AbortController(),
         drained,
@@ -372,11 +546,12 @@ class PostgresPool {
       if (this.current === generation) this.current = null;
       generation.retired.abort();
     }
-    if (signal.aborted && generation.active === 0) {
+    if (generation.active > 0) return;
+    if (signal.aborted) {
       void generation.client.end().catch(() => undefined);
       this.draining.delete(generation.drained);
-      generation.drain();
     }
+    if (signal.aborted || this.closed) generation.drain();
   }
 }
 
@@ -430,9 +605,13 @@ export function createPostgresDriver(
     };
     const connect = loaded.default ?? (loaded as unknown as PostgresFactory);
     const custom = options?.driverOptions;
+    const customTypes = custom?.types as Record<string, CustomType> | undefined;
+    const claimed: ReadonlySet<unknown> = new Set(
+      Object.values(customTypes ?? {}).flatMap((type) => type.from ?? []),
+    );
     opened = new PostgresPool(() => {
       let zone: string | undefined;
-      return connect(url, {
+      const client: PostgresClient = connect(url, {
         ...clientOptions(options),
         onnotice,
         ...custom,
@@ -448,9 +627,11 @@ export function createPostgresDriver(
             serialize: (value: Date | string | number): string =>
               formatNaiveTimestamp(value, zone),
           },
-          ...(custom?.types as Record<string, unknown> | undefined),
+          ...customTypes,
         },
       });
+      correctPostgresJs3(client.options, claimed);
+      return client;
     });
     return opened;
   };
@@ -461,6 +642,10 @@ export function createPostgresDriver(
   return {
     async execute(sql: string, params: readonly unknown[]): Promise<DriverResult> {
       return (await ready()).run(sql, params);
+    },
+    async *iterate(sql: string, params: readonly unknown[]) {
+      const pool: PostgresPool = await ready();
+      yield* rowsIn(pool.stream(sql, params, options?.pool?.prePing === true));
     },
     async reserve(): Promise<ReservedAsyncDriver> {
       return (await ready()).pin(options?.pool?.prePing === true);

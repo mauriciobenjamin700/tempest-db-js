@@ -77,6 +77,24 @@ linhas de volta pros tipos nativos (bigint, `Date`, boolean, JSON):
 O tipo já vem do builder — `session.execute(select(User)).all()` é `UserRow[]` sem
 anotação.
 
+Numa escrita cujo resultado não interessa, `await` direto basta: espera a instrução
+terminar e lança se ela falhar.
+
+```ts
+await session.execute(insert(User).values({ name: "Ana" }));
+```
+
+!!! tip "O `await` devolve o resultado já buscado"
+
+    `await session.execute(query)` é um `SyncResult`, com os mesmos terminais, sem
+    `Promise`. A query roda **uma** vez, não importa quantos terminais você chame:
+
+    ```ts
+    const result = await session.execute(select(User).limit(20));
+    result.all();   // UserRow[]
+    result.first(); // UserRow | null
+    ```
+
 ## Passo 3 — O guard de mutação na execução
 
 Lembra do guard tipado do `update`/`del`? Ele vale **na borda de execução**:
@@ -84,8 +102,8 @@ Lembra do guard tipado do `update`/`del`? Ele vale **na borda de execução**:
 `.unguarded()`):
 
 ```ts
-session.execute(update(User).set({ age: 31 }).where({ id: 1 })); // ✅
-// session.execute(update(User).set({ age: 0 }));  // ❌ erro de compilação
+await session.execute(update(User).set({ age: 31 }).where({ id: 1 })); // ✅
+// await session.execute(update(User).set({ age: 0 }));  // ❌ erro de compilação
 ```
 
 ## Passo 4 — Transações
@@ -138,6 +156,19 @@ for await (const user of engine.session().stream(select(User))) {
   await process(user);
 }
 ```
+
+No PostgreSQL as linhas vêm de um cursor, 1000 por vez; no SQLite, uma a uma. No MySQL o
+resultado inteiro ainda é lido antes da primeira linha.
+
+!!! info "No PostgreSQL, um `stream()` segura uma conexão até o laço acabar"
+
+    O cursor vive numa transação, que o `stream()` abre e fecha sozinho. Terminar o laço, sair
+    com `break` ou lançar um erro devolve a conexão ao pool, e o `engine.close()` espera por
+    isso. Dentro de `transaction()` ele usa a conexão da própria transação.
+
+    O que você roda dentro do laço usa outra conexão, então os streams nunca ocupam a última
+    do pool: a partir daí, e sempre num pool de 1, as linhas são lidas todas de uma vez. O
+    mesmo vale para `RETURNING`, que não tem cursor no PostgreSQL.
 
 !!! tip "Pool (PostgreSQL)"
 

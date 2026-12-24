@@ -8,7 +8,7 @@
  * This is a SPIKE, not the final API. It validates the type machinery only.
  */
 
-import { toCalendarDate } from "./calendar-date.js";
+import { CalendarDate, toCalendarDate } from "./calendar-date.js";
 import {
   type CondNode,
   type Condition,
@@ -356,6 +356,23 @@ class Column<T, F extends ColumnFlags = ColumnFlags> {
     );
   }
 
+  /**
+   * Turn a value written in the model into the one the database stores.
+   *
+   * It goes straight to the DDL or to an `UPDATE`, neither of which knows the
+   * column's custom type, so a domain value is converted here. A `date` loses its
+   * time of day for the same reason: SQLite would store it.
+   */
+  private declared(value: T | DefaultValue): DefaultValue {
+    if (isDefaultValue(value)) return value;
+    const codec = this.type.kind === "date" ? dateCodec(this.codec) : this.codec;
+    const stored: unknown = codec ? codec.toDb(value) : value;
+    return {
+      kind: "literal",
+      value: stored instanceof CalendarDate ? new CalendarDate(stored.toDay()) : stored,
+    };
+  }
+
   primaryKey(): Column<T, F & { primaryKey: true; hasDefault: true }> {
     return this.derive({ flags: { ...this.flags, primaryKey: true, hasDefault: true } });
   }
@@ -468,9 +485,7 @@ class Column<T, F extends ColumnFlags = ColumnFlags> {
     if (this.identityMode !== null) {
       throw new Error("A column takes a default or identity(), not both.");
     }
-    const resolved: DefaultValue = isDefaultValue(value)
-      ? value
-      : { kind: "literal", value };
+    const resolved: DefaultValue = this.declared(value);
     if (bindsParameters(resolved)) {
       throw new Error(
         "sql.expr`...` binds parameters and cannot be a column default — use sql.raw() for a verbatim DEFAULT expression.",
@@ -491,9 +506,7 @@ class Column<T, F extends ColumnFlags = ColumnFlags> {
    * @throws Error When given a `sql.expr` fragment (see {@link Column.default}).
    */
   onUpdate(value: T | DefaultValue): Column<T, F> {
-    const resolved: DefaultValue = isDefaultValue(value)
-      ? value
-      : { kind: "literal", value };
+    const resolved: DefaultValue = this.declared(value);
     if (bindsParameters(resolved)) {
       throw new Error(
         "sql.expr`...` binds parameters and cannot be an onUpdate default — use sql.raw() for a verbatim expression.",
@@ -564,6 +577,7 @@ export function customType<Domain, Stored>(spec: {
       base.reference,
       base.dbName,
       codec,
+      base.identityMode,
     );
   };
 }
@@ -1494,3 +1508,4 @@ export {
   toAsyncDriver,
   type TransactionOptions,
 } from "./engine.js";
+export { TransactionError } from "./transaction-context.js";

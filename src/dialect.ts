@@ -90,11 +90,11 @@ function encodeOperand(
  */
 function codecEncoder(
   codecs: Readonly<Record<string, ColumnCodec>> | undefined,
-): (key: string, value: unknown) => unknown {
+): (key: string, value: unknown, op?: string) => unknown {
   if (!codecs) return (_key, value) => value;
-  return (key, value) => {
+  return (key, value, op) => {
     const codec = codecs[key];
-    return codec ? toComparable(codec.toDb(value)) : value;
+    return codec ? toComparable(codec.toDb(value), op) : value;
   };
 }
 
@@ -953,7 +953,8 @@ export abstract class BaseDialect {
     node: CondNode | undefined,
     params: Params,
     idFor: (key: string) => string,
-    encode: (key: string, value: unknown) => unknown = (_key, value) => value,
+    encode: (key: string, value: unknown, op?: string) => unknown = (_key, value) =>
+      value,
   ): string {
     if (!node) return "";
     switch (node.kind) {
@@ -984,14 +985,14 @@ export abstract class BaseDialect {
                   : this.compileOperator(
                       id,
                       op,
-                      encodeOperand(op, operand, (v) => encode(key, v)),
+                      encodeOperand(op, operand, (v) => encode(key, v, op)),
                       params,
                     ),
               );
             }
           } else {
             // bare value → equality (null → IS NULL)
-            const operand = encode(key, value);
+            const operand = encode(key, value, "eq");
             conditions.push(
               operand === null ? `${id} IS NULL` : `${id} = ${params.bind(operand)}`,
             );

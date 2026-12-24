@@ -16,6 +16,7 @@ import {
   type PoolOptions,
   column,
   createEngine,
+  select,
 } from "../src/index.js";
 import { reflectTable, renderOperation } from "../src/migrations/index.js";
 
@@ -289,6 +290,45 @@ describe.skipIf(!url)("PostgreSQL — pool health options", () => {
       await engine.close();
     },
   );
+
+  it("closes once the transaction that is running ends, and twice is fine", async () => {
+    const engine: AsyncEngine = victimEngine({ size: 2 });
+    const session = engine.session();
+    let entered: () => void = () => undefined;
+    const inside = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    const work = session.transaction(async (tx) => {
+      await tx.raw("SELECT 1");
+      entered();
+      await settle();
+      return tx.raw("SELECT 2 AS two").one();
+    });
+    await inside;
+    const closing = engine.close();
+    await expect(session.raw("SELECT 1").all()).rejects.toThrow("CONNECTION_ENDED");
+    expect(await work).toEqual({ two: 2 });
+    await closing;
+    await engine.close();
+  }, 5_000);
+
+  it("closes once the stream that is running ends", async () => {
+    const engine: AsyncEngine = victimEngine({ size: 2 });
+    await adminDriver.execute(
+      "INSERT INTO pool_rows (id, label) VALUES (901, 'a'), (902, 'b') ON CONFLICT DO NOTHING",
+      [],
+    );
+    const seen: number[] = [];
+    let closing: Promise<void> | undefined;
+    for await (const row of engine.session().stream(select(PoolRow))) {
+      closing ??= engine.close();
+      await settle();
+      seen.push(row.id);
+    }
+    await closing;
+    expect(seen).toEqual(expect.arrayContaining([901, 902]));
+    await adminDriver.execute("DELETE FROM pool_rows WHERE id IN (901, 902)", []);
+  }, 5_000);
 
   it("does not open a pool for work that arrives after close", async () => {
     const engine = victimEngine({ size: 1 });
