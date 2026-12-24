@@ -3,6 +3,19 @@
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project adopts [Semantic Versioning](https://semver.org/).
 
+## [0.11.3] — 2026-12-24
+
+### Security
+
+- **`TenantScopedRepository.update` let a row move to another tenant.** A `set` carrying the
+  tenant column, such as a PATCH body passed straight through, stored the value it was given.
+  A value other than the scope's now throws, as `create` already did.
+
+### Fixed
+
+- **`first()` and `exists()` read every matching row** to return one. The query now carries
+  `LIMIT 1`.
+
 ## [0.11.2] — 2026-12-24
 
 ### Fixed

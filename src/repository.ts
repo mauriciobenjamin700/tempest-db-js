@@ -417,7 +417,7 @@ export class BaseRepository<C extends ModelClass> {
   async first(input?: WhereArg<InferModel<C>>): Promise<InferModel<C> | null> {
     const filters = this.scopeFilters(input);
     const query = filters ? select(this.model).where(filters) : select(this.model);
-    return this.session.execute(query).first();
+    return this.session.execute(query.limit(1)).first();
   }
 
   /**

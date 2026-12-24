@@ -263,7 +263,8 @@ ponto de escopo (`scopeFilters`), não porque cada um lembra.
     ```
 
     Sobrescrever em silêncio transformaria um bug do chamador em dado que parece
-    deliberado.
+    deliberado. O `update` segue a mesma regra: `update({ id: 5 }, { tenantId: 2 })` lança,
+    e a linha não muda de cliente.
 
 !!! info "O filtro é somado, nunca substituído"
 

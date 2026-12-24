@@ -262,6 +262,8 @@ single scoping point (`scopeFilters`), not because each one remembers.
     ```
 
     Silently overwriting it would turn a caller's bug into data that looks deliberate.
+    `update` follows the same rule: `update({ id: 5 }, { tenantId: 2 })` throws, and the row
+    does not change tenant.
 
 !!! info "The filter is added to, never replaced"
 

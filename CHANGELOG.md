@@ -5,6 +5,19 @@ Todas as mudanças notáveis deste projeto são documentadas aqui.
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o
 projeto adota [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
+## [0.11.3] — 2026-12-24
+
+### Segurança
+
+- **`TenantScopedRepository.update` deixava mover uma linha para outro cliente.** Um `set` com
+  a coluna do tenant, como o corpo de um PATCH repassado direto, gravava o valor recebido. Um
+  valor diferente do escopo agora lança, como já fazia o `create`.
+
+### Corrigido
+
+- **`first()` e `exists()` liam todas as linhas que casavam** para devolver uma. Agora a
+  consulta leva `LIMIT 1`.
+
 ## [0.11.2] — 2026-12-24
 
 ### Corrigido

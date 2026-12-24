@@ -87,11 +87,40 @@ export class TenantScopedRepository<C extends ModelClass> extends BaseRepository
    */
   protected override scopeWrite<T extends Record<string, unknown>>(data: T): T {
     const given = data[this.scope.column];
-    if (given !== undefined && given !== null && given !== this.scope.id) {
-      throw new Error(
-        `Refusing to write ${this.model.tablename}.${this.scope.column} = ${JSON.stringify(given)} from a repository scoped to ${JSON.stringify(this.scope.id)}.`,
-      );
-    }
+    if (given !== undefined && given !== null) this.refuseOther(given);
     return { ...data, [this.scope.column]: this.scope.id };
+  }
+
+  /**
+   * Update rows of the tenant, without letting one leave it.
+   *
+   * @param input Which rows to update.
+   * @param set The columns to change.
+   * @returns The number of rows affected.
+   * @throws Error When `set` gives the tenant column any value but the scope's own,
+   *   `null` and `undefined` included: the row would move to another tenant, or to
+   *   none.
+   */
+  override async update(
+    input: WhereArg<InferModel<C>>,
+    set: Partial<InferModel<C>>,
+  ): Promise<number> {
+    if (this.scope.column in set) {
+      this.refuseOther((set as Record<string, unknown>)[this.scope.column]);
+    }
+    return super.update(input, set);
+  }
+
+  /**
+   * Reject a tenant that is not the scope's.
+   *
+   * @param given The tenant a write names.
+   * @throws Error When it differs from the scope's.
+   */
+  private refuseOther(given: unknown): void {
+    if (given === this.scope.id) return;
+    throw new Error(
+      `Refusing to write ${this.model.tablename}.${this.scope.column} = ${JSON.stringify(given)} from a repository scoped to ${JSON.stringify(this.scope.id)}.`,
+    );
   }
 }
