@@ -29,7 +29,13 @@ export const NO_SOURCES: SourceMap = new Map();
 export interface ColumnScope {
   /** Render a property reference (`"total"` or `"c.total"`) as a SQL identifier. */
   id(ref: string): string;
-  /** Convert a value compared with a reference into what its column stores. */
+  /**
+   * Convert a value compared with a reference into what its column stores.
+   *
+   * No column stores a bare object, so one left here is a misspelled operator. Bound,
+   * it would match no row — or, beside another filter, let a `DELETE` through with a
+   * condition nobody wrote.
+   */
   encode(ref: string, value: unknown): unknown;
   /** The names of the columns a bare reference points at. */
   readonly names: NameMap | undefined;
@@ -60,6 +66,13 @@ function splitRef(ref: string): readonly [string, string] | null {
   const dot = ref.indexOf(".");
   if (dot <= 0 || dot === ref.length - 1) return null;
   return [ref.slice(0, dot), ref.slice(dot + 1)];
+}
+
+/** True for an object literal, as opposed to an instance of a class. */
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== "object" || value === null) return false;
+  const prototype = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
 }
 
 /**
@@ -95,7 +108,13 @@ export function columnScope(
         const parts = splitRef(ref);
         if (parts) codec = sources.get(parts[0])?.codecs?.[parts[1]];
       }
-      return codec ? toComparable(codec.toDb(value)) : value;
+      const stored = codec ? toComparable(codec.toDb(value)) : value;
+      if (isPlainObject(stored)) {
+        throw new Error(
+          `${JSON.stringify(ref)} is compared with an object that is neither a value of the column nor an operator object: { ${Object.keys(stored).join(", ")} }.`,
+        );
+      }
+      return stored;
     },
   };
 }

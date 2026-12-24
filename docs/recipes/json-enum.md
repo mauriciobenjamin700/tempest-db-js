@@ -72,8 +72,8 @@ await session.execute(insert(Setting).values([
 select(Setting).where({ value: { eq: "hello" } });
 ```
 
-Um operando é convertido do mesmo jeito, em `eq` e em `in`. Para comparar com um objeto,
-passe-o ao `eq`, porque sozinho ele é lido como operadores.
+Um operando é convertido do mesmo jeito, em `eq` e em `in`. Passe um objeto ao `eq`: sozinho,
+um que tenha uma chave como `in` ou `contains` é lido como operadores.
 
 !!! danger "Passe o valor, não o texto dele"
 

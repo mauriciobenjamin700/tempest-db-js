@@ -184,7 +184,8 @@ The array operators (`contains` → `@>`, `containedBy` → `<@`, `overlaps` →
 are native to PostgreSQL; the other dialects throw an explicit error.
 
 `OPERATORS` (runtime) and the `Operator` type list the full set. An operator that's
-invalid for the type = compile error.
+invalid for the type = compile error. From plain JavaScript, or behind a cast, an object that
+is neither operators nor a value of the column throws, naming its keys.
 
 #### Expressions: `col`, `val`, `fn`
 

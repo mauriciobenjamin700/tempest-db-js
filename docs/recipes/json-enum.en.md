@@ -72,8 +72,8 @@ await session.execute(insert(Setting).values([
 select(Setting).where({ value: { eq: "hello" } });
 ```
 
-An operand is converted the same way, `eq` and `in` included. An object is compared by
-passing it to `eq`, since on its own it reads as operators.
+An operand is converted the same way, `eq` and `in` included. Pass an object to `eq`: on its
+own, one with a key such as `in` or `contains` reads as operators.
 
 !!! danger "Pass the value, not its text"
 

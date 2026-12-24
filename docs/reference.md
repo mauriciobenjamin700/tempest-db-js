@@ -184,7 +184,8 @@ Os operadores de array (`contains` → `@>`, `containedBy` → `<@`, `overlaps` 
 `&&`) são nativos do PostgreSQL; os outros dialetos lançam erro explícito.
 
 `OPERATORS` (runtime) e o tipo `Operator` listam o conjunto completo. Operador
-inválido pro tipo = erro de compilação.
+inválido pro tipo = erro de compilação. A partir de JavaScript puro, ou por trás de um cast,
+um objeto que não é nem operadores nem um valor da coluna lança, citando as chaves dele.
 
 #### Expressões: `col`, `val`, `fn`
 

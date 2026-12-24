@@ -9,6 +9,7 @@ import {
   Model,
   aliased,
   caseWhen,
+  cast,
   col,
   column,
   count,
@@ -347,6 +348,21 @@ describe("column scope — codecs and names of every operand", () => {
       expect(() =>
         compile(del(Account).where({ ownerName: missing, id: { gt: 0 } })),
       ).toThrow(/"ownerName".*undefined/);
+    });
+
+    it("refuses an object that is neither a value nor an operator object", () => {
+      expect(() =>
+        compile(select(Account).where({ hits: { greaterThan: 1 } as never })),
+      ).toThrow(/"hits".*greaterThan/);
+      expect(() =>
+        compile(select(Account).where({ hits: { gt: 1, atMost: 5 } as never })),
+      ).toThrow(/"hits".*gt, atMost/);
+      expect(() => compile(select(Account).where(col("hits").eq({ gt: 1 })))).toThrow(
+        /"hits".*gt/,
+      );
+      expect(
+        compile(select(Account).where(cast("hits", "jsonb").eq({ a: 1 }))).params,
+      ).toEqual([{ a: 1 }]);
     });
   });
 
