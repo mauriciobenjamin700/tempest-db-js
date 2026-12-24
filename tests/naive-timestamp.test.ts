@@ -77,6 +77,15 @@ describe("formatNaiveTimestamp", () => {
     );
   });
 
+  it("leaves a text without a zone to the server", () => {
+    for (const text of ["2026-01-15 12:00:00.123456", "2026-01-15", "infinity"]) {
+      expect(formatNaiveTimestamp(text, "America/Sao_Paulo")).toBe(text);
+    }
+    expect(formatNaiveTimestamp("2026-01-15 12:00:00+00", "America/Sao_Paulo")).toBe(
+      "2026-01-15T09:00:00.000Z",
+    );
+  });
+
   it("is undone by the parser outside a repeated hour", () => {
     for (const zone of ["America/New_York", "Australia/Lord_Howe", "Asia/Kolkata"]) {
       for (let hour = 0; hour < 24 * 200; hour += 7) {

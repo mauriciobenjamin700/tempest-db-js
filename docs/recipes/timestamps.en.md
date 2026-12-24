@@ -76,7 +76,8 @@ console.log(fresh.updatedAt > fresh.createdAt); // true — updatedAt advanced o
     `column.datetime()` becomes a `TIMESTAMP` without time zone: it stores wall-clock time,
     and what gives it meaning is the **session's** `TimeZone`. The package writes and reads by
     that zone, so the `Date` that comes back is the one that was written, whatever the zone of
-    the process. But the hour repeated at the end of daylight saving time is ambiguous, and
+    the process. The zone that counts is the one the pool opens with: do not use
+    `SET TIME ZONE` in a session that writes these columns. Also, the hour repeated at the end of daylight saving time is ambiguous, and
     changing the server's `TimeZone` changes what the old rows mean.
     `column.datetime({ timezone: true })` (`TIMESTAMPTZ`) has neither problem.
 

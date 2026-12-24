@@ -228,6 +228,62 @@ describe.skipIf(!url)("PostgreSQL — pool health options", () => {
     }
   });
 
+  it("rejects the statements waiting behind the one the connection died under", async () => {
+    const engine = victimEngine({ size: 1 });
+    try {
+      let statuses: string[] = [];
+      const run = engine.session().transaction(async (tx) => {
+        setTimeout(() => void killVictims(adminDriver), 100);
+        const settled = await Promise.allSettled(
+          [1, 2, 3].map((n) => tx.raw(`SELECT pg_sleep($1::int), ${n}`, [5]).all()),
+        );
+        statuses = settled.map(({ status }) => status);
+      });
+      await expect(run).rejects.toThrow(/COMMIT/);
+      expect(statuses).toEqual(["rejected", "rejected", "rejected"]);
+      expect(await engine.session().transaction(async () => "next")).toBe("next");
+    } finally {
+      await engine.close();
+    }
+  });
+
+  it.each(["a statement", "a transaction"])(
+    "closes while the connection of %s dies",
+    async (kind) => {
+      const engine = victimEngine({ size: 1 });
+      const work =
+        kind === "a statement"
+          ? engine.session().raw("SELECT pg_sleep(5)").all()
+          : engine.session().transaction(async (tx) => {
+              await tx.raw("SELECT 1").all();
+              await new Promise((resolve) => setTimeout(resolve, 400));
+              await tx.raw("SELECT 1").all();
+            });
+      const failed = expect(work).rejects.toThrow();
+      await settle();
+      const closing = engine.close();
+      await killVictims(adminDriver);
+      await failed;
+      await closing;
+    },
+  );
+
+  it("does not open a pool for work that arrives after close", async () => {
+    const engine = victimEngine({ size: 1 });
+    const running = engine.session().raw("SELECT pg_sleep(5)").all();
+    const failed = expect(running).rejects.toThrow();
+    await settle();
+    await killVictims(adminDriver);
+    await failed;
+    await engine.close();
+    await expect(engine.session().raw("SELECT 1").all()).rejects.toThrow(
+      /CONNECTION_ENDED/,
+    );
+    await expect(engine.session().transaction(async () => 1)).rejects.toThrow(
+      /CONNECTION_ENDED/,
+    );
+  });
+
   it("accepts recycleMs as a connection max lifetime", async () => {
     const engine = victimEngine({ size: 1, recycleMs: 60_000, prePing: true });
     try {

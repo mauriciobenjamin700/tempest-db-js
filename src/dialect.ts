@@ -9,6 +9,7 @@
  * It does NOT touch a database — execution is Phase 4b (`session.execute`).
  */
 
+import { toComparable } from "./calendar-date.js";
 import {
   type CastType,
   type CondNode,
@@ -93,7 +94,7 @@ function codecEncoder(
   if (!codecs) return (_key, value) => value;
   return (key, value) => {
     const codec = codecs[key];
-    return codec ? codec.toDb(value) : value;
+    return codec ? toComparable(codec.toDb(value)) : value;
   };
 }
 
@@ -889,8 +890,11 @@ export abstract class BaseDialect {
         .join(" AND ");
       sql += ` ${kw} ${this.quoteId(j.table)} AS ${this.quoteId(j.alias)} ON ${on}`;
     }
-    const where = this.compileCondition(node.where, params, (k) =>
-      this.qualify(k, names),
+    const where = this.compileCondition(
+      node.where,
+      params,
+      (k) => this.qualify(k, names),
+      codecEncoder(node.codecs),
     );
     if (where) sql += ` WHERE ${where}`;
     if (node.orderBy.length > 0) {

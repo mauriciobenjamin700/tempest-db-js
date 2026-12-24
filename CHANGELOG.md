@@ -5,6 +5,29 @@ Todas as mudanças notáveis deste projeto são documentadas aqui.
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o
 projeto adota [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
+## [0.11.1] — 2026-12-24
+
+Uma revisão independente da 0.11.0 achou o que faltava nela.
+
+### Corrigido
+
+- **O `TimeZone` de uma conexão mudava o que as outras liam** (defeito da 0.11.0). Um
+  `SET TIME ZONE` numa transação deslocava, em silêncio, todo `timestamp` sem fuso lido no
+  mesmo pool. O fuso passa a ser o que a primeira conexão do pool recebe ao abrir.
+- **Uma transação com vários statements em paralelo ainda podia esperar para sempre** quando a
+  conexão caía: só o que estava rodando era rejeitado. Agora todos são.
+- **`engine.close()` nunca terminava** se uma conexão caísse enquanto ele esperava o trabalho
+  em andamento.
+- **Uma consulta depois de `engine.close()` podia abrir um pool que ninguém fechava.** Agora
+  rejeita com `CONNECTION_ENDED`.
+- **Filtro em coluna `date` volta a considerar a hora do operando** (defeito da 0.11.0).
+  `{ day: { lt: agora } }` deixava de fora as linhas de hoje. Um operando à meia-noite UTC
+  continua valendo pelo dia.
+- **Um texto sem fuso gravado em `timestamp` vai como está**, com os microssegundos. Um texto
+  com fuso explícito é um instante, e é gravado como um `Date` seria.
+- **O `where` de um join converte tipo customizado e `date`**, como o de uma tabela só. Quem
+  passava o valor já convertido num join deve passar o do domínio.
+
 ## [0.11.0] — 2026-12-24
 
 Conexão que morre e hora sem fuso: dois lugares em que o PostgreSQL respondia certo e o
