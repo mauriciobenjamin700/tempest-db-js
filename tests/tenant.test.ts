@@ -94,6 +94,21 @@ describe("TenantScopedRepository", () => {
     expect(await unscoped.count()).toBe(2);
   });
 
+  it.each([2, null, undefined])(
+    "refuses an update that would move the row to tenant %s",
+    async (tenantId) => {
+      const patch = { title: "movido", tenantId } as never;
+      await expect(tenantOne.update({ id: 1 }, patch)).rejects.toThrow(
+        /Refusing to write docs.tenantId/,
+      );
+      expect(await unscoped.getById(1)).toMatchObject({ tenantId: 1, title: "um" });
+    },
+  );
+
+  it("accepts an update that repeats its own tenant", async () => {
+    expect(await tenantOne.update({ id: 1 }, { tenantId: 1, title: "novo" })).toBe(1);
+  });
+
   it("refuses a model without the tenant column", () => {
     expect(
       () =>
