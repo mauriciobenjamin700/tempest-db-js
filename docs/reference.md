@@ -403,10 +403,10 @@ Banco identificado pela URL; execução **async por padrão**, sync opcional pra
 | `outboxModel(tabela)` / `OutboxRepository` | Schema do outbox e o relay: `publish`, `pending`, `claim` (com prazo, `leaseMs`), `markSent`, `markFailed`. |
 | `TenantScopedRepository(Model, session, { column, id })` | Injeta o tenant em toda leitura e carimba em toda escrita; outro tenant lança. |
 | `repo.existsExcluding(filtros, chave)` | Unicidade num update, ignorando a própria linha. |
-| `repo.bulkUpsert(linhas, opts)` | `ON CONFLICT` em lote, com `sql.excluded()` no `SET`. |
+| `repo.bulkUpsert(linhas, opts)` | `ON CONFLICT` em lote; cada linha sobrescreve só as colunas que traz. |
 | `repo.bulkInsertIgnore(linhas, opts)` | `ON CONFLICT DO NOTHING` em lote, quebrado no limite de parâmetros; devolve quantas entraram. |
 | `repo.softDelete(chave)` / `repo.restore(chave)` | Exigem `deletedAt` (mixin); lançam sem ele. |
-| `repo.deleteBatch(chaves)` | `DELETE ... IN (...)`; PK composta lança. |
+| `repo.deleteBatch(chaves)` | `DELETE ... IN (...)`, dividido acima do limite de parâmetros; PK composta lança. |
 | `repo.changesSince(filter)` | Delta sync: página + `serverTime` como marca d'água. |
 | `repo.cursorPaginate(filter)` | Página por cursor: `{ items, nextCursor }`, sem `COUNT(*)`, PK como desempate; `orderBy` aceita uma ou várias colunas. `InvalidCursor` em cursor inválido. |
 | `select(...).compute({ alias: expr })` | Projeta expressão por alias, **sem agrupar** — é onde a janela entra. |
@@ -477,7 +477,7 @@ modelo; `leftJoin` produz `null` quando não há correspondência.
 | --- | --- |
 | `hasMany(() => Target, { localKey, foreignKey })` | Relação 1-N. |
 | `belongsTo(() => Target, { localKey, foreignKey })` | Relação N-1. |
-| `loadRelations(session, rows, spec)` | Eager-load (1 query/relação); resultado tipado. |
+| `loadRelations(session, rows, spec)` | Eager-load (1 query/relação); resultado tipado. As linhas precisam trazer o `localKey`. |
 
 `hasMany` → `Row[]`; `belongsTo` → `Row | null`.
 

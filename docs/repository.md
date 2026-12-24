@@ -147,10 +147,10 @@ Chave de uma coluna continua aceitando o valor cru (`getById(7)`) **e** o objeto
 | Método | Para quê |
 | --- | --- |
 | `existsExcluding(filtros, chave)` | unicidade **num update**: "outro registro já usa este e-mail?" |
-| `bulkUpsert(linhas, { conflictColumns, update? })` | `ON CONFLICT` em lote, um statement |
+| `bulkUpsert(linhas, { conflictColumns, update? })` | `ON CONFLICT` em lote; cada linha sobrescreve só as colunas que traz |
 | `bulkInsertIgnore(linhas, { conflictColumns })` | insert em lote que pula a linha repetida, devolvendo quantas entraram |
 | `softDelete(chave)` / `restore(chave)` | par do mixin `withSoftDelete` |
-| `deleteBatch(chaves)` | `DELETE ... WHERE id IN (...)`, devolvendo a contagem |
+| `deleteBatch(chaves)` | `DELETE ... WHERE id IN (...)`, devolvendo a contagem; lista grande é dividida, numa transação |
 | `changesSince({ since, cursor, limit })` | sync incremental (delta) para cliente offline |
 
 ### `existsExcluding`
@@ -172,8 +172,28 @@ await settings.bulkUpsert(rows, { conflictColumns: ["key"] });
 
 Numa gravação de N linhas o valor novo não pode ser literal — cada linha tem o seu. Por
 isso o `SET` referencia a linha que está entrando: `sql.excluded("col")`, que vira
-`excluded."col"` no PostgreSQL e no SQLite e `VALUES(col)` no MySQL. `update:` restringe
-quais colunas são sobrescritas.
+`excluded."col"` no PostgreSQL e no SQLite e `VALUES(col)` no MySQL.
+
+**Cada linha sobrescreve só as colunas que ela traz.** As linhas do lote não precisam ter
+o mesmo formato:
+
+```ts
+await users.bulkUpsert(
+  [
+    { id: 1, name: "Ana" },   // grava o nome; a idade continua como está
+    { id: 2, age: 41 },       // grava a idade; o nome continua como está
+  ],
+  { conflictColumns: ["id"] },
+);
+```
+
+Por baixo, sai um statement por conjunto de colunas, e mais de um quando o lote passa do
+limite de parâmetros do driver. Mais de um statement roda dentro de uma transação: grava
+tudo ou nada. O resultado vem na ordem em que você passou as linhas.
+
+`update:` restringe quais colunas são sobrescritas, ainda respeitando o que cada linha
+traz. Citar ali uma coluna que **nenhuma** linha do lote traz a devolve para o default. Uma
+linha sem nada a sobrescrever volta no resultado como estava gravada.
 
 ### `bulkInsertIgnore`
 

@@ -404,10 +404,10 @@ Database identified by URL; execution **async by default**, sync optional for SQ
 | `outboxModel(table)` / `OutboxRepository` | The outbox schema and the relay: `publish`, `pending`, `claim` (a lease, `leaseMs`), `markSent`, `markFailed`. |
 | `TenantScopedRepository(Model, session, { column, id })` | Injects the tenant into every read and stamps every write; another tenant throws. |
 | `repo.existsExcluding(filters, key)` | Uniqueness on an update, ignoring the row itself. |
-| `repo.bulkUpsert(rows, opts)` | Batch `ON CONFLICT`, with `sql.excluded()` in the `SET`. |
+| `repo.bulkUpsert(rows, opts)` | Batch `ON CONFLICT`; each row overwrites only the columns it carries. |
 | `repo.bulkInsertIgnore(rows, opts)` | Batch `ON CONFLICT DO NOTHING`, split at the parameter limit; returns how many went in. |
 | `repo.softDelete(key)` / `repo.restore(key)` | Require `deletedAt` (mixin); throw without it. |
-| `repo.deleteBatch(keys)` | `DELETE ... IN (...)`; a composite PK throws. |
+| `repo.deleteBatch(keys)` | `DELETE ... IN (...)`, split over the parameter limit; a composite PK throws. |
 | `repo.changesSince(filter)` | Delta sync: a page plus `serverTime` as the watermark. |
 | `repo.cursorPaginate(filter)` | A cursor page: `{ items, nextCursor }`, no `COUNT(*)`, primary key as tie-break; `orderBy` takes one column or several. `InvalidCursor` on a bad cursor. |
 | `select(...).compute({ alias: expr })` | Projects an expression by alias, **without grouping** — where windows live. |
@@ -478,7 +478,7 @@ model; `leftJoin` produces `null` when there's no match.
 | --- | --- |
 | `hasMany(() => Target, { localKey, foreignKey })` | 1-N relation. |
 | `belongsTo(() => Target, { localKey, foreignKey })` | N-1 relation. |
-| `loadRelations(session, rows, spec)` | Eager-load (1 query/relation); typed result. |
+| `loadRelations(session, rows, spec)` | Eager-load (1 query/relation); typed result. The rows have to carry the `localKey`. |
 
 `hasMany` → `Row[]`; `belongsTo` → `Row | null`.
 

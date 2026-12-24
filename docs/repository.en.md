@@ -147,10 +147,10 @@ A single-column key still takes the bare value (`getById(7)`) **and** the object
 | Method | What for |
 | --- | --- |
 | `existsExcluding(filters, key)` | uniqueness **on an update**: "does another row already use this e-mail?" |
-| `bulkUpsert(rows, { conflictColumns, update? })` | batch `ON CONFLICT`, one statement |
+| `bulkUpsert(rows, { conflictColumns, update? })` | batch `ON CONFLICT`; each row overwrites only the columns it carries |
 | `bulkInsertIgnore(rows, { conflictColumns })` | batch insert that skips a repeated row, returning how many went in |
 | `softDelete(key)` / `restore(key)` | the `withSoftDelete` mixin's other half |
-| `deleteBatch(keys)` | `DELETE ... WHERE id IN (...)`, returning the count |
+| `deleteBatch(keys)` | `DELETE ... WHERE id IN (...)`, returning the count; a long list is split, in one transaction |
 | `changesSince({ since, cursor, limit })` | delta sync for an offline client |
 
 ### `existsExcluding`
@@ -171,8 +171,28 @@ await settings.bulkUpsert(rows, { conflictColumns: ["key"] });
 
 Writing N rows, the new value cannot be a literal — each row has its own. So the `SET`
 references the incoming row: `sql.excluded("col")`, which becomes `excluded."col"` on
-PostgreSQL and SQLite and `VALUES(col)` on MySQL. `update:` restricts which columns get
-overwritten.
+PostgreSQL and SQLite and `VALUES(col)` on MySQL.
+
+**Each row overwrites only the columns it carries.** The rows of a batch do not have to
+share one shape:
+
+```ts
+await users.bulkUpsert(
+  [
+    { id: 1, name: "Ana" },   // writes the name; the age stays as it is
+    { id: 2, age: 41 },       // writes the age; the name stays as it is
+  ],
+  { conflictColumns: ["id"] },
+);
+```
+
+Underneath, one statement goes out per set of columns, and more than one when the batch is
+over the driver's parameter limit. More than one statement runs inside a transaction: all
+of it is stored, or nothing. The result comes in the order you passed the rows.
+
+`update:` restricts which columns get overwritten, still within what each row carries.
+Naming a column there that **no** row of the batch carries resets it to its default. A row
+with nothing to overwrite comes back as it was stored.
 
 ### `bulkInsertIgnore`
 

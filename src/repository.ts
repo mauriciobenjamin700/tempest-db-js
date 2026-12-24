@@ -7,7 +7,7 @@
  * return `[]` (never a "not found" error for an empty list).
  */
 
-import { columnsWritten, definedOnly, inBatches } from "./batches.js";
+import { columnsWritten, definedOnly, groupByColumns, inBatches } from "./batches.js";
 import {
   EXACT_PREFIX,
   afterCursor,
@@ -16,7 +16,7 @@ import {
   needsExactText,
 } from "./cursor.js";
 import type { AsyncSession } from "./engine.js";
-import { canonicalText, keyText } from "./fingerprint.js";
+import { canonicalText, fingerprint, keyText } from "./fingerprint.js";
 import {
   type Column,
   type Expression,
@@ -125,8 +125,12 @@ export interface BulkUpsertOptions<Row> {
   /** The columns forming the conflict target (a unique constraint or index). */
   readonly conflictColumns: readonly (keyof Row & string)[];
   /**
-   * Which columns to overwrite on conflict. Omitted, every column present in the
-   * incoming rows except the conflict target is written.
+   * Which columns to overwrite on conflict. Omitted, every column a row carries
+   * except the conflict target is written.
+   *
+   * Naming a column narrows it further, per row: a row that does not carry the
+   * column leaves the stored value alone. A column that **no** row carries is reset
+   * to its default.
    */
   readonly update?: readonly (keyof Row & string)[];
 }
@@ -143,6 +147,31 @@ export interface UpdatedRows<Row> {
   readonly affected: number;
   /** The stored rows, when they were asked for or observed. */
   readonly rows: Row[];
+}
+
+/**
+ * What a conflicting row takes over from the incoming one.
+ *
+ * @param columns The columns the rows of this statement carry.
+ * @param carried The columns any row of the whole batch carries.
+ * @param options The conflict target, and the columns the caller named.
+ * @returns The patch. With nothing to overwrite it assigns the conflict column to
+ *   itself: `DO UPDATE` needs an assignment, and `DO NOTHING` returns no row.
+ */
+function conflictPatch<Row>(
+  columns: readonly string[],
+  carried: ReadonlySet<string>,
+  options: BulkUpsertOptions<Row>,
+): Record<string, unknown> {
+  const target = options.conflictColumns as readonly string[];
+  const names: readonly string[] = options.update
+    ? options.update.filter((name) => columns.includes(name) || !carried.has(name))
+    : columns.filter((name) => !target.includes(name));
+  const patch: Record<string, unknown> = {};
+  for (const name of names.length > 0 ? names : target.slice(0, 1)) {
+    patch[name] = sql.excluded(name);
+  }
+  return patch;
 }
 
 /** Raised by single-record lookups (`getById`) when nothing matches (404). */
@@ -293,6 +322,9 @@ export class BaseRepository<C extends ModelClass> {
    * Signals fire per row, so a handler sees one row at a time whether it was
    * inserted alone or in a batch.
    *
+   * A batch over the driver's parameter limit takes more than one statement, run
+   * inside a transaction, so the call stores every row or none.
+   *
    * @param data The rows to insert.
    * @returns The stored rows.
    */
@@ -302,9 +334,16 @@ export class BaseRepository<C extends ModelClass> {
     for (const row of scoped) {
       await this.fire("preSave", row as unknown as InferModel<C>, true);
     }
-    const rows = await this.session
-      .execute(insert(this.model).values(scoped).returning())
-      .all();
+    const statements = inBatches(scoped, columnsWritten(scoped).length).map((part) =>
+      insert(this.model).values(part).returning(),
+    );
+    const rows: InferModel<C>[] = [];
+    const run = async (session: AsyncSession): Promise<void> => {
+      for (const statement of statements) {
+        for (const row of await session.execute(statement).all()) rows.push(row);
+      }
+    };
+    await (statements.length > 1 ? this.session.transaction(run) : run(this.session));
     for (const row of rows) await this.fire("postSave", row, true);
     return rows;
   }
@@ -397,17 +436,28 @@ export class BaseRepository<C extends ModelClass> {
     before: readonly InferModel<C>[],
     set: Partial<InferModel<C>>,
   ): Promise<InferModel<C>[]> {
+    const keys = before.map((row) =>
+      primaryKeyFilter(this.model, { ...row, ...definedOnly(set) }),
+    );
     const rows: InferModel<C>[] = [];
-    for (const part of inBatches(before, this.pks.length)) {
-      const keys = part.map(
-        (row) =>
-          primaryKeyFilter(this.model, { ...row, ...definedOnly(set) }) as WhereInput<
-            InferModel<C>
-          >,
-      );
-      rows.push(...(await this.read(or<InferModel<C>>(...keys))));
+    for (const part of inBatches(keys, this.pks.length)) {
+      for (const row of await this.read(this.anyKeyOf(part))) rows.push(row);
     }
     return rows;
+  }
+
+  /**
+   * The filter matching any of these primary keys.
+   *
+   * @param keys The keys, each with every key column.
+   * @returns An `IN` for a single-column key, an `OR` of whole keys otherwise.
+   */
+  private anyKeyOf(keys: readonly Record<string, unknown>[]): WhereArg<InferModel<C>> {
+    const [pk, ...others] = this.pks as [string, ...string[]];
+    if (others.length > 0) {
+      return or<InferModel<C>>(...(keys as WhereInput<InferModel<C>>[]));
+    }
+    return { [pk]: { in: keys.map((key) => key[pk]) } } as WhereInput<InferModel<C>>;
   }
 
   /**
@@ -645,7 +695,13 @@ export class BaseRepository<C extends ModelClass> {
   }
 
   /**
-   * Insert many rows, overwriting the ones that conflict — one statement.
+   * Insert many rows, overwriting the ones that conflict.
+   *
+   * A row overwrites only the columns it carries: a stored value is never replaced
+   * because **another** row of the batch names its column. Rows are therefore written
+   * in groups that carry the same columns, one statement per group, and split
+   * further where the driver's parameter limit requires it. More than one statement
+   * runs inside a transaction, so the call stores everything or nothing.
    *
    * A scoped repository stamps its scope on every row and only overwrites rows
    * inside it: a conflict with a row of another scope leaves that row alone, and it
@@ -653,7 +709,8 @@ export class BaseRepository<C extends ModelClass> {
    *
    * @param rows The rows to write.
    * @param options The conflict target, and optionally which columns to overwrite.
-   * @returns The stored rows.
+   * @returns The stored rows, in the order given. A row with nothing to overwrite
+   *   comes back as it was stored.
    * @throws Error When no conflict column is given.
    */
   async bulkUpsert(
@@ -664,25 +721,84 @@ export class BaseRepository<C extends ModelClass> {
     if (options.conflictColumns.length === 0) {
       throw new Error("bulkUpsert needs at least one conflict column.");
     }
-    const scoped = this.scopeRows(rows);
-    const target = new Set<string>(options.conflictColumns);
-    const columns: readonly string[] =
-      options.update ?? columnsWritten(scoped).filter((name) => !target.has(name));
-    const patch: Record<string, unknown> = {};
-    for (const name of columns) patch[name] = sql.excluded(name);
+    const written = this.scopeRows(rows).map((row) => definedOnly(row));
+    const carried = new Set(columnsWritten(written));
+    const statements = groupByColumns(written).flatMap(({ columns, members }) => {
+      const patch = conflictPatch(columns, carried, options);
+      return inBatches(members, columns.length).map((part) =>
+        this.upsertOf(part, patch, options),
+      );
+    });
+    const [only, ...others] = statements;
+    if (only && others.length === 0) return this.session.execute(only).all();
+    const stored = await this.session.transaction(async (tx) => {
+      const all: InferModel<C>[] = [];
+      for (const statement of statements) {
+        for (const row of await tx.execute(statement).all()) all.push(row);
+      }
+      return all;
+    });
+    return this.inOrderOf(written, stored, options.conflictColumns);
+  }
+
+  /**
+   * One upsert statement of a batch.
+   *
+   * @param rows Rows that carry the same columns.
+   * @param patch What a conflicting row takes over.
+   * @param options The conflict target.
+   * @returns The statement.
+   */
+  private upsertOf(
+    rows: readonly InferInsert<C>[],
+    patch: Record<string, unknown>,
+    options: BulkUpsertOptions<InferModel<C>>,
+  ) {
     const scope = this.scopeFilters();
-    return this.session
-      .execute(
-        insert(this.model)
-          .values(scoped)
-          .onConflictDoUpdate(
-            options.conflictColumns,
-            patch as Partial<InferModel<C>>,
-            scope ? { updateWhere: scope } : undefined,
-          )
-          .returning(),
+    return insert(this.model)
+      .values(rows)
+      .onConflictDoUpdate(
+        options.conflictColumns,
+        patch as Partial<InferModel<C>>,
+        scope ? { updateWhere: scope } : undefined,
       )
-      .all();
+      .returning();
+  }
+
+  /**
+   * Put stored rows in the order of the rows they came from.
+   *
+   * @param given The rows as written.
+   * @param stored The rows as returned, group by group.
+   * @param conflictColumns What pairs the two.
+   * @returns The stored rows; one that pairs with nothing goes last.
+   */
+  private inOrderOf(
+    given: readonly object[],
+    stored: InferModel<C>[],
+    conflictColumns: readonly string[],
+  ): InferModel<C>[] {
+    const columns = columnsOf(this.model);
+    const textOf = (row: object): string =>
+      conflictColumns
+        .map((name) =>
+          fingerprint(
+            columns[name] as Column<unknown>,
+            (row as Record<string, unknown>)[name],
+          ),
+        )
+        .join("&");
+    const places = new Map<string, number>();
+    given.forEach((row, index) => {
+      const text = textOf(row);
+      if (!places.has(text)) places.set(text, index);
+    });
+    const placeOf = (row: InferModel<C>): number =>
+      places.get(textOf(row)) ?? given.length;
+    return stored
+      .map((row) => ({ row, place: placeOf(row) }))
+      .sort((a, b) => a.place - b.place)
+      .map(({ row }) => row);
   }
 
   /**
@@ -779,7 +895,10 @@ export class BaseRepository<C extends ModelClass> {
   }
 
   /**
-   * Delete many rows by primary key, in one statement.
+   * Delete many rows by primary key.
+   *
+   * One statement, or one per part when the list is over the driver's parameter
+   * limit. The parts run inside a transaction: every key is gone, or none.
    *
    * @param keys The primary keys.
    * @returns The number of rows actually deleted (keys that matched nothing are
@@ -798,7 +917,16 @@ export class BaseRepository<C extends ModelClass> {
     const values = keys.map(
       (key) => (primaryKeyFilter(this.model, key) as Record<string, unknown>)[pk],
     );
-    return this.delete({ [pk]: { in: values } } as WhereArg<InferModel<C>>);
+    const filters = inBatches(values, 1).map(
+      (part) => ({ [pk]: { in: part } }) as WhereArg<InferModel<C>>,
+    );
+    const [only, ...others] = filters;
+    if (only && others.length === 0) return this.delete(only);
+    return this.session.transaction(async () => {
+      let deleted = 0;
+      for (const filter of filters) deleted += await this.delete(filter);
+      return deleted;
+    });
   }
 
   /**
