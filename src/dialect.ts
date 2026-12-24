@@ -250,7 +250,7 @@ function unwrapValue(operand: unknown): unknown {
 }
 
 /** True when a where-value is an operator object rather than a bare value. */
-function isOperatorObject(value: unknown): value is Record<string, unknown> {
+export function isOperatorObject(value: unknown): value is Record<string, unknown> {
   if (
     typeof value !== "object" ||
     value === null ||

@@ -18,6 +18,7 @@ import {
   columnNamesOf,
   columnsOf,
 } from "../index.js";
+import { storedCondition } from "./condition-values.js";
 
 /** A column's default in the IR. */
 export type DefaultIR = DefaultValue | null;
@@ -60,6 +61,11 @@ export interface IndexIR {
   readonly unique: boolean;
   /** The predicate of a partial index, or `null` for a full one. */
   readonly where: CondNode | null;
+  /**
+   * The predicate as the database spells it. Only introspection sets it: the text
+   * cannot be turned back into a condition, so `where` is `null` there.
+   */
+  readonly predicate?: string | undefined;
 }
 
 /** A (composite) foreign-key table constraint in the IR. */
@@ -216,9 +222,12 @@ function defaultOf(value: DefaultValue | null): DefaultIR {
 export function reflectTable(model: ModelClass): TableIR {
   const names = columnNamesOf(model);
   const toColumn = (prop: string): string => names?.[prop] ?? prop;
+  const declared = columnsOf(model);
+  const condition = (node: CondNode): CondNode =>
+    renameConditionColumns(storedCondition(node, declared), toColumn);
   const columns: Record<string, ColumnIR> = {};
   const primaryKey: string[] = [];
-  for (const [prop, col] of Object.entries(columnsOf(model))) {
+  for (const [prop, col] of Object.entries(declared)) {
     const isPk = col.flags.primaryKey;
     const name = toColumn(prop);
     columns[name] = {
@@ -248,14 +257,14 @@ export function reflectTable(model: ModelClass): TableIR {
     } else if (c.kind === "check") {
       checks.push({
         name: c.name ?? constraintName("ck", model.tablename, cols),
-        expression: renameConditionColumns(c.expression, toColumn),
+        expression: condition(c.expression),
       });
     } else if (c.kind === "index") {
       indexes.push({
         name: c.name ?? constraintName("ix", model.tablename, cols),
         columns: cols,
         unique: c.unique === true,
-        where: c.where ? renameConditionColumns(c.where, toColumn) : null,
+        where: c.where ? condition(c.where) : null,
       });
     } else {
       foreignKeys.push({

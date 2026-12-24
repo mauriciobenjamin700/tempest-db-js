@@ -80,11 +80,18 @@ A mesma migração roda nos dois bancos, com DDL idiomática por dialeto — bas
 dialeto ao runner:
 
 ```ts
-const runner = new MigrationRunner(driver, "postgresql"); // em vez de "sqlite"
+import { AsyncMigrationRunner } from "tempest-db-js/migrations";
+
+const runner = new AsyncMigrationRunner(driver, "postgresql"); // (1)!
+await runner.upgrade(migrations, new Date().toISOString());
 ```
 
+1. O `MigrationRunner` é o síncrono, para o SQLite.
+
 No PostgreSQL, `column.enum(...)` vira um **`CREATE TYPE ... AS ENUM`** nomeado, e
-`alter_column` é um `ALTER` direto (sem o table-rebuild que o SQLite exige). Veja o
+`alter_column` é um `ALTER` direto (sem o table-rebuild que o SQLite exige). Acrescentar,
+tirar ou reordenar os valores do enum também é uma migração; tirar um valor que alguma
+linha ainda usa falha, e nada muda. Veja o
 [Fluxo de migrações](../examples/migrations-workflow.md).
 
 !!! warning "PostgreSQL ainda não roda no CI do projeto"

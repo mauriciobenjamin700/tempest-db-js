@@ -184,14 +184,16 @@ function isNumbered(table: string, column: string): string {
  * Number a column the way `SERIAL` does, continuing after the rows it has.
  *
  * The sequence an earlier version stopped using still belongs to the column, so it
- * is taken back instead of creating a second one.
+ * is taken back instead of creating a second one. The usual name may belong to the
+ * sequence of a table that was renamed, and then the next free one is taken.
  */
 function addNumbering(table: string, col: ColumnIR): string {
-  const sequence: string = postgresName(`${table}_${col.name}`, 4);
+  const base: string = quoteLiteral(`${postgresName(`${table}_${col.name}`, 8)}_seq`);
   const type: string = renderColumnType(col.type, DIALECT).toLowerCase();
+  const create = `WHILE to_regclass(quote_ident(free)) IS NOT NULL LOOP tries := tries + 1; free := ${base} || tries; END LOOP; EXECUTE format('CREATE SEQUENCE %I OWNED BY %s.%I', free, ${regclass(table)}, ${quoteLiteral(col.name)}); seq := ${ownedSequence(table, col.name)};`;
   return block(
-    "seq text;",
-    `IF NOT ${isNumbered(table, col.name)} THEN seq := ${ownedSequence(table, col.name)}; IF seq IS NULL THEN CREATE SEQUENCE ${id(`${sequence}_seq`)} OWNED BY ${id(table)}.${id(col.name)}; seq := ${ownedSequence(table, col.name)}; END IF; EXECUTE format('ALTER SEQUENCE %s AS ${type}', seq); ${catchUpSequence(table, col.name, "seq")} EXECUTE format('ALTER TABLE %s ALTER COLUMN %I SET DEFAULT nextval(%L::regclass)', ${regclass(table)}, ${quoteLiteral(col.name)}, seq); END IF;`,
+    `seq text; free text := ${base}; tries integer := 0;`,
+    `IF NOT ${isNumbered(table, col.name)} THEN seq := ${ownedSequence(table, col.name)}; IF seq IS NULL THEN ${create} END IF; EXECUTE format('ALTER SEQUENCE %s AS ${type}', seq); ${catchUpSequence(table, col.name, "seq")} EXECUTE format('ALTER TABLE %s ALTER COLUMN %I SET DEFAULT nextval(%L::regclass)', ${regclass(table)}, ${quoteLiteral(col.name)}, seq); END IF;`,
   );
 }
 
@@ -215,6 +217,15 @@ function retypeSequence(table: string, col: ColumnIR): string {
 /** The types PostgreSQL converts to without being told how. */
 const STRING_KINDS: ReadonlySet<string> = new Set(["varchar", "char", "text"]);
 
+const NUMBER_KINDS: ReadonlySet<string> = new Set([
+  "smallint",
+  "integer",
+  "bigint",
+  "real",
+  "double",
+  "numeric",
+]);
+
 /**
  * The `USING` clause of a type change.
  *
@@ -222,9 +233,21 @@ const STRING_KINDS: ReadonlySet<string> = new Set(["varchar", "char", "text"]);
  * text to a number, for instance. A conversion **to** a string type is left without
  * it: there the explicit cast cuts a value that does not fit, while the implicit one
  * refuses it.
+ *
+ * Two families have no direct cast to go through. An enum's value is its text, and
+ * `boolean` only converts to and from `integer`.
  */
-function using(col: ColumnIR, type: string): string {
-  return STRING_KINDS.has(col.type.kind) ? "" : ` USING ${id(col.name)}::${type}`;
+function using(from: ColumnType, to: ColumnIR, type: string): string {
+  if (STRING_KINDS.has(to.type.kind)) return "";
+  const name: string = id(to.name);
+  if (from.kind === "enum") return ` USING ${name}::text::${type}`;
+  if (from.kind === "boolean" && NUMBER_KINDS.has(to.type.kind)) {
+    return ` USING ${name}::integer::${type}`;
+  }
+  if (NUMBER_KINDS.has(from.kind) && to.type.kind === "boolean") {
+    return ` USING ${name} <> 0`;
+  }
+  return ` USING ${name}::${type}`;
 }
 
 /** One value an enum gains, and where it goes. */
@@ -329,7 +352,7 @@ function changeType(
   const type: string = columnType(table, to);
   return {
     statements: [
-      `ALTER TABLE ${id(table)} ALTER COLUMN ${id(to.name)} TYPE ${type}${using(to, type)}`,
+      `ALTER TABLE ${id(table)} ALTER COLUMN ${id(to.name)} TYPE ${type}${using(from.type, to, type)}`,
       ...dropEnumTypes(table, [from]),
     ],
     needsNoDefault: true,
@@ -538,14 +561,47 @@ function repairEnum(table: string, col: ColumnIR): string {
   );
 }
 
-/** Whether a constraint of a kind covers these columns, as a condition. */
-function hasConstraint(
+/**
+ * Give a column the identity it should have, or take away the one it should not.
+ *
+ * A default that numbers it already goes first: PostgreSQL takes one or the other.
+ */
+function repairIdentity(table: string, col: ColumnIR): string[] {
+  const column = `ALTER TABLE ${id(table)} ALTER COLUMN ${id(col.name)}`;
+  if (!col.identity) return [`${column} DROP IDENTITY IF EXISTS`];
+  const always: boolean = col.identity === "always";
+  return [
+    block(
+      `found "char" := (SELECT a.attidentity FROM pg_attribute a WHERE a.attrelid = ${regclass(table)} AND a.attname = ${quoteLiteral(col.name)}); seq text;`,
+      `IF found = '' THEN ${column} DROP DEFAULT; ${column} ADD ${renderIdentity(col, DIALECT)}; seq := ${ownedSequence(table, col.name)}; ${catchUpSequence(table, col.name, "seq")} ELSIF found <> '${always ? "a" : "d"}' THEN ${column} SET GENERATED ${always ? "ALWAYS" : "BY DEFAULT"}; END IF;`,
+    ),
+  ];
+}
+
+/** Which constraints of a kind cover these columns, as a query. */
+function constraintsOver(
   table: string,
   contype: "u" | "f" | "p",
   columns: readonly string[],
   extra = "",
 ): string {
-  return `EXISTS (SELECT 1 FROM pg_constraint c WHERE c.conrelid = ${regclass(table)} AND c.contype = '${contype}' AND ${constrainedColumns} = ${sortedNames(columns)}${extra})`;
+  return `SELECT c.conname FROM pg_constraint c WHERE c.conrelid = ${regclass(table)} AND c.contype = '${contype}' AND ${constrainedColumns} = ${sortedNames(columns)}${extra}`;
+}
+
+/** What makes two foreign keys over the same columns the same, as conditions. */
+function sameReference(fk: ForeignKeyIR): string {
+  const [onDelete, onUpdate] = [fk.onDelete, fk.onUpdate].map(
+    (action) => ACTION_CODES[action ?? "no action"],
+  );
+  return ` AND c.confrelid = ${regclass(fk.refTable)} AND c.confdeltype = '${onDelete}' AND c.confupdtype = '${onUpdate}'`;
+}
+
+/** Drop every constraint a query finds. */
+function dropFound(table: string, query: string): string {
+  return block(
+    "found record;",
+    `FOR found IN ${query} LOOP EXECUTE format('ALTER TABLE %s DROP CONSTRAINT %I', ${regclass(table)}, found.conname); END LOOP;`,
+  );
 }
 
 /**
@@ -563,13 +619,13 @@ export function renderRepair(table: string, fix: RepairFix): string[] {
         ...(fix.column.type.kind === "enum" ? [repairEnum(table, fix.column)] : []),
         ...(fix.numbered
           ? [retypeSequence(table, fix.column), addNumbering(table, fix.column)]
-          : []),
+          : repairIdentity(table, fix.column)),
       ];
     case "primary_key":
       return [
         block(
           "found record;",
-          `IF NOT ${hasConstraint(table, "p", fix.columns)} THEN FOR found IN SELECT c.conname FROM pg_constraint c WHERE c.conrelid = ${regclass(table)} AND c.contype = 'p' LOOP EXECUTE format('ALTER TABLE %s DROP CONSTRAINT %I', ${regclass(table)}, found.conname); END LOOP; ${alter} ADD PRIMARY KEY (${quoteList(fix.columns, DIALECT)}); END IF;`,
+          `IF NOT EXISTS (${constraintsOver(table, "p", fix.columns)}) THEN FOR found IN SELECT c.conname FROM pg_constraint c WHERE c.conrelid = ${regclass(table)} AND c.contype = 'p' LOOP EXECUTE format('ALTER TABLE %s DROP CONSTRAINT %I', ${regclass(table)}, found.conname); END LOOP; ${alter} ADD PRIMARY KEY (${quoteList(fix.columns, DIALECT)}); END IF;`,
         ),
       ];
     case "add_unique": {
@@ -578,22 +634,27 @@ export function renderRepair(table: string, fix: RepairFix): string[] {
       return [
         block(
           "",
-          `IF NOT ${hasConstraint(table, "u", columns)} THEN ${alter} ADD ${named}UNIQUE (${quoteList(columns, DIALECT)}); END IF;`,
+          `IF NOT EXISTS (${constraintsOver(table, "u", columns)}) THEN ${alter} ADD ${named}UNIQUE (${quoteList(columns, DIALECT)}); END IF;`,
         ),
       ];
     }
     case "add_foreign_key": {
       const fk: ForeignKeyIR = fix.constraint;
       const named: string = fk.name === "" ? "" : `CONSTRAINT ${id(fk.name)} `;
-      const same = ` AND c.confrelid = ${regclass(fk.refTable)} AND c.confdeltype = '${ACTION_CODES[fk.onDelete ?? "no action"]}' AND c.confupdtype = '${ACTION_CODES[fk.onUpdate ?? "no action"]}'`;
       return [
         block(
           "",
-          `IF NOT ${hasConstraint(table, "f", fk.columns, same)} THEN ${alter} ADD ${named}${renderForeignKey(fk, DIALECT)}; END IF;`,
+          `IF NOT EXISTS (${constraintsOver(table, "f", fk.columns, sameReference(fk))}) THEN ${alter} ADD ${named}${renderForeignKey(fk, DIALECT)}; END IF;`,
         ),
       ];
     }
-    case "drop_constraint":
-      return [`${alter} DROP CONSTRAINT IF EXISTS ${id(fix.name)}`];
+    case "drop_unique":
+      return [dropFound(table, constraintsOver(table, "u", fix.constraint.columns))];
+    case "drop_foreign_key": {
+      const fk: ForeignKeyIR = fix.constraint;
+      return [
+        dropFound(table, constraintsOver(table, "f", fk.columns, sameReference(fk))),
+      ];
+    }
   }
 }

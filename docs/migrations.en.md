@@ -9,18 +9,18 @@ Import from `tempest-db-js/migrations`:
 
 ```ts
 import {
-  reflectSchema, diffSchema, generateMigration,
+  reflectSchema, planMigration, generateMigration,
   MigrationRunner, type Migration,
 } from "tempest-db-js/migrations";
 ```
 
 !!! success "State"
 
-    Everything on this page works and is tested against real SQLite (`node:sqlite`):
-    reflect, diff, render, codegen, DAG graph, runner, **CLI**, **drift**
-    (`checkDrift`/`introspectSqlite`), and SQLite's **batch-mode** for column changes.
-    PostgreSQL (introspection, named enum, pool) exists structurally, but is not yet
-    exercised in CI — see the [Roadmap](roadmap.md).
+    Everything on this page runs against a real SQLite (`node:sqlite`) and a real
+    PostgreSQL in the test suite, which also generates random schemas and checks that
+    migrating from A to B leaves the database as creating it in B does. On MySQL,
+    generating and applying migrations works; the transaction, the lock and `check` are
+    still missing.
 
 ## 1. From the model to the IR
 
@@ -34,16 +34,39 @@ const target = reflectSchema([User, Post]);
 
 ## 2. Diff → typed operations
 
-`diffSchema(current, target)` compares two IRs and emits **operations** — never SQL:
+`planMigration(current, target, { dialect })` compares two IRs and emits **operations**
+— never SQL:
 
 ```ts
 import { emptySchema } from "tempest-db-js/migrations";
 
-const ops = diffSchema(emptySchema(), target);
+const ops = planMigration(emptySchema(), target, { dialect: "sqlite" });
 // [ { kind: "create_table", table: {...} }, { kind: "create_table", ... } ]
 ```
 
 Each operation has a **known inverse** (`invert`), which gives you `down()` automatically.
+
+The dialect decides the way there, because databases do not change a table alike:
+
+- on **PostgreSQL**, each change becomes its own `ALTER` and nothing else. What did not
+  change is not touched, which is why a key does not lose its numbering;
+- on **SQLite**, adding or dropping a plain column uses its `ALTER TABLE`; anything else
+  becomes **one** `recreate_table` per table, however much of it changes.
+
+The order is one the database accepts: a referenced table is created first and dropped
+last, and the foreign key that closes a cycle is added once both tables exist.
+
+!!! check "What cannot be done fails here"
+
+    The plan is rendered, there and back, before it becomes a file. An `identity()` on
+    SQLite, for instance, is an error naming the column while you are still in the editor,
+    and not in the middle of a deploy.
+
+!!! info "`diffSchema`"
+
+    It is the plain comparison `planMigration` uses. It takes the same `{ dialect }`, but
+    knows nothing about renames and does not check that the dialect can do what it is
+    asked.
 
 ## 3. Autogenerate → migration file
 
@@ -59,6 +82,31 @@ const src = generateMigration({
 });
 // TS string: export const up/down, operations embedded as data
 ```
+
+The file compiles in `strict` mode and keeps each default in its own type: `bigint`,
+`Date` and bytes included. When an operation has no way back, the file still loads and its
+`down()` throws an error that says which one.
+
+### Renaming
+
+A column that disappears and an equal one that appears can be a rename or a replacement.
+The comparison does not guess: unless somebody says so, it drops one and creates the
+other, **and the data goes with it**.
+
+```ts
+import { detectSchemaRenames } from "tempest-db-js/migrations";
+
+const current = replaySchema(migrations);
+const renames = detectSchemaRenames(current, target);           // (1)!
+const ops = planMigration(current, target, { dialect: "postgresql", renames });
+```
+
+1. Only an unambiguous pair shows up here. When two columns of the same type disappear,
+   neither is suggested.
+
+What the rename drags along is part of the same plan: the constraint named after the
+column, the foreign key of another table, the type of the enum. Generating again right
+after finds nothing.
 
 ## 4. Apply / revert
 
@@ -198,6 +246,9 @@ import { topoOrder, heads } from "tempest-db-js/migrations";
 topoOrder(migrations); // application order
 heads(migrations);      // revisions with no children (warns if > 1)
 ```
+
+Two migrations with the same `revision` stop everything with `DuplicateRevision`, which
+says which ones they are. Only one could be recorded, and the other would never run.
 
 ## 6. Column changes on SQLite (batch-mode)
 

@@ -20,14 +20,17 @@ import type {
  * this package recorded as applied without doing it.
  *
  * A unique or foreign key with an empty name is the column-level form, which
- * PostgreSQL names by itself.
+ * PostgreSQL names by itself. One to drop is found by what it does and not by its name:
+ * the right one may have the same name, here after the repair and on every database
+ * that was never wrong.
  */
 export type RepairFix =
   | { readonly type: "column"; readonly column: ColumnIR; readonly numbered: boolean }
   | { readonly type: "primary_key"; readonly columns: readonly string[] }
   | { readonly type: "add_unique"; readonly constraint: UniqueConstraintIR }
   | { readonly type: "add_foreign_key"; readonly constraint: ForeignKeyIR }
-  | { readonly type: "drop_constraint"; readonly name: string };
+  | { readonly type: "drop_unique"; readonly constraint: UniqueConstraintIR }
+  | { readonly type: "drop_foreign_key"; readonly constraint: ForeignKeyIR };
 
 /** A single, reversible schema operation. */
 export type Operation =

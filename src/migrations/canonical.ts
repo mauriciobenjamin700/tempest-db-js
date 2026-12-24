@@ -6,6 +6,10 @@
  * arrive in two shapes: a `Date` or its ISO string, a `10n` or a `10`, a `sql.now()`
  * with or without the empty `params` it was built with. Comparing those shapes
  * directly reports a change on every run, or throws on a `bigint`.
+ *
+ * Bytes are the exception: a file written by an earlier version has them as
+ * `{"0": 1, …}`, and that is also the default the database was given. Telling the two
+ * apart is what makes the next migration put the right one there.
  */
 
 /** Whether a value is the plain-data shape of a SQL expression. */
@@ -34,6 +38,7 @@ function normalize(value: unknown): unknown {
   if (value instanceof Date) {
     return Number.isNaN(value.getTime()) ? null : value.toISOString();
   }
+  if (value instanceof Uint8Array) return { $bytes: Buffer.from(value).toString("hex") };
   if (Array.isArray(value)) return value.map(normalize);
   if (isExpressionShape(value)) {
     return { expression: normalize(value.expression), kind: "expression" };

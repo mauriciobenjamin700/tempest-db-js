@@ -71,15 +71,22 @@ export function sameColumns(a: readonly string[], b: readonly string[]): boolean
   return a.length === b.length && canonical([...a].sort()) === canonical([...b].sort());
 }
 
-/** The column sets a table guarantees unique: its key and its unique constraints. */
-function uniqueKeys(table: TableIR): (readonly string[])[] {
-  return [
-    ...(table.primaryKey.length > 0 ? [table.primaryKey] : []),
-    ...Object.values(table.columns)
-      .filter((col) => col.unique)
-      .map((col) => [col.name]),
-    ...table.uniqueConstraints.map((uc) => uc.columns),
-  ];
+/**
+ * What guarantees some columns unique, as comparable text.
+ *
+ * A unique index counts: PostgreSQL accepts one under a foreign key, and picks it even
+ * when there is a primary key over the same columns, if it is the older of the two.
+ */
+function keysOver(table: TableIR, columns: readonly string[]): string {
+  const [only] = columns;
+  return canonical([
+    sameColumns(table.primaryKey, columns),
+    columns.length === 1 && table.columns[only as string]?.unique === true,
+    [...table.uniqueConstraints, ...table.indexes.filter((ix) => ix.unique && !ix.where)]
+      .filter((unique) => sameColumns(unique.columns, columns))
+      .map((unique) => unique.name)
+      .sort(),
+  ]);
 }
 
 /**
@@ -87,6 +94,8 @@ function uniqueKeys(table: TableIR): (readonly string[])[] {
  *
  * When it is not, the foreign key cannot stay in place while the key is replaced or
  * its columns change type, even if the model never touched the foreign key itself.
+ * PostgreSQL ties it to one constraint, so a second one over the same columns does not
+ * keep it alive.
  *
  * @param edge The foreign key.
  * @param current The schema before.
@@ -101,14 +110,8 @@ export function pointsAtStableKey(
   const before: TableIR | undefined = current.tables[edge.key.refTable];
   const after: TableIR | undefined = target.tables[edge.key.refTable];
   if (!before || !after) return false;
-  const covering = (table: TableIR): string[] =>
-    uniqueKeys(table)
-      .filter((columns) => sameColumns(columns, edge.key.refColumns))
-      .map((columns) => canonical(columns));
-  const keysBefore: string[] = covering(before);
   return (
-    keysBefore.length > 0 &&
-    canonical(keysBefore) === canonical(covering(after)) &&
+    keysOver(before, edge.key.refColumns) === keysOver(after, edge.key.refColumns) &&
     sameColumns(before.primaryKey, after.primaryKey) &&
     edge.key.refColumns.every(
       (name) =>

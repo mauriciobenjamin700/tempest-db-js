@@ -44,8 +44,13 @@ function findName(names: readonly string[], wanted: string): string | undefined 
  *
  * An index the operation declares is created again from the declaration, and one
  * over a column that leaves goes with it, as it does in every database.
+ *
+ * @param from The table as the history knows it.
+ * @param to The table as it should be.
+ * @param live The columns the table has now.
+ * @returns The statements that create them, as `sqlite_master` keeps them.
  */
-function* undeclaredObjects(
+export function* undeclaredObjects(
   from: TableIR,
   to: TableIR,
   live: readonly string[],

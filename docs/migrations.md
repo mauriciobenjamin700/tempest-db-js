@@ -9,18 +9,17 @@ Importe de `tempest-db-js/migrations`:
 
 ```ts
 import {
-  reflectSchema, diffSchema, generateMigration,
+  reflectSchema, planMigration, generateMigration,
   MigrationRunner, type Migration,
 } from "tempest-db-js/migrations";
 ```
 
 !!! success "Estado"
 
-    Tudo nesta página funciona e é testado contra SQLite real (`node:sqlite`):
-    reflect, diff, render, codegen, grafo DAG, runner, **CLI**, **drift**
-    (`checkDrift`/`introspectSqlite`) e **batch-mode** do SQLite pra mudanças de
-    coluna. PostgreSQL (introspecção, enum nomeado, pool) existe estruturalmente,
-    mas ainda não é exercitado no CI — veja o [Roadmap](roadmap.md).
+    Tudo nesta página roda contra SQLite (`node:sqlite`) e PostgreSQL reais na suíte de
+    testes, que também gera schemas ao acaso e confere que migrar de A para B deixa o
+    banco igual a criá-lo já em B. No MySQL, gerar e aplicar migrações funciona; ainda
+    faltam a transação, a trava e o `check`.
 
 ## 1. Do modelo ao IR
 
@@ -34,16 +33,38 @@ const target = reflectSchema([User, Post]);
 
 ## 2. Diff → operações tipadas
 
-`diffSchema(atual, alvo)` compara dois IR e emite **operações** — nunca SQL:
+`planMigration(atual, alvo, { dialect })` compara dois IR e emite **operações** — nunca
+SQL:
 
 ```ts
 import { emptySchema } from "tempest-db-js/migrations";
 
-const ops = diffSchema(emptySchema(), target);
+const ops = planMigration(emptySchema(), target, { dialect: "sqlite" });
 // [ { kind: "create_table", table: {...} }, { kind: "create_table", ... } ]
 ```
 
 Cada operação tem um **inverso conhecido** (`invert`), o que dá `down()` automático.
+
+O dialeto decide o caminho, porque os bancos não mudam uma tabela do mesmo jeito:
+
+- no **PostgreSQL**, cada mudança vira o `ALTER` dela e nada mais. O que não mudou não é
+  tocado, e por isso a numeração de uma chave não se perde;
+- no **SQLite**, acrescentar ou apagar uma coluna simples usa o `ALTER TABLE` dele;
+  qualquer outra coisa vira **um** `recreate_table` por tabela, por mais que ela mude.
+
+A ordem é a que o banco aceita: a tabela referenciada nasce antes e morre depois, e a
+chave estrangeira que fecha um ciclo entra quando as duas tabelas já existem.
+
+!!! check "O que não dá para fazer falha aqui"
+
+    O plano é renderizado, na ida e na volta, antes de virar arquivo. Um `identity()` no
+    SQLite, por exemplo, é um erro com o nome da coluna enquanto você ainda está no
+    editor, e não no meio de um deploy.
+
+!!! info "`diffSchema`"
+
+    É o comparador puro que o `planMigration` usa. Aceita o mesmo `{ dialect }`, mas não
+    conhece renomeações e não confere se o dialeto consegue fazer o que foi pedido.
 
 ## 3. Autogenerate → arquivo de migração
 
@@ -59,6 +80,31 @@ const src = generateMigration({
 });
 // string TS: export const up/down, operações embutidas como dados
 ```
+
+O arquivo compila em modo `strict` e guarda cada default com o tipo que ele tem:
+`bigint`, `Date` e bytes incluídos. Se alguma operação não tem volta, o arquivo carrega
+normalmente e o `down()` dele lança um erro dizendo qual é.
+
+### Renomear
+
+Uma coluna que some e outra igual que aparece podem ser uma renomeação ou uma troca. O
+comparador não adivinha: sem ninguém dizer, ele apaga uma e cria a outra, **e os dados
+vão junto**.
+
+```ts
+import { detectSchemaRenames } from "tempest-db-js/migrations";
+
+const current = replaySchema(migrations);
+const renames = detectSchemaRenames(current, target);           // (1)!
+const ops = planMigration(current, target, { dialect: "postgresql", renames });
+```
+
+1. Só aparece aqui o par sem ambiguidade. Se duas colunas do mesmo tipo sumiram, nenhuma
+   é sugerida.
+
+O que a renomeação arrasta entra no mesmo plano: a restrição com nome derivado da coluna,
+a chave estrangeira de outra tabela, o tipo do enum. Gerar de novo em seguida não
+encontra nada.
 
 ## 4. Aplicar / reverter
 
@@ -198,6 +244,9 @@ import { topoOrder, heads } from "tempest-db-js/migrations";
 topoOrder(migrations); // ordem de aplicação
 heads(migrations);      // revisões sem filhos (avisa se > 1)
 ```
+
+Duas migrações com o mesmo `revision` param tudo com `DuplicateRevision`, que diz quais
+são. Só uma delas poderia ficar registrada, e a outra nunca rodaria.
 
 ## 6. Mudanças de coluna no SQLite (batch-mode)
 

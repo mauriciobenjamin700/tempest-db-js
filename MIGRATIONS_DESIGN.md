@@ -136,10 +136,11 @@ type Operation =
   | { kind: "rename_column"; table: string; from: string; to: string }
   | { kind: "create_index"; table: string; index: IndexIR }
   | { kind: "drop_index"; table: string; index: IndexIR }
-  | { kind: "add_foreign_key"; table: string; fk: ForeignKeyIR }
-  | { kind: "drop_foreign_key"; table: string; fk: ForeignKeyIR }
-  | { kind: "add_unique" | "drop_unique"; table: string; unique: UniqueIR }
-  | { kind: "add_check" | "drop_check"; table: string; check: CheckIR }
+  | { kind: "add_constraint" | "drop_constraint"; table: string;
+      constraint: NamedConstraint }                        // unique, FK ou check com nome
+  | { kind: "alter_primary_key"; table: string;
+      from: readonly string[]; to: readonly string[] }
+  | { kind: "recreate_table"; from: TableIR; to: TableIR } // rebuild do SQLite
   | { kind: "execute"; up: string; down: string | null }   // escape hatch (data migration)
 ```
 
@@ -154,6 +155,8 @@ type Operation =
 | `alter_column {from,to}` | `alter_column {from:to, to:from}` |
 | `rename_*` | `rename_*` trocando from/to |
 | `create_index` | `drop_index` (e vice-versa) |
+| `add_constraint` | `drop_constraint` (e vice-versa) |
+| `alter_primary_key` / `recreate_table` | a mesma, trocando `from`/`to` |
 | `execute {up,down}` | `execute {up:down, down:up}`; se `down` for `null` → **irreversível** |
 
 Como cada op carrega o necessário pra se inverter (a IR de uma tabela/coluna
@@ -196,15 +199,16 @@ runner a manda pro renderer do dialeto ativo. Em modo `--sql` (offline), o runne
 só **coleta o SQL** sem executar.
 
 !!! danger "Operações irreversíveis"
-    Quando o autogenerate não consegue inverter com segurança (ex.: `op.execute`
-    de data migration sem down óbvio, ou drop de coluna com dados), ele emite um
-    `down()` que **lança erro** com um TODO claro:
+    Quando o autogenerate não consegue inverter com segurança (ex.: `op.execute` de data
+    migration sem `down`), o `down()` gerado **lança erro ao ser chamado**:
     ```ts
-    export const down = async (): Promise<void> => {
-      throw new IrreversibleMigration("dropcolumn users.legacy_data: revise manualmente");
+    export const down = (): void => {
+      throw new Error("irreversible migration: execute() operation has no down SQL");
     };
     ```
-    Nada de rollback silencioso e quebrado.
+    Lança dentro da função, e não no módulo: o arquivo precisa carregar, ou o histórico
+    inteiro para. Drop de coluna **tem** inverso (a coluna volta, os dados não), e por
+    isso o que ele faz é um aviso na geração.
 
 ---
 
@@ -227,6 +231,8 @@ a1 → b2 → c3 ─┐
 - **Ordem de aplicação**: ordenação topológica do DAG. Empates resolvidos de forma
   determinística (por id) pra builds reprodutíveis.
 - **Detecção de ciclo**: o loader valida que o grafo é acíclico; ciclo = erro.
+- **Revisão repetida**: erro, com o label das duas. O id gerado leva em conta o conteúdo e
+  o horário, então duas pessoas que escrevem "add users" sobre o mesmo pai não colidem.
 
 !!! info "Por que DAG desde já"
     Dois devs criam migração ao mesmo tempo → duas branches a partir do mesmo
@@ -241,33 +247,42 @@ a1 → b2 → c3 ─┐
 ```text
 1. IR-alvo   ← reflect(models)
 2. IR-atual  ← replay(migrations até o head)        # NÃO precisa de DB
-3. ops       ← diff(IR-atual, IR-alvo)
-4. (se DB conectado) IR-banco ← introspect(db)
-   drift     ← diff(IR-atual, IR-banco)
-   se drift ≠ ∅ → AVISA: "banco diverge das migrações" (não bloqueia)
-5. ops       ← detectRenames(ops)                   # heurística interativa
-6. arquivo   ← codegen(revision, head, ops, invert(ops))
+3. renames   ← ditos na linha de comando, ou detectSchemaRenames + confirmação
+4. ops       ← planMigration(IR-atual, IR-alvo, dialeto, renames)
+                 aplica os renames na IR-atual, compara o que sobrou,
+                 e renderiza ida e volta para falhar já se o dialeto não faz
+5. arquivo   ← codegen(revision, heads, ops, invert(ops))
 ```
+
+O dialeto entra na comparação porque muda a forma do plano: no PostgreSQL cada mudança é
+uma operação; no SQLite, uma tabela que precisa de rebuild vira **um** `recreate_table`.
 
 O **diff** é puramente estrutural sobre a IR:
 
 - Tabela em alvo e não em atual → `create_table`. O inverso popula `drop_table`.
 - Coluna com `type`/`notNull`/`default` diferente → `alter_column {from, to}`.
 - Índice/unique/FK/check: compara por forma normalizada.
-- Ordem das ops respeita dependências (criar tabela antes de FK que aponta pra ela;
-  dropar FK antes da tabela).
+- Mudança de PK → `alter_primary_key`. A ordem das colunas da PK não é diferença.
+- Uma chave repetida (`.primaryKey().unique()`) é uma só, como no `CREATE TABLE`
+  (`keys.ts`).
+- Ordem no PostgreSQL: solta as FKs no caminho → solta constraints e índices → cria
+  tabelas (pais antes) → colunas e PK → repõe constraints e índices → põe as FKs → apaga
+  tabelas (filhos antes). Uma FK está no caminho quando ela muda, quando uma coluna dela
+  muda de tipo ou quando a chave para onde aponta é trocada.
+- Ciclo entre tabelas novas: a FK que fecha o ciclo entra depois, sozinha.
 
 ### Rename: o ponto sensível
 
 O diff puro vê rename como `drop` + `add` (igual Alembic e Drizzle). Para não perder
 dados:
 
-- **Heurística**: coluna sumiu e outra apareceu na mesma tabela com **tipo
-  idêntico** → candidato a rename.
-- **Confirmação interativa** no CLI: `"users.name sumiu e users.full_name apareceu
-  (mesmo tipo). É rename? [s/N]"`. Sim → emite `rename_column`; não → `drop`+`add`.
-- **Modo não-interativo** (CI): nunca adivinha; sempre `drop`+`add` e **loga em
-  destaque** o que foi tratado como destrutivo (sem cap silencioso).
+- **Heurística**: coluna sumiu e outra apareceu na mesma tabela com a **mesma forma** (tipo,
+  obrigatoriedade, default, chaves), sem outro par possível → candidato a rename.
+- **Confirmação interativa** no CLI: `Rename column "users.name" → "users.full_name"?
+  [y/N]`, na saída de erro. Sim → `rename_column`; não → `drop`+`add`.
+- **Modo não-interativo** (CI): nunca adivinha; sempre `drop`+`add`, com um **aviso** por
+  tabela ou coluna apagada. `--autorename` aceita todos os candidatos, e
+  `--rename-table`/`--rename-column` dizem um por um.
 
 ---
 

@@ -80,11 +80,18 @@ The same migration runs on both databases, with dialect-idiomatic DDL — you ju
 runner the dialect:
 
 ```ts
-const runner = new MigrationRunner(driver, "postgresql"); // instead of "sqlite"
+import { AsyncMigrationRunner } from "tempest-db-js/migrations";
+
+const runner = new AsyncMigrationRunner(driver, "postgresql"); // (1)!
+await runner.upgrade(migrations, new Date().toISOString());
 ```
 
+1. `MigrationRunner` is the synchronous one, for SQLite.
+
 On PostgreSQL, `column.enum(...)` becomes a named **`CREATE TYPE ... AS ENUM`**, and
-`alter_column` is a direct `ALTER` (without the table-rebuild that SQLite requires). See the
+`alter_column` is a direct `ALTER` (without the table-rebuild that SQLite requires).
+Adding, removing or reordering the values of the enum is a migration too; removing a value
+some row still uses fails, and nothing changes. See the
 [Migrations workflow](../examples/migrations-workflow.en.md).
 
 !!! warning "PostgreSQL doesn't run in the project's CI yet"

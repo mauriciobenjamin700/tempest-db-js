@@ -202,7 +202,9 @@ function arrayElement(element: ColumnType | undefined): ColumnType {
 function asBytes(value: unknown): Uint8Array | null {
   if (value instanceof Uint8Array) return value;
   if (typeof value !== "object" || value === null || Array.isArray(value)) return null;
-  const entries: [string, unknown][] = Object.entries(value);
+  const { type, data } = value as { type?: unknown; data?: unknown };
+  const source: object = type === "Buffer" && Array.isArray(data) ? data : value;
+  const entries: [string, unknown][] = Object.entries(source);
   return entries.every(
     ([key, item], at) => key === String(at) && typeof item === "number",
   )
@@ -216,6 +218,19 @@ function renderBytes(bytes: Uint8Array, dialect: Dialect): string {
   return dialect === "postgresql" ? `'\\x${hex}'` : `X'${hex}'`;
 }
 
+/**
+ * The day a default of a `date` column stands for.
+ *
+ * @param value A `Date`, or the text one became in a migration file.
+ * @returns The day as `YYYY-MM-DD`, or `null` when the value is something else.
+ */
+export function dayOf(value: unknown): string | null {
+  const text: unknown = value instanceof Date ? value.toISOString() : value;
+  return typeof text === "string" && /^\d{4}-\d{2}-\d{2}(?:T|$)/.test(text)
+    ? text.slice(0, 10)
+    : null;
+}
+
 /** Text SQLite accepts after `DEFAULT` without parentheses. */
 const BARE_DEFAULT = /^(?:[+-]?[\w.]+|'(?:[^']|'')*')$/;
 
@@ -223,10 +238,11 @@ const BARE_DEFAULT = /^(?:[+-]?[\w.]+|'(?:[^']|'')*')$/;
 function renderDefaultExpression(
   expression: Extract<DefaultValue, { kind: "expression" }>["expression"],
   dialect: Dialect,
+  type: ColumnType | undefined,
 ): string {
   let rendered: string;
   if (typeof expression !== "object") {
-    rendered = renderPortableToken(expression, dialect);
+    rendered = renderPortableToken(expression, dialect, type?.kind);
   } else if ("raw" in expression) {
     rendered = expression.raw;
   } else {
@@ -255,7 +271,8 @@ function isWrapped(text: string): boolean {
  * Render a default value into a SQL `DEFAULT` expression for the dialect.
  *
  * The column type decides how a literal is written: `true` is a boolean on a
- * boolean column and the JSON document `true` on a JSON one.
+ * boolean column and the JSON document `true` on a JSON one, and SQLite keeps a day as
+ * midnight UTC, the way the query builder stores it.
  *
  * @param def The default.
  * @param dialect The target dialect.
@@ -267,9 +284,16 @@ export function renderDefault(
   dialect: Dialect,
   type?: ColumnType,
 ): string {
-  if (def.kind === "expression") return renderDefaultExpression(def.expression, dialect);
+  if (def.kind === "expression") {
+    return renderDefaultExpression(def.expression, dialect, type);
+  }
   const value: unknown = def.value;
   if (value === null || value === undefined) return "NULL";
+  if (type?.kind === "date") {
+    const day: string | null = dayOf(value);
+    if (day)
+      return quoteLiteral(dialect === "sqlite" ? new Date(day).toISOString() : day);
+  }
   if (type?.kind === "json") return quoteLiteral(JSON.stringify(value));
   if (type?.kind === "blob") {
     const bytes: Uint8Array | null = asBytes(value);

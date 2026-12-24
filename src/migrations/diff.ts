@@ -13,6 +13,7 @@
 import type { ColumnType } from "../index.js";
 import type { Dialect } from "../url.js";
 import { canonical } from "./canonical.js";
+import { dayOf } from "./ddl-common.js";
 import {
   type ForeignKeyEdge,
   creationOrder,
@@ -23,12 +24,14 @@ import {
 } from "./foreign-keys.js";
 import {
   type ColumnIR,
+  type ForeignKeyIR,
   type IndexIR,
   type NamedConstraint,
   type SchemaIR,
   type TableIR,
   columnsInCondition,
 } from "./ir.js";
+import { withoutRepeatedKeys } from "./keys.js";
 import type { Operation } from "./operations.js";
 import { applyOperation } from "./state.js";
 
@@ -464,6 +467,51 @@ function planRebuilds(current: SchemaIR, target: SchemaIR): Operation[] {
 }
 
 /**
+ * Leave out an action that says what a foreign key does without one.
+ *
+ * @param key The foreign key, of a column or of the table.
+ * @returns The key; `NO ACTION` written out is not a difference.
+ */
+function withoutDefaultActions<Key extends Pick<ForeignKeyIR, "onDelete" | "onUpdate">>(
+  key: Key,
+): Key {
+  const { onDelete, onUpdate } = key;
+  return {
+    ...key,
+    onDelete: onDelete === "no action" ? undefined : onDelete,
+    onUpdate: onUpdate === "no action" ? undefined : onUpdate,
+  };
+}
+
+/**
+ * Bring a schema to the form the comparison works on.
+ *
+ * Each key once, no action spelled out that is the default one, and a day as the
+ * default of a `date` column. Earlier versions kept the time a `Date` came with, which
+ * such a column never stored; a file that still has it is not a change in the model.
+ */
+function comparable(schema: SchemaIR): SchemaIR {
+  const tables: Record<string, TableIR> = {};
+  for (const [name, table] of Object.entries(withoutRepeatedKeys(schema).tables)) {
+    const columns: Record<string, ColumnIR> = {};
+    for (const [key, col] of Object.entries(table.columns)) {
+      const day: string | null =
+        col.type.kind === "date" && col.default?.kind === "literal"
+          ? dayOf(col.default.value)
+          : null;
+      columns[key] = {
+        ...col,
+        ...(day ? { default: { kind: "literal", value: new Date(day) } } : {}),
+        references: col.references && withoutDefaultActions(col.references),
+      };
+    }
+    const foreignKeys: ForeignKeyIR[] = table.foreignKeys.map(withoutDefaultActions);
+    tables[name] = { ...table, columns, foreignKeys };
+  }
+  return { tables };
+}
+
+/**
  * Diff `current` → `target`, returning the operations to migrate forward.
  *
  * Foreign keys, constraints and indexes that are in the way are dropped first and
@@ -480,7 +528,9 @@ export function diffSchema(
   target: SchemaIR,
   options: DiffOptions = {},
 ): Operation[] {
+  const from: SchemaIR = comparable(current);
+  const to: SchemaIR = comparable(target);
   return options.dialect === "sqlite"
-    ? planRebuilds(current, target)
-    : planAlterations(current, target);
+    ? planRebuilds(from, to)
+    : planAlterations(from, to);
 }
