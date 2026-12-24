@@ -107,6 +107,25 @@ session.transactionDepth;   // 0 outside, 1 in the block, 2 when nested
 session.inTransaction;      // boolean
 ```
 
+!!! danger "Nested is not recoverable — a savepoint is"
+
+    A failure in a nested block **takes the whole block down**, including the outer
+    work. To recover from an inner failure without discarding the rest, use
+    `beginNested`, which is a real `SAVEPOINT`:
+
+    ```ts
+    await session.transaction(async (tx) => {
+      await orders.create(order);                       // survives
+      await tx.beginNested(async (sp) => {
+        await risky(sp);                                // only this rolls back
+      }).catch(logAndContinue);
+      await audit.create(entry);                        // keeps running
+    });
+    ```
+
+    `beginNested` needs an open block: outside of a transaction it throws
+    `TransactionError`, on every database.
+
 ## Who takes part in the block
 
 The block belongs to **the code it calls**, not to the `session` object. Everything `fn`
@@ -130,24 +149,17 @@ rollback of one does not touch the work of the other.
     still running gets the error on its next statement instead of writing outside of the
     transaction. Await everything the block starts.
 
-!!! danger "Nested is not recoverable — a savepoint is"
+!!! info "On async SQLite, one block at a time"
 
-    A failure in a nested block **takes the whole block down**, including the outer
-    work. To recover from an inner failure without discarding the rest, use
-    `beginNested`, which is a real `SAVEPOINT`:
+    There is a single connection, so the block holds it until it ends, and whoever is
+    outside waits in line, in order of arrival. Nobody waits inside the block. The one
+    thing you cannot do there is open a second, **independent** transaction
+    (`engine.transaction` inside `engine.transaction`): it would wait for itself, so it
+    throws `TransactionError`. Use `tx.transaction` to join, or `tx.beginNested` for a
+    savepoint.
 
-    ```ts
-    await session.transaction(async (tx) => {
-      await orders.create(order);                       // survives
-      await tx.beginNested(async (sp) => {
-        await risky(sp);                                // only this rolls back
-      }).catch(logAndContinue);
-      await audit.create(entry);                        // keeps running
-    });
-    ```
-
-    `beginNested` needs an open block: outside of a transaction it throws
-    `TransactionError`, on every database.
+    For the same reason, do not make the block wait for work another request does on the
+    same engine: that request is in line, waiting for the block.
 
 ## Isolation level
 

@@ -103,6 +103,25 @@ session.transactionDepth;   // 0 fora, 1 no bloco, 2 no aninhado
 session.inTransaction;      // boolean
 ```
 
+!!! danger "Aninhado não é recuperável — savepoint é"
+
+    Falha em bloco aninhado **derruba o bloco inteiro**, inclusive o trabalho de fora.
+    Para recuperar de uma falha interna sem descartar o resto, use `beginNested`, que é
+    `SAVEPOINT` de verdade:
+
+    ```ts
+    await session.transaction(async (tx) => {
+      await orders.create(order);                       // fica
+      await tx.beginNested(async (sp) => {
+        await risky(sp);                                // se falhar, só isto volta
+      }).catch(logAndContinue);
+      await audit.create(entry);                        // continua rodando
+    });
+    ```
+
+    `beginNested` precisa de um bloco aberto: fora de uma transação ele lança
+    `TransactionError`, em qualquer banco.
+
 ## Quem participa do bloco
 
 O bloco pertence ao **código que ele chama**, não ao objeto `session`. Tudo o que `fn`
@@ -126,24 +145,16 @@ bloco, e o rollback de uma não toca no trabalho da outra.
     ainda estava rodando recebe o erro na próxima instrução, em vez de gravar fora da
     transação. Espere tudo o que o bloco começa.
 
-!!! danger "Aninhado não é recuperável — savepoint é"
+!!! info "No SQLite assíncrono, um bloco por vez"
 
-    Falha em bloco aninhado **derruba o bloco inteiro**, inclusive o trabalho de fora.
-    Para recuperar de uma falha interna sem descartar o resto, use `beginNested`, que é
-    `SAVEPOINT` de verdade:
+    A conexão é uma só, então o bloco a segura até terminar, e quem está fora espera a
+    vez, em ordem de chegada. Dentro do bloco ninguém espera. Só não dá para abrir uma
+    segunda transação **independente** ali (`engine.transaction` dentro de
+    `engine.transaction`): ela esperaria por si mesma, então lança `TransactionError`.
+    Use `tx.transaction` para aderir ou `tx.beginNested` para um savepoint.
 
-    ```ts
-    await session.transaction(async (tx) => {
-      await orders.create(order);                       // fica
-      await tx.beginNested(async (sp) => {
-        await risky(sp);                                // se falhar, só isto volta
-      }).catch(logAndContinue);
-      await audit.create(entry);                        // continua rodando
-    });
-    ```
-
-    `beginNested` precisa de um bloco aberto: fora de uma transação ele lança
-    `TransactionError`, em qualquer banco.
+    Pelo mesmo motivo, não deixe o bloco esperar por trabalho que outra requisição faz
+    no mesmo engine: essa outra está na fila, esperando o bloco.
 
 ## Nível de isolamento
 

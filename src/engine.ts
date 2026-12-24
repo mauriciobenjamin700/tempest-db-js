@@ -27,6 +27,7 @@ import { createPostgresDriver } from "./postgres-driver.js";
 import { type SelectBuilder, select } from "./query.js";
 import { type AggregateShape, coerceAggregateRow, coerceRow } from "./serialize.js";
 import type { SetBuilder } from "./setops.js";
+import { queueSqlite } from "./sqlite-queue.js";
 import {
   TransactionBlock,
   TransactionError,
@@ -116,6 +117,7 @@ export class NodeSqliteDriver implements SyncDriver {
    */
   // biome-ignore lint/suspicious/noExplicitAny: node:sqlite StatementSync has no shipped types here.
   private readonly statements = new Map<string, any>();
+  private closed = false;
 
   // biome-ignore lint/suspicious/noExplicitAny: accept an already-open DatabaseSync handle.
   constructor(database: any) {
@@ -162,16 +164,25 @@ export class NodeSqliteDriver implements SyncDriver {
     return { rows: [], changes: Number(info.changes ?? 0) };
   }
 
+  /**
+   * Read rows one by one.
+   *
+   * The statement is not the cached one: it stays busy until the last row, and
+   * running the same query meanwhile would reset it or be refused.
+   */
   *iterate(
     sql: string,
     params: readonly unknown[],
   ): IterableIterator<Record<string, unknown>> {
-    const stmt = this.prepare(sql);
+    const stmt = this.db.prepare(sql);
     const bound = params.map(encodeSqliteParam);
     yield* stmt.iterate(...bound) as IterableIterator<Record<string, unknown>>;
   }
 
+  /** Close the database. Closing it again does nothing. */
   close(): void {
+    if (this.closed) return;
+    this.closed = true;
     this.statements.clear();
     this.db.close();
   }
@@ -254,11 +265,17 @@ export class BetterSqliteDriver implements SyncDriver {
     return { rows: [], changes: Number(info.changes ?? 0) };
   }
 
+  /**
+   * Read rows one by one.
+   *
+   * The statement is not the cached one: it stays busy until the last row, and
+   * running the same query meanwhile would reset it or be refused.
+   */
   *iterate(
     sql: string,
     params: readonly unknown[],
   ): IterableIterator<Record<string, unknown>> {
-    const stmt = this.prepare(sql);
+    const stmt = this.db.prepare(sql);
     const bound = params.map(encodeSqliteParam);
     yield* stmt.iterate(...bound) as IterableIterator<Record<string, unknown>>;
   }
@@ -1763,22 +1780,6 @@ export function toAsyncDriver(driver: SyncDriver | AsyncDriver): AsyncDriver {
   };
 }
 
-/** Wrap a sync driver so it satisfies the async interface (SQLite async path). */
-function asAsync(driver: SyncDriver): AsyncDriver {
-  const syncIterate = driver.iterate?.bind(driver);
-  return {
-    execute: (sql, params) => Promise.resolve(driver.execute(sql, params)),
-    close: () => Promise.resolve(driver.close()),
-    ...(syncIterate
-      ? {
-          iterate: async function* (sql: string, params: readonly unknown[]) {
-            yield* syncIterate(sql, params);
-          },
-        }
-      : {}),
-  };
-}
-
 /** The SQLite drivers this package can open. */
 type SqliteDriverName = "node:sqlite" | "better-sqlite3";
 
@@ -2003,7 +2004,7 @@ export function createEngine(url: string, options?: EngineOptions): AsyncEngine 
   const parsed = parseDatabaseUrl(url);
   if (parsed.dialect === "sqlite") {
     return new AsyncEngine(
-      asAsync(openSqliteDriver(parsed, options)),
+      queueSqlite(openSqliteDriver(parsed, options)),
       "sqlite",
       queryHooks(options),
     );

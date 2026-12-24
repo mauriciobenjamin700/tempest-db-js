@@ -65,6 +65,16 @@ same `stream()`. Swapping drivers does not change your code.
     engine wraps the sync driver. SQLite has no truly async driver in Node; the
     difference is the API shape you write, not I/O.
 
+    On the async engine a transaction holds the connection until it ends, and other
+    callers wait in line. See
+    [who takes part in the block](transactions.md#who-takes-part-in-the-block).
+
+!!! warning "On `better-sqlite3`, nothing writes during a `stream()`"
+
+    While a `stream()` is open, it refuses every write and every transaction on the same
+    connection, with `This database connection is busy executing a query`. Finish the
+    `stream()` first, use `.all()`, or stay on `node:sqlite`, which takes both.
+
 ## Driver options
 
 `driverOptions` goes straight to the chosen driver's constructor, so each one
