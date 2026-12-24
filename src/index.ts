@@ -1373,6 +1373,7 @@ export {
   OutboxRepository,
   type OutboxStatus,
   outboxModel,
+  type PendingOptions,
 } from "./outbox.js";
 
 export {
