@@ -8,6 +8,7 @@
  * never replaces the default plain-object return — you reach for it explicitly.
  */
 
+import { definedOnly } from "./batches.js";
 import type { AsyncSession } from "./engine.js";
 import { canonicalText, fingerprint } from "./fingerprint.js";
 import {
@@ -170,7 +171,10 @@ export class ActiveRecord<C extends ModelClass> {
       return stored as Partial<InferModel<C>> | null;
     }
     if ((await this.session.execute(statement).rowsAffected()) === 0) return null;
-    const key = primaryKeyFilter(this.model, { ...this.pkValue(), ...patch });
+    const key = primaryKeyFilter(this.model, {
+      ...this.pkValue(),
+      ...definedOnly(patch),
+    });
     const reread = await this.session
       .execute(select(this.model, written).where(key as WhereInput<InferModel<C>>))
       .first();
