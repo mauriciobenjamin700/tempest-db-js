@@ -130,6 +130,13 @@ do {
     Otherwise several rows written at the same `now()` would land before or after the
     boundary, and the walk would repeat the page or skip the rest.
 
+!!! info "A column that accepts null"
+
+    You can order by it: each row shows up once. The nulls sit where the database sorts
+    them. In PostgreSQL, last in ascending order; in SQLite, first. On a large table,
+    prefer ordering by a `notNull` column, because the extra condition for the nulls can
+    keep the database from going straight to its place in the index.
+
 ### Ordering by more than one column
 
 `orderBy` takes a list, most significant first:

@@ -36,6 +36,77 @@ async function drain(
   throw new Error("pagination did not terminate");
 }
 
+class Task extends Model {
+  static override tablename = "tasks";
+  id = column.integer().primaryKey();
+  priority = column.integer();
+  owner = column.text();
+  code = column.integer().unique().notNull();
+  score = column.double();
+}
+
+/** Walk every page in one ordering, collecting the ids. */
+async function walkTasks(
+  repo: BaseRepository<typeof Task>,
+  orderBy: readonly ("id" | "priority" | "owner" | "code" | "score")[],
+  ascending: boolean,
+  limit: number,
+): Promise<number[]> {
+  const seen: number[] = [];
+  let cursor: string | null = null;
+  for (let guard = 0; guard < 50; guard++) {
+    const page: { items: { id: number }[]; nextCursor: string | null } =
+      await repo.cursorPaginate({ cursor, limit, orderBy, ascending });
+    seen.push(...page.items.map((row) => row.id));
+    if (page.nextCursor === null) return seen;
+    cursor = page.nextCursor;
+  }
+  throw new Error("pagination did not terminate");
+}
+
+describe("cursorPaginate over a column that accepts null", () => {
+  let engine: AsyncEngine;
+  let repo: BaseRepository<typeof Task>;
+
+  beforeEach(async () => {
+    engine = createEngine("sqlite://:memory:");
+    // biome-ignore lint/suspicious/noExplicitAny: driver access for DDL in tests.
+    await (engine as any).driver.execute(
+      "CREATE TABLE tasks (id INTEGER PRIMARY KEY, priority INTEGER, owner TEXT, code INTEGER NOT NULL UNIQUE, score REAL)",
+      [],
+    );
+    repo = new BaseRepository(Task, engine.session());
+    await repo.createMany(
+      Array.from({ length: 12 }, (_, i) => ({
+        id: i + 1,
+        priority: i % 3 === 0 ? null : i % 4,
+        owner: i % 2 === 0 ? null : `o${i % 5}`,
+        code: 100 - i,
+        score:
+          [null, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY, i / 2][i % 4] ??
+          null,
+      })),
+    );
+  });
+
+  it.each([
+    [["priority"], true],
+    [["priority"], false],
+    [["priority", "owner"], true],
+    [["priority", "owner"], false],
+    [["score"], true],
+    [["score"], false],
+    [["code", "owner"], true],
+    [["code", "owner"], false],
+  ] as const)("reads the rows of %j once, ascending=%s", async (orderBy, ascending) => {
+    const whole = await walkTasks(repo, orderBy, ascending, 100);
+    expect(whole).toHaveLength(12);
+    for (const limit of [1, 2, 3, 5]) {
+      expect(await walkTasks(repo, orderBy, ascending, limit)).toEqual(whole);
+    }
+  });
+});
+
 describe("cursorPaginate", () => {
   let engine: AsyncEngine;
   let repo: BaseRepository<typeof Event>;
