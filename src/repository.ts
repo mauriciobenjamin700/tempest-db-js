@@ -7,10 +7,16 @@
  * return `[]` (never a "not found" error for an empty list).
  */
 
+import {
+  EXACT_PREFIX,
+  afterCursor,
+  decodeCursor,
+  encodeCursor,
+  needsExactText,
+} from "./cursor.js";
 import type { AsyncSession } from "./engine.js";
 import {
   type Column,
-  type Dialect,
   type Expression,
   type InferInsert,
   type InferModel,
@@ -21,18 +27,14 @@ import {
   cast,
   columnsOf,
   count as countRows,
-  decodeColumnValue,
   del,
-  encodeColumnValue,
   insert,
   not,
-  or,
   primaryKeyFilter,
   primaryKeysOf,
   select,
   sql,
   update,
-  val,
 } from "./index.js";
 import { type RepositorySignal, emitSignal, hasHandlers } from "./signals.js";
 
@@ -85,210 +87,6 @@ export interface CursorPage<Row> {
   readonly items: Row[];
   /** Cursor for the next page, or `null` when this was the last one. */
   readonly nextCursor: string | null;
-}
-
-/** Raised when a cursor is not one this repository produced. */
-export class InvalidCursor extends Error {
-  constructor(reason: string) {
-    super(`Invalid pagination cursor: ${reason}`);
-    this.name = "InvalidCursor";
-  }
-}
-
-/** Payload carried inside a cursor: the ordering keys of the last row seen. */
-interface CursorPayload {
-  readonly v: 1;
-  readonly k: Record<string, unknown>;
-}
-
-/** Prefix of the result aliases carrying an instant as the database spells it. */
-const EXACT_PREFIX = "__cursor_";
-
-/** The instants PostgreSQL sorts before and after every other one. */
-const INFINITE: RegExp = /^-?infinity$/;
-
-/**
- * Whether a cursor has to carry this column as the database's own text.
- *
- * PostgreSQL stores microseconds and `now()` fills them in, while a `Date` holds
- * milliseconds: a boundary that went through a `Date` lands before or after its own
- * row, and the walk repeats that page or skips the rest of the tie. The other
- * dialects write what a `Date` can hold.
- *
- * @param column The ordering column.
- * @param dialect The database being read.
- * @returns True for a PostgreSQL instant.
- */
-function needsExactText(column: Column<unknown>, dialect: Dialect): boolean {
-  const { kind } = column.type;
-  return dialect === "postgresql" && (kind === "timestamp" || kind === "datetime");
-}
-
-/**
- * Encode the ordering-key values of a row into an opaque cursor.
- *
- * JSON writes `Infinity` and `NaN` as `null`, which here means a null column, so they
- * travel by name.
- *
- * @param columns The model's columns, for per-column encoding.
- * @param keys The ordering keys this page is using.
- * @param row The last row of the page, with the exact text of the keys that need it.
- * @returns The cursor.
- */
-function encodeCursor(
-  columns: Record<string, Column<unknown>>,
-  keys: readonly string[],
-  row: Record<string, unknown>,
-): string {
-  const k: Record<string, unknown> = {};
-  for (const key of keys) {
-    const exact = row[`${EXACT_PREFIX}${key}`];
-    const value =
-      exact === undefined
-        ? encodeColumnValue(columns[key] as Column<unknown>, row[key])
-        : exact;
-    k[key] = typeof value === "number" && !Number.isFinite(value) ? String(value) : value;
-  }
-  const payload: CursorPayload = { v: 1, k };
-  return Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
-}
-
-/**
- * Read one key of a cursor back into its column's type.
- *
- * @param key The property name, for the error.
- * @param column The ordering column.
- * @param raw What the cursor carries.
- * @returns The value.
- * @throws InvalidCursor When the value is not one the column can hold.
- */
-function decodeKey(key: string, column: Column<unknown>, raw: unknown): unknown {
-  const reason = `${JSON.stringify(key)} is not a value of its column`;
-  const structured =
-    column.codec !== null || column.type.kind === "json" || column.type.kind === "array";
-  if (raw !== null && typeof raw === "object" && !structured) {
-    throw new InvalidCursor(reason);
-  }
-  let value: unknown;
-  try {
-    value = decodeColumnValue(column, raw);
-  } catch {
-    throw new InvalidCursor(reason);
-  }
-  if (value instanceof Date && Number.isNaN(value.getTime())) {
-    throw new InvalidCursor(reason);
-  }
-  return value;
-}
-
-/**
- * Read a cursor back into native key values.
- *
- * @param columns The model's columns, for per-column decoding.
- * @param keys The ordering keys this page is using.
- * @param cursor The opaque cursor.
- * @param dialect The database being read.
- * @returns The key values, coerced to their column types. An instant that needs its
- *   exact text comes back as an expression casting that text in the database.
- * @throws InvalidCursor When the cursor is malformed, of another version, or was
- *   produced for a different ordering.
- */
-function decodeCursor(
-  columns: Record<string, Column<unknown>>,
-  keys: readonly string[],
-  cursor: string,
-  dialect: Dialect,
-): Record<string, unknown> {
-  let payload: CursorPayload;
-  try {
-    payload = JSON.parse(Buffer.from(cursor, "base64url").toString("utf8"));
-  } catch {
-    throw new InvalidCursor("not a cursor this repository produced");
-  }
-  if (payload === null || typeof payload !== "object" || payload.v !== 1) {
-    throw new InvalidCursor("unknown cursor version");
-  }
-  if (payload.k === null || typeof payload.k !== "object") {
-    throw new InvalidCursor("it carries no ordering keys");
-  }
-  const values: Record<string, unknown> = {};
-  for (const key of keys) {
-    if (!(key in payload.k)) {
-      throw new InvalidCursor(
-        `it does not carry ${JSON.stringify(key)} — the ordering changed between pages`,
-      );
-    }
-    const column = columns[key] as Column<unknown>;
-    const raw = payload.k[key];
-    if (raw === null || !needsExactText(column, dialect)) {
-      values[key] = decodeKey(key, column, raw);
-      continue;
-    }
-    if (
-      typeof raw !== "string" ||
-      (Number.isNaN(Date.parse(raw)) && !INFINITE.test(raw))
-    ) {
-      throw new InvalidCursor(`${JSON.stringify(key)} is not an instant`);
-    }
-    values[key] = cast(
-      cast(val(raw), "text"),
-      column.type.meta?.withTimezone === true ? "timestamptz" : "timestamp",
-    );
-  }
-  return values;
-}
-
-/**
- * The `where` fragment for "strictly after the row this cursor points at".
- *
- * Written as `a <= v AND (a < v OR rest)`, the same rows as the shorter
- * `a < v OR (a = v AND rest)`. The difference is the bound standing on its own: an
- * index on the ordering columns can seek to it, where the shorter form is a filter
- * over every row of the pages already read. A row-value comparison
- * (`(a, b) < (v, w)`) would do too, but SQLite's support for it varies by version.
- *
- * No comparison is true for a null, so a column that accepts one needs the nulls
- * placed by hand: PostgreSQL sorts them above every value, the other databases
- * below. A `notNull` column keeps the plain form.
- *
- * @param columns The model's columns.
- * @param keys The ordering keys, most significant first.
- * @param values The key values of the last row of the previous page.
- * @param ascending Whether the page is ordered ascending.
- * @param dialect The database being read.
- * @returns A condition selecting rows strictly after that one.
- */
-function afterCursor<Row>(
-  columns: Record<string, Column<unknown>>,
-  keys: readonly string[],
-  values: Record<string, unknown>,
-  ascending: boolean,
-  dialect: Dialect,
-): WhereArg<Row> {
-  const [strictly, orEqual] = ascending ? ["gt", "gte"] : ["lt", "lte"];
-  const nullsLast: boolean = (dialect === "postgresql") === ascending;
-  const on = (key: string, condition: Record<string, unknown>): WhereInput<Row> =>
-    ({ [key]: condition }) as WhereInput<Row>;
-  const build = (index: number): WhereArg<Row> => {
-    const key = keys[index] as string;
-    const value = values[key];
-    const rest = index === keys.length - 1 ? null : build(index + 1);
-    if (value === null || value === undefined) {
-      const beyond = nullsLast ? on(key, { in: [] }) : on(key, { isNull: false });
-      return rest ? or<Row>(beyond, and<Row>(on(key, { isNull: true }), rest)) : beyond;
-    }
-    const { notNull, primaryKey } = (columns[key] as Column<unknown>).flags;
-    const nullsFollow: boolean = nullsLast && !notNull && !primaryKey;
-    const orNull = (condition: WhereInput<Row>): WhereArg<Row> =>
-      nullsFollow ? or<Row>(condition, on(key, { isNull: true })) : condition;
-    const beyond = orNull(on(key, { [strictly as string]: value }));
-    if (!rest) return beyond;
-    return and<Row>(
-      orNull(on(key, { [orEqual as string]: value })),
-      or<Row>(beyond, rest),
-    );
-  };
-  return build(0);
 }
 
 /** Request for {@link BaseRepository.changesSince}. */
