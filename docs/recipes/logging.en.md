@@ -90,7 +90,7 @@ try {
   session.execute(insert(User).values({ id: 1, name: "dup" })); // duplicate PK
 } catch (err) {
   if (err instanceof QueryExecutionError) {
-    console.error(err.message); // includes "SQL: INSERT INTO ... params: [...]"
+    console.error(err.message); // includes "SQL: INSERT INTO ... parameters: 2"
     err.sql;    // the exact SQL that failed
     err.params; // the bound params, in order
     err.cause;  // the original driver error
@@ -98,8 +98,13 @@ try {
 }
 ```
 
-The `message` carries a safe preview (long values truncated, blobs as
-`<N bytes>`); the `sql`/`params` props hold the full content for you to log.
+The `message` has the SQL and how many parameters it took, never their values: it is
+what reaches the log and the error tracker, and the parameters of a sign-up are an email
+and a password hash. The `params` prop has them, for you to log only what you may.
+
+!!! warning "What the driver writes"
+    The database's own message comes first in `message`, and some of them quote a value:
+    MySQL answers a duplicate with `Duplicate entry 'ana@example.com' for key ...`.
 
 ## Server-side notices (`onNotice`)
 

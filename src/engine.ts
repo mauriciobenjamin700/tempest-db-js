@@ -554,18 +554,14 @@ export class NoResultError extends Error {
   }
 }
 
-/** A short, safe preview of a bound parameter for an error message. */
-function previewParam(value: unknown): string {
-  if (value === null || value === undefined) return "null";
-  if (value instanceof Uint8Array) return `<${value.length} bytes>`;
-  const text = typeof value === "string" ? value : String(value);
-  return text.length > 64 ? `${text.slice(0, 61)}...` : text;
-}
-
 /**
  * Raised when the driver rejects a statement. Wraps the original driver error
  * and attaches the offending SQL and its bound parameters, so a failure points
  * at the exact query instead of an opaque driver message.
+ *
+ * The message has the SQL and how many parameters it took, never their values: messages
+ * end up in logs and error trackers, and the parameters of a sign-up are an email and a
+ * password hash. Read `params` to see them.
  */
 export class QueryExecutionError extends Error {
   constructor(
@@ -578,9 +574,7 @@ export class QueryExecutionError extends Error {
   ) {
     const reason = cause instanceof Error ? cause.message : String(cause);
     super(
-      `Query failed: ${reason}\n  SQL: ${sql}\n  params: [${params
-        .map(previewParam)
-        .join(", ")}]`,
+      `Query failed: ${reason}\n  SQL: ${sql}\n  parameters: ${params.length} (see error.params)`,
     );
     this.name = "QueryExecutionError";
   }

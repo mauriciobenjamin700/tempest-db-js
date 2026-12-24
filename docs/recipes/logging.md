@@ -90,7 +90,7 @@ try {
   session.execute(insert(User).values({ id: 1, name: "dup" })); // PK duplicada
 } catch (err) {
   if (err instanceof QueryExecutionError) {
-    console.error(err.message); // inclui "SQL: INSERT INTO ... params: [...]"
+    console.error(err.message); // inclui "SQL: INSERT INTO ... parameters: 2"
     err.sql;    // o SQL exato que falhou
     err.params; // os params ligados, em ordem
     err.cause;  // o erro original do driver
@@ -98,8 +98,13 @@ try {
 }
 ```
 
-A `message` já traz um preview seguro (valores longos truncados, blobs como
-`<N bytes>`); as props `sql`/`params` têm o conteúdo completo para você logar.
+A `message` tem o SQL e quantos parâmetros ele levou, nunca os valores: é ela que chega ao
+log e ao rastreador de erros, e os parâmetros de um cadastro são um e-mail e um hash de
+senha. A prop `params` tem os valores, para você logar só o que puder.
+
+!!! warning "O que o driver escreve"
+    A mensagem do próprio banco vem primeiro na `message`, e algumas citam um valor: o MySQL
+    responde a uma duplicata com `Duplicate entry 'ana@example.com' for key ...`.
 
 ## Notices do servidor (`onNotice`)
 
