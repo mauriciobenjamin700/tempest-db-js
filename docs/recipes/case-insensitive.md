@@ -75,15 +75,17 @@ booleana ou de data, igual a `like`/`ilike`.
 padrão**, com coringa deliberado.
 
 ```ts
+import { escapeLike, select } from "tempest-db-js";
+
 // Busca de autocompletar — o "%" é seu, e é intencional
-select(Product).where({ name: { ilike: `${escapeUserInput(term)}%` } });
+select(Product).where({ name: { ilike: `${escapeLike(term)}%` } });
 ```
 
 !!! tip "Regra de bolso"
 
     Se o valor comparado vem do usuário e você espera **igualdade**, use `ieq`.
-    Se você mesmo está construindo um padrão, use `ilike` — e trate `%`/`_` do
-    trecho vindo do usuário.
+    Se você mesmo está construindo um padrão, use `ilike` — e passe o trecho vindo
+    do usuário por `escapeLike`.
 
 ## Recap
 

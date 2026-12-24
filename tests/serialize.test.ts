@@ -6,7 +6,9 @@ import {
   column,
   columnsOf,
   fromDict,
+  parse,
   sql,
+  stringify,
   toDict,
   toJSON,
 } from "../src/index.js";
@@ -63,6 +65,40 @@ describe("toJSON — encodes native values to JSON-safe forms", () => {
     expect(restored.createdAt).toEqual(new Date("2026-06-29T12:00:00.000Z"));
     expect(restored.avatar).toEqual(new Uint8Array([1, 2, 3, 4]));
     expect(restored.prefs).toEqual({ theme: "dark" });
+  });
+});
+
+describe("arrays — converted element by element", () => {
+  class Batch extends Model {
+    static override tablename = "batches";
+    id = column.integer().primaryKey();
+    big = column.array(column.bigInteger());
+    days = column.array(column.date());
+    blobs = column.array(column.blob());
+    pairs = column.array(column.array(column.bigInteger()));
+    data = column.array(column.json<unknown>());
+  }
+
+  it("round-trips through stringify and parse", () => {
+    const batch = {
+      id: 1,
+      big: [9007199254740993n, 2n, null as never],
+      days: [new Date(0)],
+      blobs: [new Uint8Array([1, 2])],
+      pairs: [[1n], []],
+      data: ["123", { a: 1 }],
+    };
+    expect(toJSON(Batch, batch)).toEqual({
+      id: 1,
+      big: ["9007199254740993", "2", null],
+      days: ["1970-01-01T00:00:00.000Z"],
+      blobs: ["AQI="],
+      pairs: [["1"], []],
+      data: ["123", { a: 1 }],
+    });
+    expect(parse(Batch, stringify(Batch, batch))).toEqual(batch);
+    const empty = { ...batch, big: null, days: [], blobs: null, pairs: null, data: null };
+    expect(parse(Batch, stringify(Batch, empty))).toEqual(empty);
   });
 });
 

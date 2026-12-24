@@ -40,7 +40,7 @@ describe("SELECT compilation", () => {
       .limit(10)
       .offset(20);
     expect(sqlite.compile(q.node)).toEqual({
-      sql: 'SELECT "id", "name" FROM "users" WHERE "age" >= ? AND "name" LIKE ? ORDER BY "age" DESC LIMIT ? OFFSET ?',
+      sql: `SELECT "id", "name" FROM "users" WHERE "age" >= ? AND "name" LIKE ? ESCAPE '\\' ORDER BY "age" DESC LIMIT ? OFFSET ?`,
       params: [18, "%a%", 10, 20],
     });
   });

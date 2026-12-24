@@ -318,11 +318,25 @@ Sem `--url`, usa `DATABASE_URL`. Também dá para chamar programaticamente
 | Banco | Backup | Restore |
 | --- | --- | --- |
 | PostgreSQL (`.dump`) | `pg_dump --format=custom` | `pg_restore` |
-| PostgreSQL (`.sql`) | `pg_dump` plano | `psql --file` |
+| PostgreSQL (`.sql`) | `pg_dump` plano | `psql --single-transaction` |
 | SQLite | `VACUUM INTO` | cópia do arquivo |
 
 A **extensão** escolhe o formato, então os dois comandos não podem discordar sobre o
 arquivo.
+
+O restore não mexe no que já existe, a não ser que você peça com `--force`
+(`{ force: true }`):
+
+| Restore | Sem `--force` | Com `--force` |
+| --- | --- | --- |
+| SQLite | recusa um arquivo que já existe | troca o arquivo de uma vez; se algo falhar, o antigo fica inteiro |
+| `.dump` | falha nas tabelas que já existem, sem duplicar as linhas delas | apaga cada objeto antes de recriar |
+| `.sql` | restaura tudo ou nada: para no primeiro erro e desfaz | igual; só acontece o que está escrito no arquivo |
+
+!!! warning "Pare a aplicação antes de restaurar um SQLite"
+
+    Uma conexão já aberta continua lendo e gravando no arquivo antigo, que não tem mais
+    nome. Reinicie o serviço depois do restore.
 
 !!! danger "No SQLite, copiar o arquivo **não** é backup"
 
@@ -333,7 +347,8 @@ arquivo.
 !!! info "A senha vai por `PGPASSWORD`, nunca em `argv`"
 
     Qualquer processo da máquina lê a linha de comando alheia. A senha da URL é passada
-    por variável de ambiente ao processo filho.
+    por variável de ambiente ao processo filho, venha ela antes do host ou em
+    `?password=`, e não aparece no erro de um comando que falha.
 
 !!! tip "Sufixo de driver é removido"
 

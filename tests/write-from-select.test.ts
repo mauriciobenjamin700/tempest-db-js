@@ -86,7 +86,7 @@ describe("UPDATE ... FROM / DELETE ... USING — compilation", () => {
   it("renders FROM on PostgreSQL and SQLite", () => {
     expect(compile(updateFrom(), "postgresql").sql).toBe(
       'UPDATE "orders" SET "tier" = "c"."tier" FROM "customers" AS "c" ' +
-        'WHERE "customerId" = "c"."id"',
+        'WHERE "orders"."customerId" = "c"."id"',
     );
     expect(compile(updateFrom(), "sqlite").sql).toContain('FROM "customers" AS "c"');
   });

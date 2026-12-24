@@ -9,6 +9,8 @@
  * read back three hours late. postgres.js 4 binds the UTC digits instead, whatever
  * the session. This module reads and writes by the session's zone, so both agree
  * with the server.
+ *
+ * It also reads a `timestamptz`, whose text says its own offset, for postgres.js 3.
  */
 
 /** What PostgreSQL prints for a `timestamp` under the ISO date style. */
@@ -144,17 +146,14 @@ function offsetOf(zone: string | undefined): ZoneOffset | null {
 }
 
 /**
- * Parse the text of a `timestamp` column into the instant it stands for.
+ * Read a wall clock as if it were in UTC.
  *
- * @param text The value as the server printed it.
- * @param zone The session's `TimeZone`, as the server reported it.
- * @returns The instant. A text that is not an ISO timestamp (`infinity`, a BC
- *   date) or a zone the runtime does not know is left to `new Date`.
+ * @param text The date and time, as the server printed them.
+ * @returns The milliseconds, or `null` when it is not an ISO timestamp.
  */
-export function parseNaiveTimestamp(text: string, zone: string | undefined): Date {
+function parseWall(text: string): number | null {
   const match = ISO_TIMESTAMP.exec(text);
-  const offset: ZoneOffset | null = offsetOf(zone);
-  if (!match || !offset) return new Date(text);
+  if (!match) return null;
   const [, year, month, day, hour, minute, second, fraction] = match;
   const wall = new Date(0);
   wall.setUTCFullYear(Number(year), Number(month) - 1, Number(day));
@@ -164,7 +163,41 @@ export function parseNaiveTimestamp(text: string, zone: string | undefined): Dat
     Number(second),
     Number((fraction ?? "").padEnd(3, "0").slice(0, 3)),
   );
-  return new Date(wall.getTime() - offset.atWall(wall.getTime()));
+  return wall.getTime();
+}
+
+/**
+ * Parse the text of a `timestamp` column into the instant it stands for.
+ *
+ * @param text The value as the server printed it.
+ * @param zone The session's `TimeZone`, as the server reported it.
+ * @returns The instant. A text that is not an ISO timestamp (`infinity`, a BC
+ *   date) or a zone the runtime does not know is left to `new Date`.
+ */
+export function parseNaiveTimestamp(text: string, zone: string | undefined): Date {
+  const wall: number | null = parseWall(text);
+  const offset: ZoneOffset | null = offsetOf(zone);
+  if (wall === null || !offset) return new Date(text);
+  return new Date(wall - offset.atWall(wall));
+}
+
+/** What PostgreSQL prints for a `timestamptz` under the ISO date style. */
+const ISO_INSTANT: RegExp = /^(\d{4,6}-\S+ \S+?)([+-])(\d{2})(?::(\d{2}))?(?::(\d{2}))?$/;
+
+/**
+ * Parse the text of a `timestamptz` column.
+ *
+ * Unlike a `timestamp`, it says its own offset, so no session is involved.
+ *
+ * @param text The value as the server printed it.
+ * @returns The instant. A text that is not an ISO timestamp (`infinity`, a BC date)
+ *   is left to `new Date`.
+ */
+export function parseInstant(text: string): Date {
+  const match = ISO_INSTANT.exec(text);
+  const wall: number | null = match?.[1] ? parseWall(match[1]) : null;
+  if (!match?.[3] || wall === null) return new Date(text);
+  return new Date(wall - toOffset(match[2] === "-", match[3], match[4], match[5]));
 }
 
 /**

@@ -35,7 +35,7 @@ describe("ON CONFLICT with a partial-index predicate", () => {
     );
   });
 
-  it("binds values, then the index predicate, then the DO UPDATE set", () => {
+  it("binds the values, then the DO UPDATE set, and inlines the index predicate", () => {
     const q = insert(Outbound)
       .values(row)
       .onConflictDoUpdate(
@@ -50,10 +50,10 @@ describe("ON CONFLICT with a partial-index predicate", () => {
     expect(compiled.sql).toBe(
       'INSERT INTO "outbound_messages" ("id", "consumer", "idempotencyKey", "status", "attempts") ' +
         "VALUES ($1, $2, $3, $4, $5) " +
-        'ON CONFLICT ("consumer", "idempotencyKey") WHERE "consumer" = $6 ' +
-        'DO UPDATE SET "status" = $7 WHERE "outbound_messages"."attempts" < $8',
+        'ON CONFLICT ("consumer", "idempotencyKey") WHERE "consumer" = \'c\' ' +
+        'DO UPDATE SET "status" = $6 WHERE "outbound_messages"."attempts" < $7',
     );
-    expect(compiled.params).toEqual(["a", "c", "k", "queued", 0, "c", "retry", 5]);
+    expect(compiled.params).toEqual(["a", "c", "k", "queued", 0, "retry", 5]);
   });
 
   it("works on SQLite, which also supports the predicate", () => {

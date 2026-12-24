@@ -11,7 +11,13 @@
  * special casing anywhere else.
  */
 
-import type { InferModel, ModelClass, NamingStrategy } from "./index.js";
+import {
+  type InferModel,
+  type ModelClass,
+  type NamingStrategy,
+  columnNamesOf,
+} from "./index.js";
+import { alignProjection, outputNames, projectedKeys } from "./projection.js";
 import { type SelectBuilder, type SelectNode, select } from "./query.js";
 import type { SetBuilder, SetNode } from "./setops.js";
 
@@ -27,6 +33,11 @@ export interface CteNode {
   readonly recursive: boolean;
   /** The body query. */
   readonly body: SelectNode | SetNode;
+  /**
+   * The names of its columns, in the order the body projects them, when the body
+   * comes out with others than the ones the model reads.
+   */
+  readonly columns?: readonly string[] | undefined;
   /**
    * `MATERIALIZED` / `NOT MATERIALIZED`, or `null` to let the planner decide.
    * PostgreSQL 12+ only.
@@ -65,7 +76,35 @@ function cteModel<C extends ModelClass>(model: C, name: string): C {
     writable: true,
   });
   Object.defineProperty(relation, "tableArgs", { value: undefined, writable: true });
+  Object.defineProperty(relation, "aliasOf", { value: undefined, writable: true });
   return relation as unknown as C;
+}
+
+/**
+ * Give the CTE's columns the names its model reads.
+ *
+ * A CTE takes its column names from the body: an aggregate's alias as it was written,
+ * a column of another model under that model's naming. The outer query reads them by
+ * the CTE model's own names, so where the two differ the entry spells its column list.
+ *
+ * @param model The model whose shape the CTE yields.
+ * @param body The body query.
+ * @returns The body, and the column list when one is needed.
+ */
+function namedBody<C extends ModelClass>(
+  model: C,
+  body: CteBody<InferModel<C>>,
+): Pick<CteNode, "body" | "columns"> {
+  const node = body.node as SelectNode | SetNode;
+  const keys = projectedKeys(node, body.source);
+  if (!keys) return { body: node };
+  const wanted = columnNamesOf(model);
+  const given = outputNames(node, keys);
+  const columns = keys.map((key) => wanted?.[key] ?? key);
+  if (keys.every((key, index) => (given?.[key] ?? key) === columns[index])) {
+    return { body: node };
+  }
+  return { body: alignProjection(node, body.source, keys, "cte()"), columns };
 }
 
 /**
@@ -142,7 +181,7 @@ export function cte<C extends ModelClass>(
   return new Cte(cteModel(model, name), {
     name,
     recursive: false,
-    body: body.node as SelectNode | SetNode,
+    ...namedBody(model, body),
     materialized: options?.materialized ?? null,
   });
 }
@@ -180,7 +219,7 @@ export function cteRecursive<C extends ModelClass>(
   return new Cte(self, {
     name,
     recursive: true,
-    body: build(self).node as SelectNode | SetNode,
+    ...namedBody(model, build(self)),
     materialized: options?.materialized ?? null,
   });
 }

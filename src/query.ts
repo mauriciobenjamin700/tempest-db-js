@@ -19,15 +19,18 @@ import {
   type Expression,
   conditionFromNode,
   expressionFromNode,
+  narrow,
   toCondNode,
 } from "./conditions.js";
 import {
   type InferModel,
   type ModelClass,
   type NameMap,
+  type SqlExpression,
   codecsOf,
   columnNamesOf,
 } from "./index.js";
+import { projectedKeys } from "./projection.js";
 
 // --------------------------------------------------------------------------
 // AST
@@ -115,6 +118,11 @@ export interface SelectNode {
     | undefined;
   /** `WITH` entries this statement carries, in order. */
   readonly with?: readonly import("./cte.js").CteNode[] | undefined;
+  /**
+   * The keys to project and their order, when another statement pairs the columns by
+   * position or takes only one of them. Absent, every column and alias is projected.
+   */
+  readonly projection?: readonly string[] | undefined;
   /** Extra projected expressions, by result alias (window functions, CASE, …). */
   readonly computed?: Readonly<Record<string, ExprNode>> | undefined;
   readonly limit: number | undefined;
@@ -222,13 +230,14 @@ export function isSubquery(value: unknown): value is Subquery<unknown> {
 }
 
 /**
- * A comparison operand: a value of the column's type, or another expression.
+ * A comparison operand: a value of the column's type, another expression, or a
+ * `sql.*` fragment (`{ expiresAt: { lt: sql.now() } }`).
  *
  * Accepting an {@link Expression} is what makes a correlated subquery readable —
  * `where({ userId: col("users.id") })` compares two columns instead of binding
  * the string `"users.id"` as a parameter.
  */
-export type Operand<T> = T | Expression;
+export type Operand<T> = T | Expression | SqlExpression;
 
 /** Operators valid on every column type. */
 interface BaseOperators<T> {
@@ -240,9 +249,9 @@ interface BaseOperators<T> {
    * One of the given values (`IN`) — a list, or a single-column
    * {@link Subquery} built with `.asSubquery(column)`.
    */
-  in?: readonly T[] | Subquery<T>;
+  in?: readonly (T | SqlExpression)[] | Subquery<T>;
   /** None of the given values (`NOT IN`), as a list or a {@link Subquery}. */
-  notIn?: readonly T[] | Subquery<T>;
+  notIn?: readonly (T | SqlExpression)[] | Subquery<T>;
   /** `IS NULL` (true) / `IS NOT NULL` (false). */
   isNull?: boolean;
 }
@@ -258,12 +267,17 @@ interface OrderedOperators<T> extends BaseOperators<T> {
   /** Less than or equal. */
   lte?: Operand<T>;
   /** Inclusive range `BETWEEN lo AND hi`. */
-  between?: readonly [T, T];
+  between?: readonly [T | SqlExpression, T | SqlExpression];
 }
 
 /** Extra operators for string-like types. */
 interface StringOperators<T> extends BaseOperators<T> {
-  /** `LIKE` pattern (case-sensitive). `%` and `_` are wildcards. */
+  /**
+   * `LIKE` pattern. `%` and `_` are wildcards, and `\` escapes them (`escapeLike`).
+   *
+   * Whether case matters is the database's answer: it does on PostgreSQL, and does
+   * not on SQLite (for ASCII letters) or under MySQL's default collations.
+   */
   like?: string;
   /**
    * `ILIKE` **pattern** (case-insensitive). This is pattern matching, not
@@ -329,7 +343,7 @@ export type OperatorsFor<T> = [T] extends [readonly unknown[]]
  * `string`, is a compile error.
  */
 export type WhereInput<Row = Record<string, unknown>> = {
-  [K in keyof Row]?: Row[K] | Expression | OperatorsFor<NonNullable<Row[K]>>;
+  [K in keyof Row]?: Operand<Row[K]> | OperatorsFor<NonNullable<Row[K]>>;
 };
 
 /** The full set of operator keys, for the dialect compiler to recognize. */
@@ -536,9 +550,15 @@ export class SelectBuilder<Full, Proj = Full, Grouped extends boolean = false> {
     );
   }
 
-  /** Add a WHERE filter: the object form (keys typed) or an `and`/`or`/`not`. */
+  /**
+   * Add a WHERE filter: the object form (keys typed) or an `and`/`or`/`not`.
+   *
+   * A second call narrows the first — both have to match.
+   */
   where(input: WhereInput<Full> | Condition): SelectBuilder<Full, Proj, Grouped> {
-    return this.with({ where: toCondNode(input as Record<string, unknown>) });
+    return this.with({
+      where: narrow(this.node.where, input as Record<string, unknown>),
+    });
   }
 
   /**
@@ -547,7 +567,7 @@ export class SelectBuilder<Full, Proj = Full, Grouped extends boolean = false> {
    * Only available on a grouped builder — `.having()` before `.aggregate()` is a
    * compile error, not invalid SQL at runtime. Keys are the aggregate aliases you
    * named plus the grouped columns; `WHERE` still filters rows *before* grouping,
-   * which is a different question.
+   * which is a different question. A second call narrows the first.
    *
    * @param input The condition, keyed by alias or grouped column.
    * @returns A builder carrying the `HAVING` clause.
@@ -566,7 +586,10 @@ export class SelectBuilder<Full, Proj = Full, Grouped extends boolean = false> {
     input: WhereInput<Proj> | Condition,
   ): SelectBuilder<Full, Proj, true> {
     return new SelectBuilder<Full, Proj, true>(
-      { ...this.node, having: toCondNode(input as Record<string, unknown>) },
+      {
+        ...this.node,
+        having: narrow(this.node.having, input as Record<string, unknown>),
+      },
       this.source,
     );
   }
@@ -693,8 +716,12 @@ export class SelectBuilder<Full, Proj = Full, Grouped extends boolean = false> {
    * embedded in the outer statement, which is what collapses the claim-a-batch
    * pattern into one round trip instead of selecting ids and sending them back.
    *
-   * @param column The single column to project (checked against the model).
+   * On a grouped query it is one of the grouped columns or an aggregate's alias; an
+   * alias the subquery only filters or sorts by does not have to be projected.
+   *
+   * @param column The single column or alias to project.
    * @returns A subquery carrying that column's type.
+   * @throws Error When the query is grouped and does not have that column.
    *
    * @example
    * ```ts
@@ -713,8 +740,17 @@ export class SelectBuilder<Full, Proj = Full, Grouped extends boolean = false> {
    *   .returning();
    * ```
    */
-  asSubquery<K extends keyof Full & string>(column: K): Subquery<Full[K]> {
-    return { node: { ...this.node, columns: [column] } } as Subquery<Full[K]>;
+  asSubquery<K extends keyof Full & string>(column: K): Subquery<Full[K]>;
+  /** Narrow to one of the query's own aliases (`max("total")` as `top`). */
+  asSubquery<K extends keyof Proj & string>(column: K): Subquery<Proj[K]>;
+  asSubquery(column: string): Subquery<unknown> {
+    const grouped = this.node.aggregates.length > 0 || this.node.groupBy.length > 0;
+    if (grouped && !projectedKeys(this.node, this.source)?.includes(column)) {
+      throw new Error(
+        `asSubquery("${column}"): the query on "${this.node.table}" is grouped, and "${column}" is neither a grouped column nor one of its aggregates.`,
+      );
+    }
+    return { node: { ...this.node, projection: [column] } };
   }
 
   /**

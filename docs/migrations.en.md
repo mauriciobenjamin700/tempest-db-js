@@ -318,10 +318,24 @@ Without `--url` it falls back to `DATABASE_URL`. It is callable programmatically
 | Database | Backup | Restore |
 | --- | --- | --- |
 | PostgreSQL (`.dump`) | `pg_dump --format=custom` | `pg_restore` |
-| PostgreSQL (`.sql`) | plain `pg_dump` | `psql --file` |
+| PostgreSQL (`.sql`) | plain `pg_dump` | `psql --single-transaction` |
 | SQLite | `VACUUM INTO` | file copy |
 
 The **extension** picks the format, so the two commands cannot disagree about the file.
+
+A restore leaves what is already there alone, unless you ask with `--force`
+(`{ force: true }`):
+
+| Restore | Without `--force` | With `--force` |
+| --- | --- | --- |
+| SQLite | refuses a file that exists | replaces the file in one step; if anything fails, the old one stays whole |
+| `.dump` | fails on the tables that exist, without duplicating their rows | drops each object before creating it |
+| `.sql` | restores everything or nothing: stops at the first error and rolls back | the same; only what the file says happens |
+
+!!! warning "Stop the application before restoring a SQLite database"
+
+    A connection that is already open keeps reading and writing the old file, which has no
+    name anymore. Restart the service after the restore.
 
 !!! danger "On SQLite, copying the file is **not** a backup"
 
@@ -332,7 +346,8 @@ The **extension** picks the format, so the two commands cannot disagree about th
 !!! info "The password goes through `PGPASSWORD`, never `argv`"
 
     Any process on the machine can read another's command line. The URL's password is
-    handed to the child process through the environment.
+    handed to the child process through the environment, whether it comes before the host or
+    in `?password=`, and it is not in the error of a command that fails.
 
 !!! tip "The driver suffix is stripped"
 

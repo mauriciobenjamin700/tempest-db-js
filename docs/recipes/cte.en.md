@@ -20,6 +20,26 @@ const rows = await session.execute(recent.select().where({ status: "open" })).al
 everything that already takes a model — `select`, `join`, `where` — with no special casing
 anywhere.
 
+The body does not have to come from that model. Any query with the same keys will do, an
+aggregate included:
+
+```ts
+class CustomerTotals extends Model {
+  static tablename = "customer_totals";
+  static naming = "snake_case";
+  customerId = column.integer().primaryKey();
+  orderCount = column.integer().notNull();
+}
+
+const totals = cte("totals", CustomerTotals,
+  select(Order).aggregate(["customerId"], { orderCount: count() }));
+
+totals.select().where({ orderCount: { gt: 10 } });
+// WITH "totals" ("customer_id", "order_count") AS (SELECT ... COUNT(*) AS "orderCount" ...)
+```
+
+The column list appears when the body's names are not the ones the model reads.
+
 ## Walking a tree
 
 ```ts

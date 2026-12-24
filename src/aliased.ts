@@ -44,12 +44,16 @@ export function aliased<C extends ModelClass>(model: C, alias: string): C {
     value: undefined as (() => readonly TableConstraint[]) | undefined,
     writable: true,
   });
-  Object.defineProperty(aliasedModel, "aliasOf", { value: model, writable: true });
+  Object.defineProperty(aliasedModel, "aliasOf", {
+    value: aliasOf(model) ?? model,
+    writable: true,
+  });
   return aliasedModel as unknown as C;
 }
 
 /**
- * The model an alias was made from, or `null` when it is not an alias.
+ * The model an alias was made from, or `null` when it is not an alias. An alias of an
+ * alias answers the model underneath, which is the one with a table.
  *
  * @param model Any model class.
  * @returns The underlying model, or `null`.

@@ -23,9 +23,18 @@ export interface SignalPayload<C extends ModelClass> {
    *
    * `preSave` on an insert carries what was passed to `create`, so a
    * database-generated id is not there yet — `postSave` carries the stored row.
-   * `preDelete` carries the row as it was just before it was deleted.
+   * `preDelete` and `postDelete` carry the row as it was before it was deleted.
    */
   readonly row: InferModel<C>;
+  /**
+   * The row as it was before an update; absent on an insert and on a delete.
+   *
+   * It is read with the filter of the update, in a statement of its own. On
+   * `postSave` it is therefore also absent for a row that only came to match in
+   * between, and for one whose primary key was changed by a SQL expression, since
+   * the two images are paired by the key.
+   */
+  readonly previous?: InferModel<C>;
   /** The model being written. */
   readonly model: C;
   /** The session the write is running on — the same transaction, if one is open. */

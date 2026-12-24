@@ -9,33 +9,43 @@
  * It does NOT touch a database — execution is Phase 4b (`session.execute`).
  */
 
-import { toComparable } from "./calendar-date.js";
+import { BoundedCache } from "./bounded-cache.js";
+import {
+  type ColumnScope,
+  NO_SOURCES,
+  type SourceColumns,
+  type SourceMap,
+  assertOperand,
+  columnScope,
+  withSource,
+} from "./column-scope.js";
 import {
   type CastType,
   type CondNode,
   type ExprNode,
+  constantCondition,
+  expressionFromNode,
   isExpression,
 } from "./conditions.js";
 import type { CteNode } from "./cte.js";
 import type { TransactionOptions } from "./engine.js";
 import { renderExcluded, renderPortableToken } from "./expressions.js";
-import {
-  type ColumnCodec,
-  type NameMap,
-  type SqlExpression,
-  isSqlExpression,
-} from "./index.js";
+import { type NameMap, type SqlExpression, isSqlExpression } from "./index.js";
 import type { JoinNode } from "./join.js";
-import type { DeleteNode, InsertNode, UpdateNode } from "./mutations.js";
+import { JsonValue } from "./json-value.js";
+import type { DeleteNode, ExtraSource, InsertNode, UpdateNode } from "./mutations.js";
+import type { RowQuery } from "./projection.js";
 import {
   type AggregateTerm,
   type LockClause,
   OPERATORS,
+  type Operator,
   type SelectNode,
   isSubquery,
 } from "./query.js";
 import { escapeLike } from "./search.js";
 import type { SetNode, SetOperator } from "./setops.js";
+import { instantTexts, orderInstant, sameInstant } from "./sqlite-instant.js";
 import type { Dialect } from "./url.js";
 
 /** A compiled, parameterized statement ready to hand to a driver. */
@@ -55,47 +65,188 @@ export type QueryNode =
 
 const OPERATOR_SET: ReadonlySet<string> = new Set(OPERATORS);
 
-/** Operators whose operand is a list or a tuple rather than a single value. */
-const MULTI_VALUE_OPERATORS: ReadonlySet<string> = new Set(["in", "notIn", "between"]);
+/** Characters of INSERT text to keep: hundreds of statements, or a few bulk ones. */
+const MAX_CACHED_TEMPLATES = 1_000_000;
+
+/** Characters of quoted identifiers to keep: more names than a schema has. */
+const MAX_CACHED_IDENTIFIERS = 200_000;
+
+/** The largest value a 32-bit `INTEGER` holds. */
+const MAX_INTEGER = 2_147_483_647;
 
 /**
- * Convert an operator's operand into the stored representation.
- *
- * `isNull` takes a boolean that is not a column value, and `in`/`notIn`/`between`
- * take collections whose **elements** are the values — converting the collection
- * itself would corrupt them.
- *
- * @param op The operator.
- * @param operand The operand as written.
- * @param encode The column's conversion.
- * @returns The operand in stored representation.
+ * The score where there is no ranking. A bare `0` in `ORDER BY` is a **position** in
+ * the projection, and an invalid one.
  */
-function encodeOperand(
-  op: string,
-  operand: unknown,
-  encode: (value: unknown) => unknown,
-): unknown {
-  if (op === "isNull") return operand;
-  if (MULTI_VALUE_OPERATORS.has(op)) {
-    return Array.isArray(operand) ? operand.map(encode) : operand;
-  }
-  return encode(operand);
+const UNRANKED = "0 + 0";
+
+/** A predicate every row passes, where the grammar does not let one be left out. */
+const ALWAYS_TRUE = "1 = 1";
+
+/** A predicate no row passes. */
+const ALWAYS_FALSE = "1 = 0";
+
+/**
+ * The left-hand side of a comparison, and what the other side has to become.
+ *
+ * `render` is a function because one entry can produce several predicates
+ * (`{ gte: 1, lt: 5 }`) or none that mentions it (`{ in: [] }`). When the left side
+ * binds parameters of its own, rendering it once would leave a placeholder without a
+ * value, or a value without a placeholder.
+ */
+interface LeftSide {
+  /** Render the left side, binding whatever it carries. */
+  render(): string;
+  /** Convert an operand of an operator into what the left side holds. */
+  encode(value: unknown, operator: string): unknown;
+  /** Whether it is a column, read as stored, and not computed. */
+  readonly stored: boolean;
+  /** How to name it in an error. */
+  readonly subject: string;
+}
+
+/** The result aliases of a query, each with a way to render what it stands for. */
+type AliasedExpressions = ReadonlyMap<string, () => string>;
+
+/** Operators whose operand is a list, a pair or a flag, never a built expression. */
+const VALUE_ONLY_OPERATORS: ReadonlySet<string> = new Set([
+  "in",
+  "notIn",
+  "between",
+  "isNull",
+]);
+
+/** Aggregates whose result is one of the column's own values. */
+const VALUE_AGGREGATES: ReadonlySet<string> = new Set(["min", "max", "first"]);
+
+/**
+ * The type a place in the statement has when only bound numbers feed it.
+ *
+ * @param nodes Every expression whose value can end up there.
+ * @returns The narrowest type holding all of them, or `undefined` when one of them is
+ *   something else, which either has a type of its own or is not a number.
+ */
+function numberType(nodes: readonly ExprNode[]): CastType | undefined {
+  const values = nodes.map((node) => (node.kind === "value" ? node.value : node));
+  const numbers = values.filter((value) => value !== null);
+  const numeric = numbers.every(
+    (value) => typeof value === "number" || typeof value === "bigint",
+  );
+  if (numbers.length === 0 || !numeric) return undefined;
+  if (numbers.some((value) => !Number.isInteger(Number(value)))) return "real";
+  const wide = numbers.some((value) => Math.abs(Number(value)) > MAX_INTEGER);
+  return wide ? "bigint" : "integer";
 }
 
 /**
- * Build the operand converter for a node's custom-typed columns.
+ * Convert an operand into what the left side of its comparison holds.
  *
- * @param codecs The node's codecs, if any.
- * @returns A function converting a value for a column, identity when there are none.
+ * @param left The left-hand side.
+ * @param op The operator name.
+ * @param operand The operand as written.
+ * @returns The value to bind.
+ * @throws Error When it is not something a column can be compared with.
  */
-function codecEncoder(
-  codecs: Readonly<Record<string, ColumnCodec>> | undefined,
-): (key: string, value: unknown) => unknown {
-  if (!codecs) return (_key, value) => value;
-  return (key, value) => {
-    const codec = codecs[key];
-    return codec ? toComparable(codec.toDb(value)) : value;
+function storedOperand(left: LeftSide, op: string, operand: unknown): unknown {
+  const stored = operand === undefined ? undefined : left.encode(operand, op);
+  assertOperand(left.subject, stored);
+  return stored;
+}
+
+/** An operand in stored representation; a fragment stands for itself. */
+function operandValue(left: LeftSide, op: string, operand: unknown): unknown {
+  return isSqlExpression(operand) ? operand : storedOperand(left, op, operand);
+}
+
+/** The symbols of the operators that order. */
+const ORDERINGS = { gt: ">", gte: ">=", lt: "<", lte: "<=" } as const;
+
+/** A comparison of two expressions. */
+type CompareNode = Extract<CondNode, { kind: "compare" }>;
+
+/** What an operator becomes when its sides change places. */
+const SWAPPED: Readonly<Record<string, Operator>> = {
+  eq: "eq",
+  ne: "ne",
+  ieq: "ieq",
+  gt: "lt",
+  gte: "lte",
+  lt: "gt",
+  lte: "gte",
+  overlaps: "overlaps",
+  contains: "containedBy",
+  containedBy: "contains",
+};
+
+/**
+ * Put the column of a comparison on the left, when a bare value was written there.
+ *
+ * The left side is what says how the value beside it is stored, so `val(x).lt(col)`
+ * and `col.gt(x)` have to be the same comparison.
+ */
+function columnFirst(node: CompareNode): CompareNode {
+  const { left, op, right } = node;
+  const swapped = SWAPPED[op];
+  const isSwap = left.kind === "value" && right.kind === "column";
+  if (!isSwap || !swapped || isRendered(left.value)) return node;
+  return { kind: "compare", left: right, op: swapped, right: left };
+}
+
+/**
+ * The scope of a `HAVING`, where an alias of the query is a name too.
+ *
+ * PostgreSQL does not accept an output alias there, so the alias is replaced by what
+ * it stands for. `min`, `max` and `firstOf` answer one of the column's values, so
+ * their operand is converted like the column's; a count, a sum or an average is a
+ * number of its own.
+ *
+ * @param node The select AST.
+ * @param scope The scope of the query.
+ * @param aliases Its aggregates and computed expressions.
+ * @returns The scope.
+ */
+function havingScope(
+  node: SelectNode,
+  scope: ColumnScope,
+  aliases: AliasedExpressions,
+): ColumnScope {
+  const columns = new Map<string, string>();
+  for (const { alias, column, fn } of node.aggregates) {
+    if (typeof column === "string" && VALUE_AGGREGATES.has(fn))
+      columns.set(alias, column);
+  }
+  return {
+    ...scope,
+    id: (ref) => aliases.get(ref)?.() ?? scope.id(ref),
+    encode: (ref, value, operator) => {
+      if (!aliases.has(ref)) return scope.encode(ref, value, operator);
+      const column = columns.get(ref);
+      return column === undefined ? value : scope.encode(column, value, operator);
+    },
   };
+}
+
+/** The tables a join puts in reach, by alias. */
+function joinSources(node: JoinNode): SourceMap {
+  let sources = NO_SOURCES;
+  const codecs = Object.entries(node.codecs ?? {});
+  for (const { alias } of [node.base, ...node.joins]) {
+    const own = codecs
+      .filter(([ref]) => ref.startsWith(`${alias}.`))
+      .map(([ref, codec]) => [ref.slice(alias.length + 1), codec]);
+    sources = withSource(sources, alias, {
+      names: node.names?.[alias],
+      codecs: own.length > 0 ? Object.fromEntries(own) : undefined,
+    });
+  }
+  return sources;
+}
+
+/** The value of a `val()`, or the operand as given. */
+function unwrapValue(operand: unknown): unknown {
+  return isExpression(operand) && operand.node.kind === "value"
+    ? operand.node.value
+    : operand;
 }
 
 /** True when a where-value is an operator object rather than a bare value. */
@@ -114,6 +265,29 @@ function isOperatorObject(value: unknown): value is Record<string, unknown> {
 }
 
 /**
+ * Refuse a write whose `where` was given and restricts nothing.
+ *
+ * `.where()` is what makes a builder executable, on the promise that it names some
+ * rows. A filter built at runtime can come out empty, and the statement would then
+ * reach the whole table — the accident the guard exists for.
+ *
+ * @param verb The statement, for the message.
+ * @param node The write.
+ * @param where The compiled predicate.
+ * @throws Error When every row would be written without the caller having said so.
+ */
+function assertRestricted(
+  verb: "UPDATE" | "DELETE",
+  node: UpdateNode | DeleteNode,
+  where: string,
+): void {
+  if (where || !node.where || node.unguarded) return;
+  throw new Error(
+    `${verb} on "${node.table}": the where() given matches every row, because its condition is empty. Call .unguarded() if writing the whole table is what you mean.`,
+  );
+}
+
+/**
  * Collects bound parameters and renders placeholders in dialect style. Exposed
  * because dialect subclasses receive it when overriding clause rendering.
  */
@@ -122,7 +296,18 @@ export class Params {
 
   constructor(private readonly placeholder: (index: number) => string) {}
 
+  /**
+   * Take a value and give back the text standing for it.
+   *
+   * @param value The value to bind.
+   * @returns The placeholder.
+   * @throws Error When the value is `undefined`: drivers bind it as `NULL`, so a
+   *   variable that was never set would change what the statement does.
+   */
   bind(value: unknown): string {
+    if (value === undefined) {
+      throw new Error("undefined cannot be bound to a statement; use null for NULL.");
+    }
     this.values.push(value);
     return this.placeholder(this.values.length);
   }
@@ -208,27 +393,40 @@ export abstract class BaseDialect {
   abstract readonly name: Dialect;
 
   /**
-   * INSERT SQL templates keyed by structure (dialect|table|columns|rowCount|
-   * returning). Shared across dialect instances — the key namespaces by dialect
-   * name, and the placeholder text is dialect-specific but structure-determined.
+   * INSERT SQL templates keyed by structure (see {@link insertTemplate}). Shared
+   * across dialect instances — the key namespaces by dialect name, and the
+   * placeholder text is dialect-specific but structure-determined.
    */
-  private static readonly insertTemplates = new Map<string, string>();
+  private static readonly insertTemplates = new BoundedCache(MAX_CACHED_TEMPLATES);
 
   /** Quoted-identifier cache (see {@link quoteId}). Shared across dialects. */
-  private static readonly quotedIds = new Map<string, string>();
+  private static readonly quotedIds = new BoundedCache(MAX_CACHED_IDENTIFIERS);
 
   /** Render the n-th (1-based) placeholder. */
   protected abstract placeholder(index: number): string;
+
+  /** Whether a column holds an instant as text, which has more than one form. */
+  protected readonly textInstants: boolean = false;
+
+  /**
+   * Render a `LIKE`, with `\` escaping a wildcard in the pattern.
+   *
+   * That is what `escapeLike` writes, and what PostgreSQL and MySQL assume. SQLite
+   * has no escape character until one is declared, and overrides this to declare it.
+   *
+   * @param column The rendered left side.
+   * @param pattern The rendered pattern.
+   * @returns The rendered comparison.
+   */
+  protected like(column: string, pattern: string): string {
+    return `${column} LIKE ${pattern}`;
+  }
 
   /** Render a case-insensitive LIKE for the active dialect. */
   protected abstract ilike(column: string, param: string): string;
 
   /**
-   * Render a case-insensitive LIKE whose pattern carries escaped wildcards.
-   *
-   * The `ESCAPE` clause is not decoration: PostgreSQL treats `\` as the escape
-   * character by default, **SQLite has none at all** until one is declared, so
-   * without this the escaping done on our side would be meaningless there.
+   * Render a case-insensitive LIKE whose pattern this package wrote, escaped.
    *
    * @param column The rendered column.
    * @param param The bound pattern.
@@ -317,7 +515,7 @@ export abstract class BaseDialect {
    * @returns The rendered predicate.
    */
   renderConditionLiteral(node: CondNode, params: Params): string {
-    return this.compileCondition(node, params, (key) => this.columnId(key, undefined));
+    return this.compileCondition(node, params, this.scope({}, NO_SOURCES)) || ALWAYS_TRUE;
   }
 
   /**
@@ -335,19 +533,25 @@ export abstract class BaseDialect {
     if (!entries || entries.length === 0) return "";
     const recursive = entries.some((entry) => entry.recursive) ? "RECURSIVE " : "";
     const rendered = entries.map((entry) => {
-      const body =
-        entry.body.kind === "set_op"
-          ? this.compileSetOp(entry.body, params)
-          : this.compileSelect(entry.body, params);
       const hint =
         entry.materialized === null
           ? ""
           : entry.materialized
             ? " MATERIALIZED"
             : " NOT MATERIALIZED";
-      return `${this.quoteId(entry.name)} AS${hint} (${body})`;
+      const columns = entry.columns
+        ? ` (${entry.columns.map((name) => this.quoteId(name)).join(", ")})`
+        : "";
+      return `${this.quoteId(entry.name)}${columns} AS${hint} (${this.compileRows(entry.body, params)})`;
     });
     return `WITH ${recursive}${rendered.join(", ")} `;
+  }
+
+  /** Compile a query that yields rows, whichever builder it came from. */
+  private compileRows(node: RowQuery, params: Params): string {
+    if (node.kind === "join_select") return this.compileJoin(node, params);
+    if (node.kind === "set_op") return this.compileSetOp(node, params);
+    return this.compileSelect(node, params);
   }
 
   /**
@@ -384,9 +588,9 @@ export abstract class BaseDialect {
   /**
    * Compile a set operation.
    *
-   * A branch carrying its own `ORDER BY`/`LIMIT` is parenthesized: without the
-   * parentheses those clauses bind to the **combined** result, which is a
-   * different query and a classic source of silently wrong output.
+   * A branch carrying its own `ORDER BY`/`LIMIT`/`OFFSET` is set apart: otherwise
+   * those clauses bind to the **combined** result, which is a different query and a
+   * classic source of silently wrong output.
    *
    * @param node The set-operation node.
    * @param params The parameter collector.
@@ -394,49 +598,61 @@ export abstract class BaseDialect {
    */
   protected compileSetOp(node: SetNode, params: Params): string {
     const keyword = ` ${this.setOperator(node.op)} `;
+    const withClause = this.compileWith(node.with, params);
     const branches = node.branches.map((branch) => {
-      const sql =
-        branch.kind === "join_select"
-          ? this.compileJoin(branch, params)
-          : this.compileSelect(branch, params);
-      const scoped = branch.orderBy.length > 0 || branch.limit !== undefined;
-      return scoped ? `(${sql})` : sql;
+      const sql = this.compileRows(branch, params);
+      const scoped =
+        branch.orderBy.length > 0 ||
+        branch.limit !== undefined ||
+        branch.offset !== undefined;
+      return scoped ? this.scopedBranch(sql) : sql;
     });
-    let sql = branches.join(keyword);
+    let sql = `${withClause}${branches.join(keyword)}`;
     if (node.orderBy.length > 0) {
       const terms = node.orderBy
         .map((t) => {
           const id =
             typeof t.column === "string"
-              ? this.quoteId(t.column)
-              : this.renderExpr(t.column, params, (k) => this.quoteId(k));
+              ? this.columnId(t.column, node.names)
+              : this.renderExpr(t.column, params, this.scope(node, NO_SOURCES));
           return `${id} ${t.direction === "desc" ? "DESC" : "ASC"}`;
         })
         .join(", ");
       sql += ` ORDER BY ${terms}`;
     }
-    if (node.limit !== undefined) sql += ` LIMIT ${params.bind(node.limit)}`;
-    if (node.offset !== undefined) sql += ` OFFSET ${params.bind(node.offset)}`;
+    sql += this.renderPage(node, params);
     return sql;
   }
 
   /**
-   * Render a qualified `alias.column` ref as `"alias"."column"`, translating the
-   * property name to the real column name for that alias's model.
+   * Set a branch apart from the clauses of the combined result.
    *
-   * @param ref The `alias.property` reference (a bare name is left unqualified).
-   * @param names The node's per-alias name maps, if any source renames columns.
-   * @returns The quoted, qualified identifier.
+   * @param branch The rendered branch.
+   * @returns The branch, in the form this dialect accepts next to a set operator.
    */
-  private qualify(
-    ref: string,
-    names?: Readonly<Record<string, NameMap>> | undefined,
+  protected scopedBranch(branch: string): string {
+    return `(${branch})`;
+  }
+
+  /**
+   * Render the clauses that cut a result to a page.
+   *
+   * @param node The statement carrying them.
+   * @param params The parameter collector.
+   * @returns The clauses with a leading space each, or an empty string.
+   */
+  protected renderPage(
+    node: { readonly limit: number | undefined; readonly offset: number | undefined },
+    params: Params,
   ): string {
-    const dot = ref.indexOf(".");
-    if (dot === -1) return this.quoteId(ref);
-    const alias = ref.slice(0, dot);
-    const prop = ref.slice(dot + 1);
-    return `${this.quoteId(alias)}.${this.columnId(prop, names?.[alias])}`;
+    const limit = node.limit === undefined ? "" : ` LIMIT ${params.bind(node.limit)}`;
+    const offset = node.offset === undefined ? "" : ` OFFSET ${params.bind(node.offset)}`;
+    return `${limit}${offset}`;
+  }
+
+  /** Build the scope of a clause, quoting identifiers the way this dialect does. */
+  private scope(own: SourceColumns, sources: SourceMap, qualifier?: string): ColumnScope {
+    return columnScope((name) => this.quoteId(name), own, sources, qualifier);
   }
 
   /**
@@ -451,16 +667,7 @@ export abstract class BaseDialect {
    * @returns The quoted database identifier.
    */
   protected columnId(prop: string, names: NameMap | undefined): string {
-    const mapped = names?.[prop];
-    if (mapped !== undefined) return this.quoteId(mapped);
-    const dot = prop.indexOf(".");
-    // A dotted reference is a correlated one — `col("users.id")` inside a
-    // subquery points at the outer query's table, and quoting it whole would
-    // produce the identifier "users.id" instead of "users"."id".
-    if (dot > 0 && dot < prop.length - 1) {
-      return `${this.quoteId(prop.slice(0, dot))}.${this.quoteId(prop.slice(dot + 1))}`;
-    }
-    return this.quoteId(prop);
+    return this.quoteId(names?.[prop] ?? prop);
   }
 
   /**
@@ -470,42 +677,47 @@ export abstract class BaseDialect {
    * instead of a bound object: the fragment goes into the statement text, and
    * only a `sql.expr` template's interpolations become parameters.
    *
+   * An interpolation that is itself an expression — `sql.expr`${col("hits")} + 1`` —
+   * is rendered too: bound, it would reach the database as the text of an object.
+   *
    * @param expr The branded expression.
    * @param params The parameter collector for the statement being compiled.
-   * @param names The node's property → column map, for `sql.excluded`.
+   * @param scope Resolves the columns, for `sql.excluded` and for an interpolated
+   *   reference.
    * @returns The SQL text of the expression.
    */
   protected renderExpression(
     expr: SqlExpression,
     params: Params,
-    names: NameMap | undefined,
+    scope: ColumnScope,
   ): string {
     const token = expr.expression;
     if (typeof token === "string") return renderPortableToken(token, this.name);
     if ("raw" in token) return token.raw;
     if ("excluded" in token) {
-      const name = names?.[token.excluded] ?? token.excluded;
+      const name = scope.names?.[token.excluded] ?? token.excluded;
       return renderExcluded(this.quoteId(name), name, this.name);
     }
     const parts = token.parts;
     let sql = parts[0] ?? "";
     for (let i = 1; i < parts.length; i++) {
-      sql += `${params.bind(expr.params[i - 1])}${parts[i]}`;
+      sql += `${this.renderValue(expr.params[i - 1], params, scope)}${parts[i]}`;
     }
     return sql;
   }
 
-  /** Render one write value: a SQL expression inline, anything else as a parameter. */
-  protected renderValue(
-    value: unknown,
-    params: Params,
-    names: NameMap | undefined,
-  ): string {
-    if (isSqlExpression(value)) return this.renderExpression(value, params, names);
-    // A column reference written into a SET: `UPDATE ... SET tier = c.tier`.
-    if (isExpression(value)) {
-      return this.renderExpr(value.node, params, (k) => this.columnId(k, names));
-    }
+  /**
+   * Render a value where SQL takes one: an expression inline, anything else as a
+   * parameter.
+   *
+   * @param value The value, already in stored representation when it is a literal.
+   * @param params The parameter collector.
+   * @param scope Resolves the columns an expression mentions.
+   * @returns The SQL text.
+   */
+  protected renderValue(value: unknown, params: Params, scope: ColumnScope): string {
+    if (isSqlExpression(value)) return this.renderExpression(value, params, scope);
+    if (isExpression(value)) return this.renderExpr(value.node, params, scope);
     return params.bind(value);
   }
 
@@ -566,75 +778,50 @@ export abstract class BaseDialect {
    *
    * @param node The select AST.
    * @param params The parameter collector.
+   * @param outer The tables of the enclosing statement, for a correlated subquery.
    * @returns The SQL text.
    */
-  private compileSelect(node: SelectNode, params: Params): string {
-    const names = node.names;
+  private compileSelect(
+    node: SelectNode,
+    params: Params,
+    outer: SourceMap = NO_SOURCES,
+  ): string {
+    const scope = this.scope(node, withSource(outer, node.alias ?? node.table, node));
     const withClause = this.compileWith(node.with, params);
-    let cols: string;
-    if (node.aggregates.length > 0) {
-      // Grouped/aggregate query: SELECT group cols + `FN(col) AS "alias"`.
-      const groupSel = node.groupBy.map((c) => this.columnId(c, names));
-      const aggSel = node.aggregates.map(
-        (a) =>
-          `${this.renderAggregate(a, params, names, codecEncoder(node.codecs))} AS ${this.quoteId(a.alias)}`,
-      );
-      cols = [...groupSel, ...aggSel].join(", ");
-    } else {
-      cols =
-        node.columns === "*"
-          ? "*"
-          : node.columns.map((c) => this.columnId(c, names)).join(", ");
-    }
-    const computed = Object.entries(node.computed ?? {}).map(
-      ([alias, expr]) =>
-        `${this.renderExpr(expr, params, (k) => this.columnId(k, names))} AS ${this.quoteId(alias)}`,
-    );
-    if (computed.length > 0) cols = [cols, ...computed].join(", ");
+    const aliases = this.aliasedExpressions(node, params, scope);
+    const cols = this.compileProjection(node, scope, aliases);
     const from = node.alias
       ? `${this.quoteId(node.table)} AS ${this.quoteId(node.alias)}`
       : this.quoteId(node.table);
     let sql = `${withClause}SELECT ${node.distinct ? "DISTINCT " : ""}${cols} FROM ${from}`;
 
-    const where = this.compileCondition(
-      node.where,
-      params,
-      (k) => this.columnId(k, names),
-      codecEncoder(node.codecs),
-    );
+    const where = this.compileCondition(node.where, params, scope);
     if (where) sql += ` WHERE ${where}`;
 
     if (node.groupBy.length > 0) {
-      sql += ` GROUP BY ${node.groupBy.map((c) => this.columnId(c, names)).join(", ")}`;
+      sql += ` GROUP BY ${node.groupBy.map((c) => scope.id(c)).join(", ")}`;
     }
 
-    const aggByAlias = new Map(node.aggregates.map((a) => [a.alias, a]));
-
-    if (node.having) {
-      const having = this.compileCondition(node.having, params, (key) => {
-        const agg = aggByAlias.get(key);
-        if (!agg) return this.columnId(key, names);
-        return this.renderAggregate(agg, params, names, codecEncoder(node.codecs));
-      });
-      if (having) sql += ` HAVING ${having}`;
-    }
+    const having = this.compileCondition(
+      node.having,
+      params,
+      havingScope(node, scope, aliases),
+    );
+    if (having) sql += ` HAVING ${having}`;
 
     if (node.orderBy.length > 0) {
       const terms = node.orderBy
         .map((t) => {
           const id =
             typeof t.column !== "string"
-              ? this.renderExpr(t.column, params, (k) => this.columnId(k, names))
-              : aggByAlias.has(t.column)
-                ? this.quoteId(t.column)
-                : this.columnId(t.column, names);
+              ? this.renderExpr(t.column, params, scope)
+              : (this.orderedAlias(node, t.column, aliases) ?? scope.id(t.column));
           return `${id} ${t.direction === "desc" ? "DESC" : "ASC"}`;
         })
         .join(", ");
       sql += ` ORDER BY ${terms}`;
     }
-    if (node.limit !== undefined) sql += ` LIMIT ${params.bind(node.limit)}`;
-    if (node.offset !== undefined) sql += ` OFFSET ${params.bind(node.offset)}`;
+    sql += this.renderPage(node, params);
     if (node.lock) {
       if (node.distinct || node.groupBy.length > 0 || node.aggregates.length > 0) {
         throw new Error(
@@ -647,6 +834,87 @@ export abstract class BaseDialect {
   }
 
   /**
+   * Render what a SELECT projects.
+   *
+   * Each entry is rendered in the order it is written, so the parameters an
+   * expression binds sit where the text has them.
+   *
+   * @param node The select AST.
+   * @param scope Resolves the columns.
+   * @param aliases The aggregates and computed expressions.
+   * @returns The comma-separated list.
+   */
+  private compileProjection(
+    node: SelectNode,
+    scope: ColumnScope,
+    aliases: AliasedExpressions,
+  ): string {
+    const aliased = (alias: string): string =>
+      `${aliases.get(alias)?.()} AS ${this.quoteId(alias)}`;
+    if (node.projection) {
+      return node.projection
+        .map((key) => (aliases.has(key) ? aliased(key) : scope.id(key)))
+        .join(", ");
+    }
+    const grouped = node.aggregates.length > 0 || node.groupBy.length > 0;
+    const plain = grouped ? node.groupBy : node.columns;
+    const columns = plain === "*" ? ["*"] : plain.map((column) => scope.id(column));
+    const terms = [...columns, ...[...aliases.keys()].map(aliased)];
+    if (terms.length === 0) {
+      throw new Error(
+        `SELECT from "${node.table}" projects nothing: name a column, or add an expression with compute().`,
+      );
+    }
+    return terms.join(", ");
+  }
+
+  /**
+   * Render an alias in `ORDER BY`.
+   *
+   * Every dialect accepts an output alias there, as long as it is in the output. A
+   * subquery narrowed to one column leaves the others out, and sorting by one of
+   * them takes the expression it stood for.
+   *
+   * @param node The select AST.
+   * @param name The name in the `ORDER BY` term.
+   * @param aliases The aggregates and computed expressions.
+   * @returns The SQL text, or `undefined` when the name is not an alias.
+   */
+  private orderedAlias(
+    node: SelectNode,
+    name: string,
+    aliases: AliasedExpressions,
+  ): string | undefined {
+    const projected = !node.projection || node.projection.includes(name);
+    if (projected && aliases.has(name)) return this.quoteId(name);
+    return aliases.get(name)?.();
+  }
+
+  /**
+   * The aliases a SELECT adds to its columns, each with a way to render it.
+   *
+   * @param node The select AST.
+   * @param params The parameter collector.
+   * @param scope Resolves the columns the expressions mention.
+   * @returns The aggregates and the computed expressions, in projection order.
+   */
+  private aliasedExpressions(
+    node: SelectNode,
+    params: Params,
+    scope: ColumnScope,
+  ): AliasedExpressions {
+    const aliases = new Map<string, () => string>();
+    for (const agg of node.aggregates) {
+      aliases.set(agg.alias, () => this.renderAggregate(agg, params, scope));
+    }
+    for (const [alias, expr] of Object.entries(node.computed ?? {})) {
+      const type = numberType([expr]);
+      aliases.set(alias, () => this.renderResult(expr, type, params, scope));
+    }
+    return aliases;
+  }
+
+  /**
    * Compile an INSERT.
    *
    * Takes the cached fast path only when the statement text is a pure function of
@@ -655,21 +923,19 @@ export abstract class BaseDialect {
    * SQL order, so placeholder positions stay correct.
    */
   private compileInsert(node: InsertNode, params: Params): string {
-    if (node.fromSelect) {
-      const target = node.fromSelect.columns
-        .map((c) => this.columnId(c, node.names))
-        .join(", ");
-      const source = node.fromSelect.select as SelectNode | JoinNode | SetNode;
-      const query =
-        source.kind === "join_select"
-          ? this.compileJoin(source, params)
-          : source.kind === "set_op"
-            ? this.compileSetOp(source, params)
-            : this.compileSelect(source, params);
-      const returning = this.compileReturning(node.returning, node.names);
-      return `INSERT INTO ${this.quoteId(node.table)} (${target}) ${query}${returning}`;
+    if (node.fromSelect) return this.compileInsertSelect(node, node.fromSelect, params);
+    if (node.values.length === 0) {
+      throw new Error(
+        `INSERT into "${node.table}" has no row: values() needs at least one.`,
+      );
     }
     const columns = insertColumns(node.values);
+    if (columns.length === 0) {
+      const rows = this.defaultRows(node);
+      const conflict = this.compileConflict(node, params);
+      const returning = this.compileReturning(node.returning, node.names);
+      return `INSERT INTO ${this.quoteId(node.table)} ${rows}${conflict}${returning}`;
+    }
     const conflict = node.onConflict;
     const cacheable =
       conflict?.targetWhere === undefined &&
@@ -693,6 +959,53 @@ export abstract class BaseDialect {
   }
 
   /**
+   * Compile an `INSERT ... SELECT`.
+   *
+   * @param node The insert node.
+   * @param source The target columns and the query that fills them.
+   * @param params The parameter collector.
+   * @returns The SQL text.
+   */
+  private compileInsertSelect(
+    node: InsertNode,
+    source: NonNullable<InsertNode["fromSelect"]>,
+    params: Params,
+  ): string {
+    const target = source.columns.map((c) => this.columnId(c, node.names)).join(", ");
+    const rows = this.compileRows(source.select as RowQuery, params);
+    const written = node.onConflict ? this.rowsWithConflict(rows) : rows;
+    const conflict = this.compileConflict(node, params);
+    const returning = this.compileReturning(node.returning, node.names);
+    return `INSERT INTO ${this.quoteId(node.table)} (${target}) ${written}${conflict}${returning}`;
+  }
+
+  /**
+   * Shape the query of an `INSERT ... SELECT` that an `ON CONFLICT` follows.
+   *
+   * @param query The rendered query.
+   * @returns The query as this dialect can parse it there.
+   */
+  protected rowsWithConflict(query: string): string {
+    return query;
+  }
+
+  /**
+   * Render the rows of an insert that names no column: every value is a default.
+   *
+   * @param node The insert node.
+   * @returns What follows the table name.
+   * @throws Error When there is more than one row, which has no standard form.
+   */
+  protected defaultRows(node: InsertNode): string {
+    if (node.values.length > 1) {
+      throw new Error(
+        `INSERT into "${node.table}" got ${node.values.length} rows with no column. A row of defaults can only be inserted one at a time.`,
+      );
+    }
+    return "DEFAULT VALUES";
+  }
+
+  /**
    * Compile an INSERT without the template cache, rendering clauses in statement
    * order so every parameter is bound at the position it appears.
    *
@@ -707,38 +1020,38 @@ export abstract class BaseDialect {
     params: Params,
   ): string {
     const names = node.names;
+    const scope = this.scope(node, NO_SOURCES);
     const colSql = columns.map((c) => this.columnId(c, names)).join(", ");
     const rowsSql = node.values
       .map((row) => {
         const cells = columns.map((c) =>
-          this.renderValue((row as Record<string, unknown>)[c] ?? null, params, names),
+          this.renderValue((row as Record<string, unknown>)[c] ?? null, params, scope),
         );
         return `(${cells.join(", ")})`;
       })
       .join(", ");
-    let sql = `INSERT INTO ${this.quoteId(node.table)} (${colSql}) VALUES ${rowsSql}`;
-    if (node.onConflict) {
-      const update = node.onConflict.update;
-      const conflictCols = update === "nothing" ? [] : Object.keys(update);
-      let cursor = 0;
-      sql += this.renderConflict(
-        node.onConflict,
-        conflictCols,
-        () => {
-          const key = conflictCols[cursor++] as string;
-          return this.renderValue(
-            (update as Record<string, unknown>)[key],
-            params,
-            names,
-          );
-        },
-        names,
-        params,
-        node.table,
-      );
-    }
-    sql += this.compileReturning(node.returning, names);
-    return sql;
+    const conflict = this.compileConflict(node, params);
+    const returning = this.compileReturning(node.returning, names);
+    return `INSERT INTO ${this.quoteId(node.table)} (${colSql}) VALUES ${rowsSql}${conflict}${returning}`;
+  }
+
+  /**
+   * Compile the conflict clause of an INSERT, binding what it carries.
+   *
+   * @param node The insert node.
+   * @param params The parameter collector.
+   * @returns The clause with a leading space, or an empty string.
+   */
+  private compileConflict(node: InsertNode, params: Params): string {
+    if (!node.onConflict) return "";
+    const { update } = node.onConflict;
+    const patch = update === "nothing" ? {} : update;
+    const columns = Object.keys(patch);
+    const scope = this.conflictScope(node);
+    let cursor = 0;
+    const nextValue = (): string =>
+      this.renderValue(patch[columns[cursor++] as string], params, scope);
+    return this.renderConflict(node.onConflict, columns, nextValue, params, scope);
   }
 
   /**
@@ -748,6 +1061,10 @@ export abstract class BaseDialect {
    * conflict shape) — never on the bound values — and placeholder positions are
    * deterministic from the counts (a fresh statement always starts binding at 1).
    * So a per-row insert loop compiles the string once and reuses it every row.
+   *
+   * The key is made of rendered SQL, not of property names: two models can read the
+   * same table under different column names, and quoted identifiers cannot run into
+   * each other the way bare ones joined by a comma can.
    */
   private insertTemplate(
     node: InsertNode,
@@ -755,21 +1072,18 @@ export abstract class BaseDialect {
     conflictCols: readonly string[],
     params: Params,
   ): string {
-    const returningKey =
-      node.returning === null
-        ? ""
-        : node.returning === "*"
-          ? "*"
-          : node.returning.join(",");
-    const conflictKey = node.onConflict
-      ? `${node.onConflict.target.join(",")}>${node.onConflict.update === "nothing" ? "nothing" : conflictCols.join(",")}`
+    const names = node.names;
+    const quoted = (props: readonly string[]): string =>
+      props.map((prop) => this.columnId(prop, names)).join(", ");
+    const colSql = quoted(columns);
+    const returning = this.compileReturning(node.returning, names);
+    const conflict = node.onConflict
+      ? `${quoted(node.onConflict.target)}>${quoted(conflictCols)}`
       : "";
-    const key = `${this.name}|${node.table}|${columns.join(",")}|${node.values.length}|${returningKey}|${conflictKey}`;
+    const key = `${this.name}|${this.quoteId(node.table)}|${colSql}|${node.values.length}|${returning}|${conflict}`;
     const cached = BaseDialect.insertTemplates.get(key);
     if (cached !== undefined) return cached;
 
-    const names = node.names;
-    const colSql = columns.map((c) => this.columnId(c, names)).join(", ");
     let position = 0;
     const rowsSql = node.values
       .map(() => `(${columns.map(() => this.placeholder(++position)).join(", ")})`)
@@ -780,14 +1094,32 @@ export abstract class BaseDialect {
         node.onConflict,
         conflictCols,
         () => this.placeholder(++position),
-        names,
         params,
-        node.table,
+        this.conflictScope(node),
       );
     }
-    sql += this.compileReturning(node.returning, names);
+    sql += returning;
     BaseDialect.insertTemplates.set(key, sql);
     return sql;
+  }
+
+  /**
+   * The scope of an `ON CONFLICT DO UPDATE`.
+   *
+   * Two rows are in reach there, the stored one and the incoming `excluded`, so a
+   * bare column names neither and PostgreSQL refuses it as ambiguous. Bare names are
+   * written with the table; `excluded.x` reaches the other row.
+   *
+   * @param node The insert node.
+   * @returns The scope.
+   */
+  private conflictScope(node: InsertNode): ColumnScope {
+    const sources = withSource(
+      withSource(NO_SOURCES, node.table, node),
+      "excluded",
+      node,
+    );
+    return this.scope(node, sources, `${this.quoteId(node.table)}.`);
   }
 
   /**
@@ -795,119 +1127,153 @@ export abstract class BaseDialect {
    * `ON CONFLICT (...) [WHERE predicate] DO NOTHING | DO UPDATE SET ... [WHERE ...]`;
    * MySQL overrides this.
    *
-   * The index predicate is rendered before the `DO UPDATE` assignments because
-   * that is where it sits in the statement, so its parameters bind first.
+   * The index predicate is written with its values inline, by the compiler that
+   * writes it into the `CREATE INDEX`. It has to be recognized as the predicate of an
+   * index, and a parameter is no particular value while the statement is prepared:
+   * SQLite answers that no constraint matches.
    *
    * @param onConflict The conflict clause from the node.
    * @param conflictCols The columns to overwrite on `DO UPDATE` (empty for nothing).
    * @param nextValue Yields the SQL for the next `DO UPDATE` assignment value.
-   * @param names The node's property → column map, if any.
    * @param params The parameter collector, for the predicates.
-   * @param table The table being written. `updateWhere` names it: a bare column
-   *   there could also be the one of `excluded`, and PostgreSQL refuses it as
-   *   ambiguous.
+   * @param scope Resolves the columns of `updateWhere`.
    * @returns The SQL text, leading space included.
    */
   protected renderConflict(
     onConflict: NonNullable<InsertNode["onConflict"]>,
     conflictCols: readonly string[],
     nextValue: () => string,
-    names: NameMap | undefined,
     params: Params,
-    table: string,
+    scope: ColumnScope,
   ): string {
-    const idFor = (key: string): string => this.columnId(key, names);
+    const idFor = (key: string): string => this.columnId(key, scope.names);
     const target = onConflict.target.map(idFor).join(", ");
-    const indexWhere = this.compileCondition(onConflict.targetWhere, params, idFor);
+    const indexWhere = this.compileCondition(
+      onConflict.targetWhere,
+      new LiteralParams(),
+      {
+        ...scope,
+        id: idFor,
+      },
+    );
     const targetSql = indexWhere ? `(${target}) WHERE ${indexWhere}` : `(${target})`;
     if (onConflict.update === "nothing") return ` ON CONFLICT ${targetSql} DO NOTHING`;
     const assignments = conflictCols
       .map((c) => `${idFor(c)} = ${nextValue()}`)
       .join(", ");
     let sql = ` ON CONFLICT ${targetSql} DO UPDATE SET ${assignments}`;
-    const updateWhere = this.compileCondition(
-      onConflict.updateWhere,
-      params,
-      (key) => `${this.quoteId(table)}.${idFor(key)}`,
-    );
+    const updateWhere = this.compileCondition(onConflict.updateWhere, params, scope);
     if (updateWhere) sql += ` WHERE ${updateWhere}`;
     return sql;
   }
 
   private compileUpdate(node: UpdateNode, params: Params): string {
-    const names = node.names;
-    const sets = Object.entries(node.set)
+    const scope = this.writeScope(node, node.from);
+    const assignments = Object.entries(node.set);
+    if (assignments.length === 0) {
+      throw new Error(
+        `UPDATE on "${node.table}" has nothing to set: set() was not given a value for any column.`,
+      );
+    }
+    const sets = assignments
       .map(
         ([col, value]) =>
-          `${this.columnId(col, names)} = ${this.renderValue(value, params, names)}`,
+          `${this.columnId(col, node.names)} = ${this.renderValue(value, params, scope)}`,
       )
       .join(", ");
     let sql = `UPDATE ${this.quoteId(node.table)} SET ${sets}`;
     sql += this.compileExtraSources("FROM", node.from);
-    const where = this.compileCondition(
-      node.where,
-      params,
-      (k) => this.columnId(k, names),
-      codecEncoder(node.codecs),
-    );
+    const where = this.compileCondition(node.where, params, scope);
+    assertRestricted("UPDATE", node, where);
     if (where) sql += ` WHERE ${where}`;
-    sql += this.compileReturning(node.returning, names);
+    sql += this.compileReturning(
+      node.returning,
+      node.names,
+      this.qualifier(node.from, node),
+    );
     return sql;
+  }
+
+  /**
+   * The scope of an `UPDATE` or a `DELETE`.
+   *
+   * With a second table in the statement, a bare name could be a column of either,
+   * and the database refuses it as ambiguous. The builder's bare names always mean
+   * the table being written, so that is what gets written down.
+   *
+   * @param node The write.
+   * @param extra The tables of its `FROM` or `USING`.
+   * @returns The scope.
+   */
+  private writeScope(
+    node: UpdateNode | DeleteNode,
+    extra: readonly ExtraSource[] | undefined,
+  ): ColumnScope {
+    let sources = withSource(NO_SOURCES, node.table, node);
+    for (const source of extra ?? []) sources = withSource(sources, source.alias, source);
+    return this.scope(node, sources, this.qualifier(extra, node));
+  }
+
+  /** The prefix a bare column of a write needs, when a second table is in reach. */
+  private qualifier(
+    extra: readonly ExtraSource[] | undefined,
+    node: UpdateNode | DeleteNode,
+  ): string {
+    return extra?.length ? `${this.quoteId(node.table)}.` : "";
   }
 
   private compileDelete(node: DeleteNode, params: Params): string {
-    const names = node.names;
     let sql = `DELETE FROM ${this.quoteId(node.table)}`;
     sql += this.compileExtraSources("USING", node.using);
-    const where = this.compileCondition(
-      node.where,
-      params,
-      (k) => this.columnId(k, names),
-      codecEncoder(node.codecs),
-    );
+    const scope = this.writeScope(node, node.using);
+    const where = this.compileCondition(node.where, params, scope);
+    assertRestricted("DELETE", node, where);
     if (where) sql += ` WHERE ${where}`;
-    sql += this.compileReturning(node.returning, names);
+    sql += this.compileReturning(
+      node.returning,
+      node.names,
+      this.qualifier(node.using, node),
+    );
     return sql;
   }
 
+  /**
+   * Compile a join.
+   *
+   * A composite row is split by its `alias.column` labels. A picked source is flat,
+   * so its labels are the ones its table has — the row is read, and a `UNION` or a
+   * CTE matched, as if it came from a `SELECT` on that table.
+   *
+   * @param node The join AST.
+   * @param params The parameter collector.
+   * @returns The SQL text.
+   */
   protected compileJoin(node: JoinNode, params: Params): string {
-    const names = node.names;
+    const scope = this.scope({}, joinSources(node));
     const cols = node.selections
       .map((s) => {
         const ref = `${s.alias}.${s.column}`;
-        // `pick` projects one source flat, so the labels are the bare column
-        // names a single-table shape needs, not the "alias.column" a composite
-        // row is split by.
-        const label = node.pick ? s.column : ref;
-        return `${this.qualify(ref, names)} AS ${this.quoteId(label)}`;
+        const label = node.pick
+          ? this.columnId(s.column, node.names?.[s.alias])
+          : this.quoteId(ref);
+        return `${scope.id(ref)} AS ${label}`;
       })
       .join(", ");
     let sql = `${this.compileWith(node.with, params)}SELECT ${cols} FROM ${this.quoteId(node.base.table)} AS ${this.quoteId(node.base.alias)}`;
     for (const j of node.joins) {
       const kw = j.kind === "left" ? "LEFT JOIN" : "INNER JOIN";
-      const on = j.on
-        .map(([l, r]) => `${this.qualify(l, names)} = ${this.qualify(r, names)}`)
-        .join(" AND ");
+      const on = j.on.map(([l, r]) => `${scope.id(l)} = ${scope.id(r)}`).join(" AND ");
       sql += ` ${kw} ${this.quoteId(j.table)} AS ${this.quoteId(j.alias)} ON ${on}`;
     }
-    const where = this.compileCondition(
-      node.where,
-      params,
-      (k) => this.qualify(k, names),
-      codecEncoder(node.codecs),
-    );
+    const where = this.compileCondition(node.where, params, scope);
     if (where) sql += ` WHERE ${where}`;
     if (node.orderBy.length > 0) {
       const terms = node.orderBy
-        .map(
-          (t) =>
-            `${this.qualify(t.ref, names)} ${t.direction === "desc" ? "DESC" : "ASC"}`,
-        )
+        .map((t) => `${scope.id(t.ref)} ${t.direction === "desc" ? "DESC" : "ASC"}`)
         .join(", ");
       sql += ` ORDER BY ${terms}`;
     }
-    if (node.limit !== undefined) sql += ` LIMIT ${params.bind(node.limit)}`;
-    if (node.offset !== undefined) sql += ` OFFSET ${params.bind(node.offset)}`;
+    sql += this.renderPage(node, params);
     return sql;
   }
 
@@ -926,7 +1292,7 @@ export abstract class BaseDialect {
    */
   protected compileExtraSources(
     keyword: "FROM" | "USING",
-    sources: readonly { readonly table: string; readonly alias: string }[] | undefined,
+    sources: readonly ExtraSource[] | undefined,
   ): string {
     if (!sources || sources.length === 0) return "";
     const list = sources
@@ -935,101 +1301,93 @@ export abstract class BaseDialect {
     return ` ${keyword} ${list}`;
   }
 
+  /**
+   * Render the `RETURNING` clause.
+   *
+   * With a second table in the statement, PostgreSQL's `*` returns the columns of
+   * both, and one that shares a name with a column of the written table replaces it
+   * in the row the driver builds. The prefix keeps the clause to the table being
+   * written.
+   *
+   * @param returning The columns, `"*"`, or `null` for none.
+   * @param names The node's property → column map, if any.
+   * @param prefix The quoted table and a dot, when another table is in reach.
+   * @returns The clause with a leading space, or an empty string.
+   */
   protected compileReturning(
     returning: readonly string[] | "*" | null,
     names?: NameMap | undefined,
+    prefix = "",
   ): string {
     if (returning === null) return "";
-    if (returning === "*") return " RETURNING *";
-    return ` RETURNING ${returning.map((c) => this.columnId(c, names)).join(", ")}`;
+    if (returning === "*") return ` RETURNING ${prefix}*`;
+    return ` RETURNING ${returning.map((c) => `${prefix}${this.columnId(c, names)}`).join(", ")}`;
   }
 
   /**
-   * Compile a condition tree (fields / and / or / not) to SQL. `idFor` renders a
-   * key to a quoted identifier — `quoteId` for single-table, `qualify` for joins —
-   * so select/update/delete/join all share this one compiler.
+   * Compile a condition tree (fields / and / or / not) to SQL. The scope says what a
+   * key means — a bare column, `alias.column`, an aggregate's alias — so
+   * select/update/delete/join all share this one compiler.
+   *
+   * @param node The condition, if there is one.
+   * @param params The parameter collector.
+   * @param scope Resolves the columns the condition mentions.
+   * @returns The predicate, or an empty string when every row passes it.
    */
   protected compileCondition(
     node: CondNode | undefined,
     params: Params,
-    idFor: (key: string) => string,
-    encode: (key: string, value: unknown) => unknown = (_key, value) => value,
+    scope: ColumnScope,
   ): string {
     if (!node) return "";
+    const constant = constantCondition(node);
+    if (constant !== undefined) return constant ? "" : ALWAYS_FALSE;
     switch (node.kind) {
       case "fields": {
         const conditions: string[] = [];
         for (const [key, value] of Object.entries(node.fields)) {
-          const id = idFor(key);
-          if (isExpression(value)) {
-            // `where({ userId: col("users.id") })` — the value is another column,
-            // not a parameter. Binding it would compare the column against the
-            // string "users.id".
-            conditions.push(
-              this.compileExprOperator(
-                id,
-                "eq",
-                this.renderExpr(value.node, params, idFor),
-              ),
-            );
-          } else if (isOperatorObject(value)) {
-            for (const [op, operand] of Object.entries(value)) {
-              conditions.push(
-                isExpression(operand)
-                  ? this.compileExprOperator(
-                      id,
-                      op,
-                      this.renderExpr(operand.node, params, idFor),
-                    )
-                  : this.compileOperator(
-                      id,
-                      op,
-                      encodeOperand(op, operand, (v) => encode(key, v)),
-                      params,
-                    ),
-              );
-            }
-          } else {
-            // bare value → equality (null → IS NULL)
-            const operand = encode(key, value);
-            conditions.push(
-              operand === null ? `${id} IS NULL` : `${id} = ${params.bind(operand)}`,
-            );
+          const left: LeftSide = {
+            render: () => scope.id(key),
+            encode: (operand, op) => scope.encode(key, operand, op),
+            stored: true,
+            subject: JSON.stringify(key),
+          };
+          const operators = isOperatorObject(value) ? value : { eq: value };
+          for (const [op, operand] of Object.entries(operators)) {
+            conditions.push(this.compileOperator(left, op, operand, params, scope));
           }
         }
         return conditions.join(" AND ");
       }
       case "and":
       case "or": {
-        const parts = node.parts
-          .map((p) => this.compileCondition(p, params, idFor, encode))
-          .filter((s) => s.length > 0);
-        if (parts.length === 0) return "";
         const sep = node.kind === "and" ? " AND " : " OR ";
-        return parts.map((p) => `(${p})`).join(sep);
+        return node.parts
+          .filter((part) => constantCondition(part) === undefined)
+          .map((part) => `(${this.compileCondition(part, params, scope)})`)
+          .join(sep);
       }
-      case "not": {
-        const inner = this.compileCondition(node.part, params, idFor, encode);
-        return inner ? `NOT (${inner})` : "";
-      }
+      case "not":
+        return `NOT (${this.compileCondition(node.part, params, scope)})`;
       case "exists": {
         const select = node.select as SelectNode;
         this.checkSubquery(select);
         const keyword = node.negate ? "NOT EXISTS" : "EXISTS";
-        return `${keyword} (${this.compileSelect(select, params)})`;
+        return `${keyword} (${this.compileSelect(select, params, scope.sources)})`;
       }
       case "fullText":
-        return this.compileFullText(node, params, idFor);
+        return this.compileFullText(node, params, scope);
       case "compare": {
-        const left = this.renderExpr(node.left, params, idFor);
-        if (node.right.kind === "value") {
-          return this.compileOperator(left, node.op, node.right.value, params);
-        }
-        return this.compileExprOperator(
-          left,
-          node.op,
-          this.renderExpr(node.right, params, idFor),
-        );
+        const { left, op, right } = columnFirst(node);
+        const stored = left.kind === "column";
+        const side: LeftSide = {
+          render: () => this.renderExpr(left, params, scope),
+          encode: (operand) => (stored ? scope.encode(left.name, operand, op) : operand),
+          stored,
+          subject: stored ? JSON.stringify(left.name) : "An expression",
+        };
+        const operand = right.kind === "value" ? right.value : expressionFromNode(right);
+        return this.compileOperator(side, op, operand, params, scope);
       }
     }
   }
@@ -1043,61 +1401,42 @@ export abstract class BaseDialect {
    *
    * @param node The full-text condition node.
    * @param params The parameter collector.
-   * @param idFor Column-name resolver.
+   * @param scope Resolves the searched columns.
    * @returns The rendered condition.
    */
   protected compileFullText(
     node: Extract<CondNode, { kind: "fullText" }>,
     params: Params,
-    idFor: (key: string) => string,
+    scope: ColumnScope,
   ): string {
     const config = params.bind(node.language);
-    return `${this.tsVector(node.columns, config, idFor)} @@ websearch_to_tsquery(${config}::regconfig, ${params.bind(node.term)})`;
+    return `${this.tsVector(node.columns, config, scope)} @@ websearch_to_tsquery(${config}::regconfig, ${params.bind(node.term)})`;
   }
 
-  /**
-   * Render one side of a comparison.
-   *
-   * A column reference goes through `idFor`, so an explicit `.name()` mapping and
-   * join qualification apply here exactly as they do in the object form of
-   * `where` — `col()` is not a way around them. Only a `value` node binds.
-   *
-   * @param node The expression AST.
-   * @param params The parameter collector.
-   * @param idFor The identifier resolver for the enclosing statement.
-   * @returns The SQL text of the expression.
-   */
   /**
    * Render one aggregate call, its `FILTER` included.
    *
    * @param agg The aggregate term.
    * @param params The parameter collector.
-   * @param names The node's column-name map.
-   * @param encode Converts a filter operand for its column's custom type.
+   * @param scope Resolves the columns it mentions.
    * @returns The SQL text, without the alias.
    */
   private renderAggregate(
     agg: AggregateTerm,
     params: Params,
-    names: NameMap | undefined,
-    encode: ReturnType<typeof codecEncoder>,
+    scope: ColumnScope,
   ): string {
-    const operand = this.aggregateOperand(agg, params, names);
+    const operand = this.aggregateOperand(agg, params, scope);
     const order = (agg.orderBy ?? [])
       .map((term) => {
         const id =
           typeof term.column === "string"
-            ? this.columnId(term.column, names)
-            : this.renderExpr(term.column, params, (k) => this.columnId(k, names));
+            ? scope.id(term.column)
+            : this.renderExpr(term.column, params, scope);
         return `${id} ${term.direction === "desc" ? "DESC" : "ASC"}`;
       })
       .join(", ");
-    const condition = this.compileCondition(
-      agg.filter,
-      params,
-      (k) => this.columnId(k, names),
-      encode,
-    );
+    const condition = this.compileCondition(agg.filter, params, scope);
     const filter = condition ? this.aggregateFilter(condition) : "";
     if (agg.fn === "first") return this.firstAggregate(operand, order, filter);
     return `${agg.fn.toUpperCase()}(${operand})${filter}`;
@@ -1134,66 +1473,82 @@ export abstract class BaseDialect {
    *
    * @param agg The aggregate term.
    * @param params The parameter collector.
-   * @param names The node's column-name map.
+   * @param scope Resolves the columns it mentions.
    * @returns The rendered operand.
    */
   private aggregateOperand(
     agg: AggregateTerm,
     params: Params,
-    names: NameMap | undefined,
+    scope: ColumnScope,
   ): string {
     if (agg.column === "*") return "*";
-    if (typeof agg.column === "string") return this.columnId(agg.column, names);
-    return this.renderExpr(agg.column, params, (k) => this.columnId(k, names));
+    if (typeof agg.column === "string") return scope.id(agg.column);
+    return this.renderExpr(agg.column, params, scope);
   }
 
-  private renderExpr(
-    node: ExprNode,
-    params: Params,
-    idFor: (key: string) => string,
-  ): string {
+  /**
+   * Render an expression.
+   *
+   * A column reference goes through the scope, so an explicit `.name()` mapping and
+   * join qualification apply here exactly as they do in the object form of
+   * `where` — `col()` is not a way around them. Only a `value` node binds.
+   *
+   * @param node The expression AST.
+   * @param params The parameter collector.
+   * @param scope Resolves the columns the expression mentions.
+   * @returns The SQL text of the expression.
+   */
+  private renderExpr(node: ExprNode, params: Params, scope: ColumnScope): string {
     switch (node.kind) {
       case "column":
-        return idFor(node.name);
+        return scope.id(node.name);
       case "value":
-        return params.bind(node.value);
+        return this.renderValue(node.value, params, scope);
       case "fn": {
-        const args = node.args.map((a) => this.renderExpr(a, params, idFor)).join(", ");
+        const args = node.args.map((a) => this.renderExpr(a, params, scope)).join(", ");
         return `${node.name}(${args})`;
       }
       case "case": {
+        const type = numberType([
+          ...node.branches.map((branch) => branch.result),
+          ...(node.fallback ? [node.fallback] : []),
+        ]);
         const branches = node.branches
           .map(
             (b) =>
-              `WHEN ${this.compileCondition(b.when, params, idFor)} THEN ${this.renderExpr(b.result, params, idFor)}`,
+              `WHEN ${this.compileCondition(b.when, params, scope) || ALWAYS_TRUE} THEN ${this.renderResult(b.result, type, params, scope)}`,
           )
           .join(" ");
         const fallback =
           node.fallback === null
             ? ""
-            : ` ELSE ${this.renderExpr(node.fallback, params, idFor)}`;
+            : ` ELSE ${this.renderResult(node.fallback, type, params, scope)}`;
         return `CASE ${branches}${fallback} END`;
       }
       case "cast":
-        return `CAST(${this.renderExpr(node.operand, params, idFor)} AS ${this.castTypeName(node.to)})`;
+        return `CAST(${this.renderExpr(node.operand, params, scope)} AS ${this.castTypeName(node.to)})`;
       case "scalar": {
         const select = node.select as SelectNode;
         this.checkSubquery(select);
-        return `(${this.compileSelect(select, params)})`;
+        return `(${this.compileSelect(select, params, scope.sources)})`;
       }
       case "rank":
-        return this.renderRank(node.columns, node.term, node.language, params, idFor);
+        return this.renderRank(node.columns, node.term, node.language, params, scope);
       case "star":
         return "*";
       case "window": {
-        const call = this.renderExpr(node.fn, params, idFor);
+        const call = this.renderExpr(node.fn, params, scope);
         const parts: string[] = [];
         if (node.partitionBy.length > 0) {
-          parts.push(`PARTITION BY ${node.partitionBy.map(idFor).join(", ")}`);
+          parts.push(
+            `PARTITION BY ${node.partitionBy.map((c) => scope.id(c)).join(", ")}`,
+          );
         }
         if (node.orderBy.length > 0) {
           const terms = node.orderBy
-            .map((t) => `${idFor(t.column)} ${t.direction === "desc" ? "DESC" : "ASC"}`)
+            .map(
+              (t) => `${scope.id(t.column)} ${t.direction === "desc" ? "DESC" : "ASC"}`,
+            )
             .join(", ");
           parts.push(`ORDER BY ${terms}`);
         }
@@ -1201,6 +1556,37 @@ export abstract class BaseDialect {
         return `${call} OVER (${parts.join(" ")})`;
       }
     }
+  }
+
+  /**
+   * Render an expression that decides the type of a result.
+   *
+   * @param node The expression.
+   * @param type What {@link numberType} answered for the place it is in.
+   * @param params The parameter collector.
+   * @param scope Resolves the columns it mentions.
+   * @returns The SQL text.
+   */
+  private renderResult(
+    node: ExprNode,
+    type: CastType | undefined,
+    params: Params,
+    scope: ColumnScope,
+  ): string {
+    const sql = this.renderExpr(node, params, scope);
+    const typed = type !== undefined && node.kind === "value" && node.value !== null;
+    return typed ? this.typedNumber(sql, type) : sql;
+  }
+
+  /**
+   * Give a bound number its type, where nothing around it does.
+   *
+   * @param placeholder The rendered parameter.
+   * @param _type The type its value calls for.
+   * @returns The parameter, as this dialect needs it.
+   */
+  protected typedNumber(placeholder: string, _type: CastType): string {
+    return placeholder;
   }
 
   /**
@@ -1214,7 +1600,7 @@ export abstract class BaseDialect {
    * @param term The search term.
    * @param language The text-search configuration.
    * @param params The parameter collector.
-   * @param idFor Column-name resolver.
+   * @param scope Resolves the searched columns.
    * @returns The rendered score expression.
    */
   protected renderRank(
@@ -1222,10 +1608,10 @@ export abstract class BaseDialect {
     term: string,
     language: string,
     params: Params,
-    idFor: (key: string) => string,
+    scope: ColumnScope,
   ): string {
     const config = params.bind(language);
-    return `ts_rank(${this.tsVector(columns, config, idFor)}, websearch_to_tsquery(${config}::regconfig, ${params.bind(term)}))`;
+    return `ts_rank(${this.tsVector(columns, config, scope)}, websearch_to_tsquery(${config}::regconfig, ${params.bind(term)}))`;
   }
 
   /**
@@ -1236,15 +1622,17 @@ export abstract class BaseDialect {
    *
    * @param columns The columns making up the document.
    * @param config The already-bound placeholder for the text-search config.
-   * @param idFor Column-name resolver.
+   * @param scope Resolves the searched columns.
    * @returns The rendered `to_tsvector(...)` call.
    */
   protected tsVector(
     columns: readonly string[],
     config: string,
-    idFor: (key: string) => string,
+    scope: ColumnScope,
   ): string {
-    const document = columns.map((c) => `coalesce(${idFor(c)}, '')`).join(" || ' ' || ");
+    const document = columns
+      .map((c) => `coalesce(${scope.id(c)}, '')`)
+      .join(" || ' ' || ");
     return `to_tsvector(${config}::regconfig, ${document})`;
   }
 
@@ -1291,102 +1679,144 @@ export abstract class BaseDialect {
   }
 
   /**
-   * Compile a comparison whose right-hand side is another expression rather than
-   * a bound value (`total > paid`, `lower(a) = lower(b)`).
+   * Compile one operator of a condition.
    *
-   * The list and null operators are excluded: `IN`, `BETWEEN` and `IS NULL` take
-   * a value operand, and accepting an expression there would silently compile to
-   * something else.
+   * The operand is a value, a `sql.*` fragment or a built expression. A value goes
+   * through the left side's codec and is bound; the other two are rendered.
    *
-   * @param left The rendered left-hand side.
+   * @param left The left-hand side.
    * @param op The operator name.
-   * @param right The rendered right-hand side.
+   * @param written The operand as the caller wrote it.
+   * @param params The parameter collector.
+   * @param scope Resolves the columns an expression operand mentions.
    * @returns The SQL text of the predicate.
-   * @throws Error When the operator needs a value operand.
+   * @throws Error When the operand cannot be compared, or the operator is unknown.
    */
-  private compileExprOperator(left: string, op: string, right: string): string {
-    switch (op) {
-      case "eq":
-        return `${left} = ${right}`;
-      case "ne":
-        return `${left} <> ${right}`;
-      case "gt":
-        return `${left} > ${right}`;
-      case "gte":
-        return `${left} >= ${right}`;
-      case "lt":
-        return `${left} < ${right}`;
-      case "lte":
-        return `${left} <= ${right}`;
-      case "like":
-        return `${left} LIKE ${right}`;
-      case "ilike":
-        return this.ilike(left, right);
-      case "ieq":
-        return `lower(${left}) = lower(${right})`;
-      case "iContains":
-        throw new Error(
-          'The "iContains" operator matches a literal, so it takes a value, not an expression.',
-        );
-      case "contains":
-      case "containedBy":
-      case "overlaps":
-        return `${left} ${this.arrayOperator(op)} ${right}`;
-      default:
-        throw new Error(`The "${op}" operator takes a value operand, not an expression.`);
-    }
-  }
-
   private compileOperator(
-    id: string,
+    left: LeftSide,
     op: string,
-    operand: unknown,
+    written: unknown,
     params: Params,
+    scope: ColumnScope,
   ): string {
+    const operand = unwrapValue(written);
+    const forms = this.hasInstantForms(left, params);
+    if (isExpression(operand) && VALUE_ONLY_OPERATORS.has(op)) {
+      throw new Error(`The "${op}" operator takes a value operand, not an expression.`);
+    }
     switch (op) {
-      case "eq":
-        return operand === null ? `${id} IS NULL` : `${id} = ${params.bind(operand)}`;
-      case "ne":
-        return operand === null
-          ? `${id} IS NOT NULL`
-          : `${id} <> ${params.bind(operand)}`;
-      case "gt":
-        return `${id} > ${params.bind(operand)}`;
-      case "gte":
-        return `${id} >= ${params.bind(operand)}`;
-      case "lt":
-        return `${id} < ${params.bind(operand)}`;
-      case "lte":
-        return `${id} <= ${params.bind(operand)}`;
-      case "like":
-        return `${id} LIKE ${params.bind(operand)}`;
-      case "ilike":
-        return this.ilike(id, params.bind(operand));
-      case "ieq":
-        return operand === null
-          ? `${id} IS NULL`
-          : `lower(${id}) = lower(${params.bind(operand)})`;
-      case "iContains":
-        return this.ilikeEscaped(id, params.bind(`%${escapeLike(String(operand))}%`));
-      case "contains":
-        return `${id} ${this.arrayOperator("contains")} ${params.bind(operand)}`;
-      case "containedBy":
-        return `${id} ${this.arrayOperator("containedBy")} ${params.bind(operand)}`;
-      case "overlaps":
-        return `${id} ${this.arrayOperator("overlaps")} ${params.bind(operand)}`;
       case "in":
-        return this.compileIn(id, operand, params, false);
       case "notIn":
-        return this.compileIn(id, operand, params, true);
+        return this.compileIn(left, operand, params, scope, op === "notIn");
       case "between": {
-        const [lo, hi] = operand as readonly [unknown, unknown];
-        return `${id} BETWEEN ${params.bind(lo)} AND ${params.bind(hi)}`;
+        const [lo, hi] = this.operandList(left, op, operand);
+        const from = operandValue(left, op, lo);
+        const to = operandValue(left, op, hi);
+        if (forms && (instantTexts(from) || instantTexts(to))) {
+          const start = this.compileOperator(left, "gte", lo, params, scope);
+          return `${start} AND ${this.compileOperator(left, "lte", hi, params, scope)}`;
+        }
+        const id = left.render();
+        const lowest = this.bindOperand(from, params, scope);
+        return `${id} BETWEEN ${lowest} AND ${this.bindOperand(to, params, scope)}`;
       }
       case "isNull":
-        return operand ? `${id} IS NULL` : `${id} IS NOT NULL`;
+        assertOperand(left.subject, operand);
+        return `${left.render()} IS ${operand ? "NULL" : "NOT NULL"}`;
+      case "iContains":
+        if (isRendered(operand)) {
+          throw new Error(
+            'The "iContains" operator matches a literal, so it takes a value, not an expression.',
+          );
+        }
+        return this.ilikeEscaped(
+          left.render(),
+          params.bind(`%${escapeLike(String(storedOperand(left, op, operand)))}%`),
+        );
+    }
+    const value = isRendered(operand) ? operand : storedOperand(left, op, operand);
+    const right = (): string => this.bindOperand(value, params, scope);
+    switch (op) {
+      case "eq":
+      case "ne": {
+        const negate = op === "ne";
+        if (value === null) return `${left.render()} IS ${negate ? "NOT NULL" : "NULL"}`;
+        if (forms && sameInstant(value).length > 1) {
+          return this.compileIn(left, [operand], params, scope, negate);
+        }
+        return `${left.render()} ${negate ? "<>" : "="} ${right()}`;
+      }
+      case "ieq":
+        return value === null
+          ? `${left.render()} IS NULL`
+          : `lower(${left.render()}) = lower(${right()})`;
+      case "gt":
+      case "gte":
+      case "lt":
+      case "lte": {
+        const put = (part: unknown): string => this.renderValue(part, params, scope);
+        const ordered = forms ? orderInstant(op, value, left.render, put) : null;
+        return ordered ?? `${left.render()} ${ORDERINGS[op]} ${right()}`;
+      }
+      case "like":
+        return this.like(left.render(), right());
+      case "ilike":
+        return this.ilike(left.render(), right());
+      case "contains":
+      case "containedBy":
+      case "overlaps":
+        return `${left.render()} ${this.arrayOperator(op)} ${right()}`;
       default:
         throw new Error(`Unknown operator ${JSON.stringify(op)}`);
     }
+  }
+
+  /**
+   * Whether the left side may hold one instant as different texts.
+   *
+   * A predicate written into the schema is left as it was written: a partial index is
+   * found by the text of its condition.
+   */
+  private hasInstantForms(left: LeftSide, params: Params): boolean {
+    return this.textInstants && left.stored && !(params instanceof LiteralParams);
+  }
+
+  /** Render an operand that is already converted for the left side. */
+  private bindOperand(value: unknown, params: Params, scope: ColumnScope): string {
+    const sql = this.renderValue(value, params, scope);
+    return value instanceof JsonValue ? this.jsonOperand(sql) : sql;
+  }
+
+  /**
+   * Make a bound JSON text comparable with a JSON column.
+   *
+   * @param placeholder The rendered parameter.
+   * @returns The parameter, as this dialect needs it.
+   */
+  protected jsonOperand(placeholder: string): string {
+    return placeholder;
+  }
+
+  /**
+   * Check the operand of an operator that takes several values.
+   *
+   * @param left The left-hand side, for the message.
+   * @param op The operator name.
+   * @param operand The operand as written.
+   * @returns The values.
+   * @throws Error When it is not a list, or an entry is a built expression.
+   */
+  private operandList(left: LeftSide, op: string, operand: unknown): readonly unknown[] {
+    assertOperand(left.subject, operand);
+    if (!Array.isArray(operand)) {
+      throw new Error(`The "${op}" operator of ${left.subject} takes a list of values.`);
+    }
+    if (operand.some(isExpression)) {
+      throw new Error(
+        `The "${op}" operator binds its operands, so it takes values, not expressions.`,
+      );
+    }
+    return operand;
   }
 
   /**
@@ -1398,29 +1828,35 @@ export abstract class BaseDialect {
    * right order — and it keeps its own `names` map, since the inner model may use
    * a different naming convention than the outer one.
    *
-   * @param id The quoted column identifier being tested.
+   * @param left The left-hand side being tested.
    * @param operand A list of values, or a {@link Subquery}.
    * @param params The parameter collector for the statement being compiled.
+   * @param scope Puts the outer tables in reach of a correlated subquery.
    * @param negate True for `NOT IN`.
    * @returns The SQL text of the predicate.
    */
   private compileIn(
-    id: string,
+    left: LeftSide,
     operand: unknown,
     params: Params,
+    scope: ColumnScope,
     negate: boolean,
   ): string {
     const keyword = negate ? "NOT IN" : "IN";
     if (isSubquery(operand)) {
       this.checkSubquery(operand.node);
-      return `${id} ${keyword} (${this.compileSelect(operand.node, params)})`;
+      return `${left.render()} ${keyword} (${this.compileSelect(operand.node, params, scope.sources)})`;
     }
-    const values = operand as readonly unknown[];
-    if (values.length === 0) {
-      // empty IN matches nothing; empty NOT IN matches everything
-      return negate ? "1 = 1" : "1 = 0";
-    }
-    const list = values.map((v) => params.bind(v)).join(", ");
+    const op = negate ? "notIn" : "in";
+    const values = this.operandList(left, op, operand);
+    if (values.length === 0) return negate ? ALWAYS_TRUE : ALWAYS_FALSE;
+    const id = left.render();
+    const forms = this.hasInstantForms(left, params);
+    const list = values
+      .map((value) => operandValue(left, op, value))
+      .flatMap((value) => (forms ? sameInstant(value) : [value]))
+      .map((value) => this.bindOperand(value, params, scope))
+      .join(", ");
     return `${id} ${keyword} (${list})`;
   }
 }
@@ -1429,13 +1865,21 @@ export abstract class BaseDialect {
 export class SqliteDialect extends BaseDialect {
   readonly name = "sqlite" as const;
 
-  /** SQLite has no arrays, so the ordered values travel through a JSON one. */
+  protected override readonly textInstants: boolean = true;
+
+  /**
+   * SQLite has no arrays, so the ordered values travel through a JSON one.
+   *
+   * JSON text keeps 15 digits of a float and some need 17, so a float goes in as the
+   * literal `quote()` writes for it.
+   */
   protected override firstAggregate(
     operand: string,
     order: string,
     filter: string,
   ): string {
-    return `json_extract(json_group_array(${operand} ORDER BY ${order})${filter}, '$[0]')`;
+    const exact = `CASE typeof(${operand}) WHEN 'real' THEN json(quote(${operand})) ELSE ${operand} END`;
+    return `json_extract(json_group_array(${exact} ORDER BY ${order})${filter}, '$[0]')`;
   }
 
   /**
@@ -1459,7 +1903,7 @@ export class SqliteDialect extends BaseDialect {
    */
   protected override compileExtraSources(
     keyword: "FROM" | "USING",
-    sources: readonly { readonly table: string; readonly alias: string }[] | undefined,
+    sources: readonly ExtraSource[] | undefined,
   ): string {
     if (keyword === "USING" && sources && sources.length > 0) {
       throw new Error(
@@ -1470,20 +1914,63 @@ export class SqliteDialect extends BaseDialect {
   }
 
   /**
+   * SQLite returns the columns of the written table only, and does not parse
+   * `RETURNING "t".*`, so the names stay bare.
+   */
+  protected override compileReturning(
+    returning: readonly string[] | "*" | null,
+    names?: NameMap | undefined,
+  ): string {
+    return super.compileReturning(returning, names);
+  }
+
+  /**
+   * SQLite reads the `ON` of an `ON CONFLICT` right after a table name as the start
+   * of a join condition; a `WHERE` in between settles it.
+   */
+  protected override rowsWithConflict(query: string): string {
+    return `SELECT * FROM (${query}) WHERE TRUE`;
+  }
+
+  /** SQLite takes no parentheses around a branch, but a subquery is a branch. */
+  protected override scopedBranch(branch: string): string {
+    return `SELECT * FROM (${branch})`;
+  }
+
+  /** SQLite parses `OFFSET` only after a `LIMIT`, where a negative one means none. */
+  protected override renderPage(
+    node: { readonly limit: number | undefined; readonly offset: number | undefined },
+    params: Params,
+  ): string {
+    const page = super.renderPage(node, params);
+    return node.limit === undefined && page ? ` LIMIT -1${page}` : page;
+  }
+
+  /** SQLite has no conflict clause after `DEFAULT VALUES`. */
+  protected override defaultRows(node: InsertNode): string {
+    if (node.onConflict) {
+      throw new Error(
+        `SQLite takes no ON CONFLICT after DEFAULT VALUES: give at least one column a value in the insert into "${node.table}".`,
+      );
+    }
+    return super.defaultRows(node);
+  }
+
+  /**
    * SQLite has no text-search engine, so the prebuilt substring fallback is
    * compiled instead. The rows are right; the ranking is what is missing.
    */
   protected override compileFullText(
     node: Extract<CondNode, { kind: "fullText" }>,
     params: Params,
-    idFor: (key: string) => string,
+    scope: ColumnScope,
   ): string {
-    return this.compileCondition(node.fallback, params, idFor);
+    return this.compileCondition(node.fallback, params, scope);
   }
 
   /** No text-search engine means no score: a constant, so ordering by it is inert. */
   protected override renderRank(): string {
-    return "0";
+    return UNRANKED;
   }
 
   /**
@@ -1513,8 +2000,17 @@ export class SqliteDialect extends BaseDialect {
     return "?";
   }
 
+  /** SQLite has no escape character in a `LIKE` until the statement declares one. */
+  protected override like(column: string, pattern: string): string {
+    return `${super.like(column, pattern)} ESCAPE '\\'`;
+  }
+
   protected ilike(column: string, param: string): string {
-    return `${column} LIKE ${param}`;
+    return this.like(column, param);
+  }
+
+  protected override ilikeEscaped(column: string, param: string): string {
+    return this.like(column, param);
   }
 
   /**
@@ -1564,6 +2060,15 @@ export class PostgresDialect extends BaseDialect {
     return `${column} ILIKE ${param}`;
   }
 
+  /**
+   * PostgreSQL takes a parameter with nothing to compare it with for text:
+   * `SUM(CASE WHEN … THEN $1 ELSE $2 END)` fails as `sum(text)`, and a projected
+   * number comes back as a string.
+   */
+  protected override typedNumber(placeholder: string, type: CastType): string {
+    return `CAST(${placeholder} AS ${this.castTypeName(type)})`;
+  }
+
   protected override arrayOperator(op: "contains" | "containedBy" | "overlaps"): string {
     if (op === "contains") return "@>";
     if (op === "containedBy") return "<@";
@@ -1572,7 +2077,7 @@ export class PostgresDialect extends BaseDialect {
 }
 
 /** Backtick-quoted identifier cache for MySQL (its quoting differs from the base). */
-const mysqlQuotedIds = new Map<string, string>();
+const mysqlQuotedIds = new BoundedCache(MAX_CACHED_IDENTIFIERS);
 
 /**
  * MySQL dialect: `?` placeholders, backtick identifiers, `ON DUPLICATE KEY
@@ -1581,6 +2086,11 @@ const mysqlQuotedIds = new Map<string, string>();
  */
 export class MysqlDialect extends BaseDialect {
   readonly name = "mysql" as const;
+
+  /** MySQL spells a row of defaults as an empty list, and takes several. */
+  protected override defaultRows(node: InsertNode): string {
+    return `() VALUES ${node.values.map(() => "()").join(", ")}`;
+  }
 
   /** MySQL has no `FILTER` clause. */
   protected override aggregateFilter(): string {
@@ -1598,8 +2108,22 @@ export class MysqlDialect extends BaseDialect {
     return "?";
   }
 
+  /** MySQL compares a JSON column with a text as if the text were a JSON string. */
+  protected override jsonOperand(placeholder: string): string {
+    return `CAST(${placeholder} AS JSON)`;
+  }
+
+  /** MySQL's `LIKE` is case-insensitive under its default collations. */
   protected ilike(column: string, param: string): string {
-    return `${column} LIKE ${param}`; // MySQL LIKE is case-insensitive by default
+    return this.like(column, param);
+  }
+
+  /**
+   * `\` already escapes a wildcard in MySQL, and `ESCAPE '\'` does not parse: there
+   * the backslash escapes the closing quote.
+   */
+  protected override ilikeEscaped(column: string, param: string): string {
+    return this.like(column, param);
   }
 
   /** MySQL's `EXPLAIN FORMAT=JSON` spells the option differently. */
@@ -1628,7 +2152,7 @@ export class MysqlDialect extends BaseDialect {
    */
   protected override compileExtraSources(
     keyword: "FROM" | "USING",
-    sources: readonly { readonly table: string; readonly alias: string }[] | undefined,
+    sources: readonly ExtraSource[] | undefined,
   ): string {
     if (sources && sources.length > 0) {
       throw new Error(
@@ -1646,14 +2170,14 @@ export class MysqlDialect extends BaseDialect {
   protected override compileFullText(
     node: Extract<CondNode, { kind: "fullText" }>,
     params: Params,
-    idFor: (key: string) => string,
+    scope: ColumnScope,
   ): string {
-    return this.compileCondition(node.fallback, params, idFor);
+    return this.compileCondition(node.fallback, params, scope);
   }
 
   /** No `ts_rank` equivalent in scope: a constant, so ordering by it is inert. */
   protected override renderRank(): string {
-    return "0";
+    return UNRANKED;
   }
 
   /**
@@ -1727,7 +2251,8 @@ export class MysqlDialect extends BaseDialect {
     onConflict: NonNullable<InsertNode["onConflict"]>,
     conflictCols: readonly string[],
     nextValue: () => string,
-    names: NameMap | undefined,
+    _params: Params,
+    { names }: ColumnScope,
   ): string {
     if (onConflict.targetWhere || onConflict.updateWhere) {
       throw new Error(

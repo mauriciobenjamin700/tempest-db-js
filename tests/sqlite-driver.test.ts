@@ -1,4 +1,5 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
@@ -229,5 +230,72 @@ describe("BetterSqliteDriver — driverOptions", () => {
         }),
       ),
     ).toThrow(/readonly/i);
+  });
+});
+
+/** A `node:sqlite` whose statements cannot describe their columns (before 22.16). */
+function withoutColumns(): NodeSqliteDriver {
+  const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite");
+  const db = new DatabaseSync(":memory:");
+  return new NodeSqliteDriver({
+    prepare: (sql: string) => {
+      const stmt = db.prepare(sql);
+      return { all: stmt.all.bind(stmt), run: stmt.run.bind(stmt) };
+    },
+    close: () => db.close(),
+  });
+}
+
+describe.each([
+  ["node:sqlite", () => NodeSqliteDriver.open(":memory:")],
+  ["node:sqlite before 22.16", withoutColumns],
+  ["better-sqlite3", () => BetterSqliteDriver.open(":memory:")],
+])("telling a query from a write (%s)", (_name, open) => {
+  it.each([
+    "SELECT 1 AS a",
+    "-- who\n-- why\nSELECT 1 AS a",
+    "/* a\n * b */ SELECT 1 AS a",
+    "\n  WITH x AS (SELECT 1 AS a) SELECT a FROM x",
+  ])("returns the rows of %j", (sql) => {
+    const driver = open();
+    expect(driver.execute(sql, []).rows).toEqual([{ a: 1 }]);
+    driver.close();
+  });
+
+  it("counts the rows of a write that follows a comment", () => {
+    const driver = open();
+    driver.execute("CREATE TABLE t (a TEXT)", []);
+    const written = driver.execute("-- select\nINSERT INTO t VALUES ('a'), ('b')", []);
+    expect(written).toEqual({ rows: [], changes: 2 });
+    driver.close();
+  });
+});
+
+it("counts a write whose text mentions RETURNING on node:sqlite", () => {
+  const driver = NodeSqliteDriver.open(":memory:");
+  driver.execute("CREATE TABLE t (a TEXT)", []);
+  expect(driver.execute("INSERT INTO t VALUES ('returning')", []).changes).toBe(1);
+  driver.close();
+});
+
+describe.each(["node:sqlite", "better-sqlite3"])("?mode=ro (%s)", (driver) => {
+  const dir = mkdtempSync(join(tmpdir(), "tdbjs-readonly-"));
+  const path = join(dir, "app.db");
+
+  afterAll(() => {
+    rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("opens the file read-only, and never one with that name", () => {
+    expect(() => createSyncEngine(`sqlite:///${path}?mode=ro`, { driver })).toThrow();
+    const writer = createSyncEngine(`sqlite:///${path}`, { driver });
+    writer.session().raw("CREATE TABLE t (a INTEGER)");
+    writer.session().raw("INSERT INTO t VALUES (1)");
+    writer.close();
+
+    using reader = createSyncEngine(`sqlite:///${path}?mode=ro`, { driver });
+    expect(reader.session().raw("SELECT a FROM t").all()).toEqual([{ a: 1 }]);
+    expect(() => reader.session().raw("INSERT INTO t VALUES (2)")).toThrow(/readonly/);
+    expect(readdirSync(dir)).toEqual(["app.db"]);
   });
 });

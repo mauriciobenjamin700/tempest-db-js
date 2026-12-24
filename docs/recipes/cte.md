@@ -20,6 +20,26 @@ const rows = await session.execute(recentes.select().where({ status: "open" })).
 funciona em tudo que já aceita model — `select`, `join`, `where` — sem caso especial em
 lugar nenhum.
 
+O corpo não precisa vir desse model. Qualquer query com as mesmas chaves serve, inclusive uma
+agregação:
+
+```ts
+class CustomerTotals extends Model {
+  static tablename = "customer_totals";
+  static naming = "snake_case";
+  customerId = column.integer().primaryKey();
+  orderCount = column.integer().notNull();
+}
+
+const totais = cte("totais", CustomerTotals,
+  select(Order).aggregate(["customerId"], { orderCount: count() }));
+
+totais.select().where({ orderCount: { gt: 10 } });
+// WITH "totais" ("customer_id", "order_count") AS (SELECT ... COUNT(*) AS "orderCount" ...)
+```
+
+A lista de colunas aparece quando os nomes do corpo não são os que o model lê.
+
 ## Percorrendo uma árvore
 
 ```ts

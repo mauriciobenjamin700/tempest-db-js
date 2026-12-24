@@ -56,9 +56,9 @@ describe.each(DRIVERS)("SQLite foreign keys — %s", (driver) => {
     const engine = createEngine("sqlite://:memory:", { driver });
     const d = driverOf(engine);
     seedGraph(d);
-    expect(() => d.execute("INSERT INTO posts (id, userId) VALUES (1, 999)", [])).toThrow(
-      /FOREIGN KEY/i,
-    );
+    await expect(
+      d.execute("INSERT INTO posts (id, userId) VALUES (1, 999)", []),
+    ).rejects.toThrow(/FOREIGN KEY/i);
     await engine.close();
   });
 });

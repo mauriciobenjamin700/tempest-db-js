@@ -34,17 +34,84 @@ export interface ExplainOptions {
   /**
    * Run `EXPLAIN ANALYZE`, which **executes** the statement to measure it.
    *
-   * Refused for anything that is not a `SELECT`: analyzing an `UPDATE` would
-   * apply it a second time.
+   * Refused for anything that writes, in a CTE too: analyzing an `UPDATE` would
+   * apply it a second time. The measuring happens in a read-only transaction, so the
+   * server refuses what the text does not show, such as a function that writes.
    */
   readonly analyze?: boolean;
   /** Explain only the statements matching this predicate. */
   readonly filter?: (sql: string) => boolean;
 }
 
-/** True for a statement that only reads. */
+/** Comments, texts and quoted names: the parts of a statement that are not keywords. */
+const NOT_KEYWORDS =
+  /--[^\n]*|\/\*[\s\S]*?\*\/|'(?:[^']|'')*'|"(?:[^"]|"")*"|`[^`]*`|\$([a-z_]\w*)?\$[\s\S]*?\$\1\$/gi;
+
+/** A row lock, whose keywords are also the ones of a write. */
+const ROW_LOCK = /\bfor\s+(?:no\s+key\s+)?update\b|\bfor\s+(?:key\s+)?share\b/gi;
+
+/**
+ * True for a statement that only reads.
+ *
+ * Its first word is not enough: PostgreSQL runs an `INSERT`, `UPDATE`, `DELETE` or
+ * `MERGE` inside a `WITH` that ends in a `SELECT`, and `SELECT … INTO` creates a
+ * table. In doubt it answers false, so an unquoted column named `update` counts as a
+ * write. A function that writes looks like any other.
+ *
+ * @param sql The statement.
+ * @returns Whether nothing in its text writes. Taking row locks is reading.
+ */
 export function isReadOnlyStatement(sql: string): boolean {
-  return /^\s*(select|with)\b/i.test(sql);
+  const keywords = sql.replace(NOT_KEYWORDS, " ").replace(ROW_LOCK, " ");
+  return (
+    /^[\s(]*(?:select|with|values|table)\b/i.test(keywords) &&
+    !/\b(?:insert|update|delete|merge|into)\b/i.test(keywords)
+  );
+}
+
+/** What the server answers when a read-only transaction is asked to write. */
+const WRITE_REFUSED: ReadonlySet<unknown> = new Set([
+  "25006",
+  "ER_CANT_EXECUTE_IN_READ_ONLY_TRANSACTION",
+]);
+
+/** The error for a statement `ANALYZE` must not run. */
+function writeRefused(sql: string, cause?: unknown): Error {
+  return new Error(
+    `EXPLAIN ANALYZE executes the statement, so it is refused for a write: ${sql.slice(0, 80)}`,
+    { cause },
+  );
+}
+
+/**
+ * Run a statement under `EXPLAIN ANALYZE`, where it cannot write.
+ *
+ * A read-only transaction refuses row locks too. A statement that takes them runs in
+ * an ordinary one.
+ *
+ * @param session The session to run it on.
+ * @param prefix The dialect's `EXPLAIN` prefix.
+ * @param statement The statement.
+ * @returns The rows of the plan.
+ * @throws Error When the statement writes.
+ */
+async function analyzeStatement(
+  session: AsyncSession,
+  prefix: string,
+  statement: RecordedStatement,
+): Promise<Record<string, unknown>[]> {
+  if (!isReadOnlyStatement(statement.sql)) throw writeRefused(statement.sql);
+  const locks = statement.sql.replace(NOT_KEYWORDS, " ").search(ROW_LOCK) >= 0;
+  try {
+    return await session.transaction(
+      (tx) => tx.raw(`${prefix} ${statement.sql}`, statement.params).all(),
+      { readOnly: !locks },
+    );
+  } catch (error) {
+    const { cause } = error as { cause?: { code?: unknown } };
+    if (WRITE_REFUSED.has(cause?.code)) throw writeRefused(statement.sql, error);
+    throw error;
+  }
 }
 
 /**
@@ -120,15 +187,10 @@ export async function buildReport(
   const plans: QueryPlan[] = [];
   for (const statement of statements) {
     if (options?.filter && !options.filter(statement.sql)) continue;
-    if (analyze && !isReadOnlyStatement(statement.sql)) {
-      throw new Error(
-        `EXPLAIN ANALYZE executes the statement, so it is refused for a write: ${statement.sql.slice(0, 80)}`,
-      );
-    }
-    const rows = await session
-      .raw(`${prefix(analyze)} ${statement.sql}`, statement.params)
-      .all();
-    const plan = extractPlan(rows as Record<string, unknown>[]);
+    const rows = analyze
+      ? await analyzeStatement(session, prefix(analyze), statement)
+      : await session.raw(`${prefix(analyze)} ${statement.sql}`, statement.params).all();
+    const plan = extractPlan(rows);
     plans.push({
       sql: statement.sql,
       params: statement.params,

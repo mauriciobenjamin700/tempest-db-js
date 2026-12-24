@@ -80,8 +80,8 @@ Server-side expressions, rendered per dialect (à la SQLAlchemy's `func`):
 
 | Function | Render | Use |
 | --- | --- | --- |
-| `sql.now()` | `CURRENT_TIMESTAMP` / `now()` | `created_at`/`updated_at` |
-| `sql.currentDate()` | `CURRENT_DATE` | creation date |
+| `sql.now()` | `now()` / `strftime(...)` / `CURRENT_TIMESTAMP` | `created_at`/`updated_at` |
+| `sql.currentDate()` | `CURRENT_DATE` / `strftime(...)` | creation date |
 | `sql.currentTime()` | `CURRENT_TIME` | time |
 | `sql.uuidv4()` | `gen_random_uuid()` / fallback | UUID PK |
 | `sql.raw(expr)` | verbatim | escape hatch |
@@ -184,7 +184,8 @@ The array operators (`contains` → `@>`, `containedBy` → `<@`, `overlaps` →
 are native to PostgreSQL; the other dialects throw an explicit error.
 
 `OPERATORS` (runtime) and the `Operator` type list the full set. An operator that's
-invalid for the type = compile error.
+invalid for the type = compile error. From plain JavaScript, or behind a cast, an object that
+is neither operators nor a value of the column throws, naming its keys.
 
 #### Expressions: `col`, `val`, `fn`
 
@@ -229,8 +230,8 @@ select/update/delete/join):
 
 | Symbol | Does |
 | --- | --- |
-| `and(...args)` | `(...) AND (...)` |
-| `or(...args)` | `(...) OR (...)` |
+| `and(...args)` | `(...) AND (...)`; with no argument, always true. |
+| `or(...args)` | `(...) OR (...)`; with no argument, always false. |
 | `not(arg)` | `NOT (...)` |
 
 Each `arg` is the object form (`{ col: ... }`) or another combinator. Pass the row
@@ -270,7 +271,7 @@ Returns `UpdateBuilder<Full, false>` (unguarded).
 | --- | --- |
 | `.set(values)` | `WritePatch<Full>` — only the columns you pass change; accepts a `sql.*` expression. |
 | `.where(input)` | Filters **and** marks `Guarded = true`. |
-| `.unguarded()` | Explicit opt-in to update all rows (`Guarded = true`). |
+| `.unguarded()` | Explicit opt-in to update all rows (`Guarded = true`). Without it, a `where` that comes out empty throws when compiled. |
 | `.returning()` / `.returning(cols)` | As in insert. |
 
 ## DELETE
@@ -282,13 +283,13 @@ Returns `DeleteBuilder<Full, false>` (`del` because `delete` is reserved).
 | Method | Description |
 | --- | --- |
 | `.where(input)` | Filters **and** marks `Guarded = true`. |
-| `.unguarded()` | Explicit opt-in to delete all rows. |
+| `.unguarded()` | Explicit opt-in to delete all rows. Without it, a `where` that comes out empty throws when compiled. |
 | `.returning()` / `.returning(cols)` | As in insert. |
 
 ## AST types
 
 Exposed for tooling and dialects: `SelectNode`, `InsertNode`,
-`UpdateNode`, `DeleteNode`, `OrderTerm`, `SortDirection`, `WhereInput`, `Returning`,
+`UpdateNode`, `DeleteNode`, `ExtraSource`, `OrderTerm`, `SortDirection`, `WhereInput`, `Returning`,
 `LockClause`, `LockOptions`, `OnConflict`, `OnConflictOptions`,
 `OnConflictUpdateOptions`, `WriteValues`, `WritePatch`, `NameMap`, `SqlExpression`,
 `ExprNode`, `Expression`, `Subquery`.
@@ -308,6 +309,7 @@ parseDatabaseUrl("postgresql://app:secret@localhost:5432/mydb");
 //   password: "secret", database: "mydb", driver: null, options: {}, raw: "..." }
 
 parseDatabaseUrl("sqlite:///app.db");      // { dialect: "sqlite", database: "app.db", ... }
+parseDatabaseUrl("sqlite:///app.db?mode=ro"); // + options: { mode: "ro" } → opened read-only
 detectDialect("sqlite://:memory:");        // "sqlite"
 ```
 
@@ -316,7 +318,7 @@ detectDialect("sqlite://:memory:");        // "sqlite"
 | `parseDatabaseUrl(url)` | `ParsedDatabaseUrl` (dialect + connection parts). |
 | `detectDialect(url)` | Just the `Dialect` (`"sqlite" \| "postgresql"`). |
 | `ParsedDatabaseUrl` | The result type. |
-| `InvalidDatabaseUrl` | Error thrown on a URL with no scheme or an unknown dialect. |
+| `InvalidDatabaseUrl` | Error thrown on a URL with no scheme, an unknown dialect, or an option SQLite would ignore. The message shows the URL with `***` in place of the password. |
 
 ## Serialization
 
@@ -329,7 +331,7 @@ import { toDict, toJSON, stringify, fromDict, parse } from "tempest-db-js";
 toJSON(User, row);        // { ...JSON-safe: Date→ISO, bigint→string, blob→base64 }
 toDict(User, row);        // { ...native, known columns only }
 stringify(User, row);     // JSON string
-fromDict(User, payload);  // validated row (coerces string→Date/bigint/Uint8Array; JSON.parse)
+fromDict(User, payload);  // validated row (coerces string→Date/bigint/Uint8Array)
 parse(User, jsonString);  // fromDict(JSON.parse(...))
 ```
 
@@ -338,7 +340,7 @@ parse(User, jsonString);  // fromDict(JSON.parse(...))
 | `toDict(Model, row)` | Dict of native values, restricted to the columns. |
 | `toJSON(Model, row)` | JSON-safe object (`Date`→ISO, `bigint`→string, `Uint8Array`→base64). |
 | `stringify(Model, row)` | `JSON.stringify(toJSON(...))`. |
-| `fromDict(Model, data)` | Validated row from a dict; coerces types; validates required ones. |
+| `fromDict(Model, data)` | Validated row from a dict; coerces types; validates required ones. In a JSON column, a string is that string, unless it is the text of an object or an array. |
 | `parse(Model, json)` | `fromDict(Model, JSON.parse(json))`. |
 | `ValidationError` | Thrown when a required column is missing. |
 
@@ -369,7 +371,8 @@ const compiled = sqlite.compile(
 | `QueryNode` | The union of compilable ASTs. |
 
 Differences per dialect: placeholder (`?` vs `$1`), `ilike` (native `ILIKE` in
-Postgres; `LIKE` in SQLite, case-insensitive in ASCII), row locking (`FOR UPDATE` on
+Postgres; `LIKE` in SQLite, case-insensitive in ASCII), `like` (case-sensitive in
+Postgres, case-insensitive in ASCII in SQLite; `\` escapes a wildcard everywhere), row locking (`FOR UPDATE` on
 Postgres/MySQL, an error on SQLite), the `ON CONFLICT` predicate (Postgres/SQLite,
 an error on MySQL) and native arrays (PostgreSQL only).
 
@@ -384,11 +387,12 @@ Database identified by URL; execution **async by default**, sync optional for SQ
 | `engine.session()` | Opens a `Session`/`SyncSession`. |
 | `engine.transaction(fn)` | Transactional block (automatic commit/rollback). |
 | `engine.close()` | Closes the driver. |
-| `session.execute(builder)` | Runs and coerces; returns a `Result`. |
+| `session.execute(builder)` | Runs and coerces; returns a `Result`. On async, a plain `await` waits and gives the `SyncResult`. |
 | `session.raw(sql, params?, opts?)` | Raw **parameterized** statement; same `Result`. `{ as: Model }` coerces rows. |
 | `toAsyncDriver(driver)` | Adapts a sync **or** async driver to the async interface (used by the CLI). |
 | `session.stream(builder)` | Lazy iteration (sync: `Iterable`; async: `AsyncIterable`). |
-| `session.beginNested(fn)` | Savepoint (nested transaction), on both sessions. Recoverable: a failure discards only the savepoint. |
+| `session.beginNested(fn)` | Savepoint (nested transaction), on both sessions. Recoverable: a failure discards only the savepoint. Outside of a transaction it throws `TransactionError`. |
+| `TransactionError` | A transaction used in a way that cannot work: `tx` after the end, a savepoint outside of a block, a refused `COMMIT` (reason in `cause`), a second independent transaction on SQLite. |
 | `transaction(fn, { isolation, readOnly })` | Block characteristics. SQLite only accepts `serializable`; a level or `readOnly` on a nested block throws. |
 | `session.unitOfWork()` | Identity map plus change log; `get`/`track`/`add`/`remove` and `flush()` in one transaction. |
 | `session.transactionDepth` / `session.inTransaction` | Depth of open blocks; a nested `transaction()` joins the outer one. |
@@ -401,14 +405,14 @@ Database identified by URL; execution **async by default**, sync optional for SQ
 | `NodeSqliteDriver` / `BetterSqliteDriver` | Both SQLite drivers; `.open(path, options?)` opens a handle directly. |
 | `withTimestamps(Base)` / `withSoftDelete(Base)` / `withAudit(Base, actor?)` | Model mixins: `createdAt`/`updatedAt`, `deletedAt`, `createdBy`/`updatedBy`. |
 | `notDeleted()` / `onlyDeleted()` | `where` fragments for the soft-delete mixin. |
-| `outboxModel(table)` / `OutboxRepository` | The outbox schema and the relay: `publish`, `pending`, `claim`, `markSent`, `markFailed`. |
+| `outboxModel(table)` / `OutboxRepository` | The outbox schema and the relay: `publish`, `pending`, `claim` (a lease, `leaseMs`), `markSent`, `markFailed`. |
 | `TenantScopedRepository(Model, session, { column, id })` | Injects the tenant into every read and stamps every write; another tenant throws. |
 | `repo.existsExcluding(filters, key)` | Uniqueness on an update, ignoring the row itself. |
-| `repo.bulkUpsert(rows, opts)` | Batch `ON CONFLICT`, with `sql.excluded()` in the `SET`. |
+| `repo.bulkUpsert(rows, opts)` | Batch `ON CONFLICT`; each row overwrites only the columns it carries. |
 | `repo.bulkInsertIgnore(rows, opts)` | Batch `ON CONFLICT DO NOTHING`, split at the parameter limit; returns how many went in. |
 | `repo.softDelete(key)` / `repo.restore(key)` | Require `deletedAt` (mixin); throw without it. |
-| `repo.deleteBatch(keys)` | `DELETE ... IN (...)`; a composite PK throws. |
-| `repo.changesSince(filter)` | Delta sync: a page plus `serverTime` as the watermark. |
+| `repo.deleteBatch(keys)` | `DELETE ... IN (...)`, split over the parameter limit; a composite PK throws. |
+| `repo.changesSince(filter)` | Delta sync: a page plus `serverTime`, the watermark of the whole pull. A row may repeat, never go missing. |
 | `repo.cursorPaginate(filter)` | A cursor page: `{ items, nextCursor }`, no `COUNT(*)`, primary key as tie-break; `orderBy` takes one column or several. `InvalidCursor` on a bad cursor. |
 | `select(...).compute({ alias: expr })` | Projects an expression by alias, **without grouping** — where windows live. |
 | `over(fn, { partitionBy, orderBy, frame })` | `rowNumber`/`rank`/`denseRank`/`lag`/`lead`/`firstValue`/`lastValue` and aggregates. |
@@ -418,7 +422,7 @@ Database identified by URL; execution **async by default**, sync optional for SQ
 | `aliased(Model, alias)` | Reads the same model under another name (`FROM t AS a`) — self-joins and same-table correlated subqueries. |
 | `exists(sub)` / `notExists(sub)` | Correlated `EXISTS (...)`; `col("table.column")` references the outer query. |
 | `scalar(sub)` | A **one**-column subquery as a value; requires `.asSubquery(col)`. |
-| `insert(M).fromSelect(cols, query)` | `INSERT ... SELECT` — the rows never pass through the process. |
+| `insert(M).fromSelect(cols, query)` | `INSERT ... SELECT` — the rows never pass through the process. Columns are paired by name. |
 | `update(M).from(Other, alias)` / `del(M).using(Other, alias)` | Writes that read another table; explicit error where the dialect lacks it. |
 | `caseWhen(branches, else?)` / `cast(expr, type)` | `CASE WHEN ... END` and `CAST(x AS type)`; the type is portable and mapped per dialect. |
 | `sum/avg/min/max(column \| expression)` | Aggregation over an expression — what makes `SUM(CASE WHEN ...)` possible. `min`/`max` of a column have its type. |
@@ -428,8 +432,8 @@ Database identified by URL; execution **async by default**, sync optional for SQ
 | `contains(cols, term, opts?)` / `{ iContains }` | Case-insensitive **escaped** substring, portable. |
 | `fullText(cols, term, opts?)` / `fullTextRank(...)` | Full text on PostgreSQL; falls back to `contains` elsewhere. |
 | `escapeLike(value)` | Escapes `%`, `_` and `\\` for use with raw `like`/`ilike`. |
-| `auditLogModel(table)` / `enableAudit(Model, opts)` | Append-only trail with a diff; written in the change's own transaction. |
-| `onSignal(Model, signal, handler)` | `preSave`/`postSave`/`preDelete`/`postDelete` on the repository path; a throwing `pre*` vetoes. |
+| `auditLogModel(table)` / `enableAudit(Model, opts)` | Append-only trail with a diff; written on the change's session, so in its transaction when there is one. |
+| `onSignal(Model, signal, handler)` | `preSave`/`postSave`/`preDelete`/`postDelete` on the repository path; a throwing `pre*` vetoes. On an update, `payload.previous` is the row as it was. |
 | `hasHandlers` / `clearSignals` | Whether anything listens (the repository skips the extra SELECT otherwise); test cleanup. |
 | `backupDatabase(url, file)` / `restoreDatabase(url, file)` | `pg_dump`/`pg_restore`/`psql`, or `VACUUM INTO` on SQLite. Also `tempest-db backup\|restore`. |
 | `customType({ base, toDb, fromDb })` | A column type of your own; converts on writes, reads and `where`. The schema keeps the base type. |
@@ -478,7 +482,7 @@ model; `leftJoin` produces `null` when there's no match.
 | --- | --- |
 | `hasMany(() => Target, { localKey, foreignKey })` | 1-N relation. |
 | `belongsTo(() => Target, { localKey, foreignKey })` | N-1 relation. |
-| `loadRelations(session, rows, spec)` | Eager-load (1 query/relation); typed result. |
+| `loadRelations(session, rows, spec)` | Eager-load (1 query/relation); typed result. The rows have to carry the `localKey`. |
 
 `hasMany` → `Row[]`; `belongsTo` → `Row | null`.
 
