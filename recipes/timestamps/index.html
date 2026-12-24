@@ -2549,7 +2549,9 @@ execução quanto a geração de <code>CREATE TABLE</code>. Uma fonte da verdade
 <p class="admonition-title">No PostgreSQL, prefira <code>{ timezone: true }</code></p>
 <p><code>column.datetime()</code> vira <code>TIMESTAMP</code> sem fuso: guarda a hora de parede, e o que dá
 sentido a ela é o <code>TimeZone</code> da <strong>sessão</strong>. O pacote grava e lê por esse fuso, então o
-<code>Date</code> que volta é o que foi gravado, seja qual for o fuso do processo. Mas a hora
+<code>Date</code> que volta é o que foi gravado, seja qual for o fuso do processo. Vale o fuso com
+que o pool abre: não use <code>SET TIME ZONE</code> numa sessão que grava essas colunas. Além disso,
+a hora
 repetida no fim do horário de verão é ambígua, e mudar o <code>TimeZone</code> do servidor muda o
 significado das linhas antigas. <code>column.datetime({ timezone: true })</code> (<code>TIMESTAMPTZ</code>)
 não tem nenhum dos dois problemas.</p>
