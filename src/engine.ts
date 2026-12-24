@@ -23,11 +23,21 @@ import {
 } from "./explain.js";
 import { type ModelClass, columnNamesOf, columnsOf } from "./index.js";
 import type { JoinBuilder, JoinNode } from "./join.js";
-import type { InsertBuilder, InsertNode, UpdateBuilder } from "./mutations.js";
-import { mayBeRounded, narrowInteger, narrowIntegers } from "./numbers.js";
+import type {
+  InsertBuilder,
+  InsertNode,
+  UpdateBuilder,
+  UpdateNode,
+} from "./mutations.js";
+import { inexactDigits, mayBeRounded, narrowInteger, narrowIntegers } from "./numbers.js";
 import { createPostgresDriver } from "./postgres-driver.js";
 import { type SelectBuilder, select } from "./query.js";
-import { type AggregateShape, coerceAggregateRow, coerceRow } from "./serialize.js";
+import {
+  type AggregateShape,
+  ValidationError,
+  coerceAggregateRow,
+  coerceRow,
+} from "./serialize.js";
 import type { SetBuilder } from "./setops.js";
 import { queueSqlite } from "./sqlite-queue.js";
 import {
@@ -413,6 +423,60 @@ interface SingleBuilder {
 interface JoinRunnable {
   readonly node: JoinNode;
   readonly sources: Readonly<Record<string, ModelClass>>;
+}
+
+/** The `numeric` columns of each model, by property name. */
+const numericColumns = new WeakMap<ModelClass, readonly string[]>();
+
+/** The `numeric` columns of a model, looked up once. */
+function numericsOf(model: ModelClass): readonly string[] {
+  let names = numericColumns.get(model);
+  if (!names) {
+    names = Object.entries(columnsOf(model))
+      .filter(([, column]) => column.type.kind === "numeric")
+      .map(([name]) => name);
+    numericColumns.set(model, names);
+  }
+  return names;
+}
+
+/** Every set of column values a write carries. */
+function writtenRows(node: InsertNode | UpdateNode): readonly Record<string, unknown>[] {
+  if (node.kind === "update") return [node.set];
+  const update = node.onConflict?.update;
+  return update && update !== "nothing" ? [...node.values, update] : node.values;
+}
+
+/**
+ * Compile a builder's statement.
+ *
+ * On SQLite, a write is checked first for a decimal it would round: the column
+ * promises an exact one, and the database says nothing when it is not.
+ *
+ * @param dialect The dialect to compile for.
+ * @param builder The builder to run.
+ * @returns The statement and its parameters.
+ * @throws ValidationError When SQLite cannot hold a `numeric` value exactly.
+ */
+function compileFor(
+  dialect: BaseDialect,
+  builder: unknown,
+): ReturnType<BaseDialect["compile"]> {
+  const { node, source } = builder as SingleBuilder;
+  if (dialect.name === "sqlite" && (node.kind === "insert" || node.kind === "update")) {
+    const issues: string[] = [];
+    for (const name of numericsOf(source)) {
+      for (const row of writtenRows(node)) {
+        const digits = inexactDigits(row[name]);
+        if (digits === null) continue;
+        issues.push(
+          `"${name}" got ${JSON.stringify(row[name])}, which has ${digits} significant digits; SQLite keeps 15 of a decimal and would round it. Store it as text, or as an integer in its smallest unit.`,
+        );
+      }
+    }
+    if (issues.length > 0) throw new ValidationError(source.tablename, issues);
+  }
+  return dialect.compile(node);
 }
 
 /** Split one flat `alias.column` row into a coerced composite `{ alias: {...} }`. */
@@ -906,9 +970,7 @@ export class SyncSession {
 
   /** Compile, run, and coerce a builder into a result. */
   execute<B extends Executable>(builder: B): SyncResult<RowOf<B>> {
-    const node = (builder as unknown as { node: Parameters<BaseDialect["compile"]>[0] })
-      .node;
-    const { sql, params } = this.dialect.compile(node);
+    const { sql, params } = compileFor(this.dialect, builder);
     const result = this.active().exec(sql, params);
     const rows = mapRows(builder, result.rows) as RowOf<B>[];
     return new SyncResult<RowOf<B>>(rows, result.changes);
@@ -1053,9 +1115,7 @@ export class SyncSession {
 
   /** The rows of {@link stream}, read on this very session. */
   private *rowsOf<B extends Executable>(builder: B): IterableIterator<RowOf<B>> {
-    const node = (builder as unknown as { node: Parameters<BaseDialect["compile"]>[0] })
-      .node;
-    const { sql, params } = this.dialect.compile(node);
+    const { sql, params } = compileFor(this.dialect, builder);
     if (!this.driver.iterate) {
       for (const raw of this.exec(sql, params).rows) {
         yield coerceOne(builder, raw) as RowOf<B>;
@@ -1235,7 +1295,7 @@ export class AsyncSession {
         this.active().insertAndReadBack(builder as unknown as SingleBuilder, node),
       );
     }
-    const { sql, params } = this.dialect.compile(node);
+    const { sql, params } = compileFor(this.dialect, builder);
     const inner = this.active()
       .exec(sql, params)
       .then((result) => {
@@ -1308,9 +1368,7 @@ export class AsyncSession {
   private async *rowsOf<B extends Executable>(
     builder: B,
   ): AsyncIterableIterator<RowOf<B>> {
-    const node = (builder as unknown as { node: Parameters<BaseDialect["compile"]>[0] })
-      .node;
-    const { sql, params } = this.dialect.compile(node);
+    const { sql, params } = compileFor(this.dialect, builder);
     if (!this.driver.iterate) {
       for (const raw of (await this.exec(sql, params)).rows) {
         yield coerceOne(builder, raw) as RowOf<B>;

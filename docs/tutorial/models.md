@@ -70,7 +70,8 @@ do SQLAlchemy. Cada um é um **tipo SQL distinto** mapeado pro tipo TS certo:
       perder precisão. Já uma coluna `integer` que guarda um valor além de 2^53 lança
       ao ser lida: um `number` só poderia arredondá-lo.
     - `numeric`/`decimal` mapeiam pra **`string`** — o JS não tem decimal exato, e
-      stringificar preserva a precisão em vez de jogá-la num float.
+      stringificar preserva a precisão em vez de jogá-la num float. Declare a escala:
+      veja [Decimais no SQLite](#decimais-no-sqlite).
     - `enum("admin", "user")` infere a **união literal** `"admin" | "user"`.
 
 E os modificadores que mudam a **forma inferida** ou o comportamento:
@@ -82,6 +83,34 @@ E os modificadores que mudam a **forma inferida** ou o comportamento:
 | `.default(v)` | Default no insert → opcional no insert. Aceita valor ou expressão de {@link sql}. |
 | `.onUpdate(v)` | Reaplica o valor a cada UPDATE (ex.: `updated_at`). |
 | `.identity()` | O banco numera a coluna → não-anulável e opcional no insert. |
+
+### Decimais no SQLite
+
+O PostgreSQL e o MySQL guardam o decimal exato. O SQLite não tem esse tipo: ele guarda
+`10.50` como o número `10.5`, com 15 dígitos significativos. O tempest-db-js cobre a
+diferença em duas pontas:
+
+```ts
+class Product extends Model {
+  static override tablename = "products";
+  id = column.integer().primaryKey();
+  price = column.numeric(10, 2);
+}
+
+await session.execute(insert(Product).values({ id: 1, price: "10.50" }));
+(await session.execute(select(Product))).one().price; // "10.50"
+```
+
+- **Na leitura**, o valor sai com a escala declarada, arredondado para ela como o
+  PostgreSQL faz ao gravar.
+- **Na escrita**, um decimal com mais de 15 dígitos significativos lança
+  `ValidationError`, em vez de ser arredondado em silêncio.
+
+!!! warning "Sem escala, o SQLite perde os zeros à direita"
+
+    `column.numeric()` não diz quantas casas mostrar: `"10.50"` volta como `"10.5"` no
+    SQLite, e como `"10.50"` no PostgreSQL. No MySQL, `DECIMAL` sem escala não guarda
+    casa nenhuma. Declare `column.numeric(10, 2)`.
 
 ### Coluna numerada pelo banco (`identity`)
 

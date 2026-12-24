@@ -69,7 +69,8 @@ generic types. Each one is a **distinct SQL type** mapped to the right TS type:
       losing precision. An `integer` column that holds a value beyond 2^53 throws when
       read: a `number` could only round it.
     - `numeric`/`decimal` map to **`string`** — JS has no exact decimal, and
-      stringifying preserves precision instead of throwing it into a float.
+      stringifying preserves precision instead of throwing it into a float. Declare the
+      scale: see [Decimals on SQLite](#decimals-on-sqlite).
     - `enum("admin", "user")` infers the **literal union** `"admin" | "user"`.
 
 And the modifiers that change the **inferred shape** or the behavior:
@@ -81,6 +82,34 @@ And the modifiers that change the **inferred shape** or the behavior:
 | `.default(v)` | Default on insert → optional on insert. Accepts a value or a {@link sql} expression. |
 | `.onUpdate(v)` | Reapplies the value on every UPDATE (e.g. `updated_at`). |
 | `.identity()` | The database numbers the column → non-nullable and optional on insert. |
+
+### Decimals on SQLite
+
+PostgreSQL and MySQL store the exact decimal. SQLite has no such type: it stores `10.50`
+as the number `10.5`, with 15 significant digits. tempest-db-js covers the difference at
+both ends:
+
+```ts
+class Product extends Model {
+  static override tablename = "products";
+  id = column.integer().primaryKey();
+  price = column.numeric(10, 2);
+}
+
+await session.execute(insert(Product).values({ id: 1, price: "10.50" }));
+(await session.execute(select(Product))).one().price; // "10.50"
+```
+
+- **On read**, the value comes out with the declared scale, rounded to it the way
+  PostgreSQL does when it stores one.
+- **On write**, a decimal with more than 15 significant digits throws
+  `ValidationError` instead of being silently rounded.
+
+!!! warning "Without a scale, SQLite loses the trailing zeros"
+
+    `column.numeric()` does not say how many decimals to show: `"10.50"` comes back as
+    `"10.5"` on SQLite, and as `"10.50"` on PostgreSQL. On MySQL, `DECIMAL` without a
+    scale keeps no decimals at all. Declare `column.numeric(10, 2)`.
 
 ### A column the database numbers (`identity`)
 
