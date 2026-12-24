@@ -115,6 +115,14 @@ createEngine(url, {
   conexão pode estar viva, o que impede um timeout do lado do servidor de virar erro
   misterioso horas depois.
 
+Mesmo sem `prePing`, uma queda não se espalha: a transação que perdeu a conexão rejeita com
+o erro, o trabalho novo vai para um pool novo, e as transações saudáveis terminam no antigo.
+
+!!! tip "Use o postgres.js 4"
+
+    O postgres.js 3 lança fora de qualquer `catch` quando se usa uma conexão reservada que
+    morreu. O pacote contorna isso nas transações; o 4 não tem o defeito. Os dois funcionam.
+
 !!! info "PostgreSQL só"
 
     O mysql2 não tem knob equivalente, então passar `prePing`/`recycleMs` num engine

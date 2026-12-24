@@ -5,6 +5,34 @@ Todas as mudanças notáveis deste projeto são documentadas aqui.
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o
 projeto adota [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
+## [0.11.0] — 2026-12-24
+
+Conexão que morre e hora sem fuso: dois lugares em que o PostgreSQL respondia certo e o
+pacote entregava errado.
+
+### Mudança de comportamento
+
+- **`timestamp` sem fuso é lido no fuso da sessão do PostgreSQL**, e não no do processo.
+  Com o servidor em UTC e o Node em São Paulo, todo valor voltava três horas adiantado. Quem
+  já lia certo (os dois fusos iguais) continua lendo o mesmo valor. **Quem compensava a
+  diferença à mão deve remover a compensação.** `timestamptz` e SQLite não mudam.
+- **`date` grava o dia UTC do `Date`**, que é como ele é lido de volta. Com o postgres.js 3 e
+  uma sessão a oeste de Greenwich, gravava o **dia anterior**. Linhas já gravadas não são
+  corrigidas.
+
+### Corrigido
+
+- **Uma conexão que caía no meio de uma transação derrubava o processo.** Com o postgres.js
+  3, o `ROLLBACK` seguinte escrevia num socket fechado e lançava fora de qualquer `catch`.
+  Agora a transação rejeita com o erro da conexão.
+- **Depois de uma queda, a transação seguinte falhava com o erro antigo e a próxima esperava
+  para sempre.** Quando uma conexão morre, o trabalho novo vai para um pool novo, e o antigo
+  fecha quando termina o que estava rodando.
+- **`prePing` podia devolver a mesma conexão morta.**
+- **A falha do `ROLLBACK` escondia o erro que derrubou a transação**, no PostgreSQL e no
+  SQLite. O erro original é o que sai; o do `ROLLBACK` continua em `onQueryEnd`.
+- **As primeiras consultas em paralelo abriam um pool cada uma.**
+
 ## [0.10.0] — 2026-12-24
 
 O que um gateway de mensagens precisou escrever à mão em cima do pacote, trazido para
