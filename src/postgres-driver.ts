@@ -27,6 +27,7 @@ import type {
   ReservedAsyncDriver,
 } from "./engine.js";
 import { formatNaiveTimestamp, parseNaiveTimestamp } from "./naive-timestamp.js";
+import { type ClientOptions, correctPostgresJs3 } from "./postgres-js3.js";
 
 /** The type id PostgreSQL gives `timestamp` without time zone. */
 const TIMESTAMP_OID: number = 1114;
@@ -78,8 +79,16 @@ interface PostgresReserved extends PostgresRunner {
 
 /** The postgres.js client, as far as this driver uses it. */
 interface PostgresClient extends PostgresRunner {
+  readonly options?: ClientOptions;
+  typed(value: unknown, type: number): unknown;
   reserve(): Promise<PostgresReserved>;
   end(): Promise<void>;
+}
+
+/** A type the application registered through `driverOptions.types`. */
+interface CustomType {
+  /** The type ids it reads. */
+  readonly from?: unknown;
 }
 
 /** Hears each session parameter the server reports. */
@@ -99,9 +108,25 @@ function lostConnection(error: unknown): boolean {
   return SOCKET_LOST.has(code) || SESSION_ENDED.has(code);
 }
 
-/** Send a `date` column its day; everything else is postgres.js's to encode. */
-function encodeParams(params: readonly unknown[]): unknown[] {
-  return params.map((value) => (value instanceof CalendarDate ? value.toDay() : value));
+/** Turns the parameters of a statement into what postgres.js binds. */
+type ParamEncoder = (params: readonly unknown[]) => unknown[];
+
+/** The type id that leaves the type of a parameter for the server to say. */
+const UNKNOWN_TYPE = 0;
+
+/**
+ * Build the parameter encoder of a client.
+ *
+ * A `date` column gets its day. An array goes with no type: postgres.js 3 takes the
+ * type of its first element for the whole of it, so a `boolean[]` is announced as a
+ * `boolean` and the server refuses it. Everything else is postgres.js's to encode.
+ */
+function paramEncoder(client: PostgresClient): ParamEncoder {
+  const encode = (value: unknown): unknown => {
+    if (value instanceof CalendarDate) return value.toDay();
+    return Array.isArray(value) ? client.typed(value, UNKNOWN_TYPE) : value;
+  };
+  return (params) => params.map(encode);
 }
 
 /** Shape a postgres.js result array into our `DriverResult`. */
@@ -127,6 +152,7 @@ function toResult(rows: unknown): DriverResult {
  * forever.
  *
  * @param reserved The client `reserve()` returned.
+ * @param encodeParams Prepares the parameters of a statement.
  * @param settle Called once, when the caller is done, with the error that ended
  *   the connection, if one did.
  * @returns A driver that rejects once the connection is lost, and only gives a
@@ -134,6 +160,7 @@ function toResult(rows: unknown): DriverResult {
  */
 function pinConnection(
   reserved: PostgresReserved,
+  encodeParams: ParamEncoder,
   settle: (lost: unknown) => void,
 ): ReservedAsyncDriver {
   let connection: PostgresConnection | null = null;
@@ -186,6 +213,7 @@ function pinConnection(
 /** One postgres.js pool, and how much work is still using it. */
 interface Generation {
   readonly client: PostgresClient;
+  readonly encodeParams: ParamEncoder;
   active: number;
   /** Aborted when the pool is replaced. */
   readonly retired: AbortController;
@@ -253,7 +281,8 @@ class PostgresPool {
     const generation: Generation = this.enter();
     let failure: unknown;
     try {
-      return toResult(await generation.client.unsafe(sql, encodeParams(params)));
+      const { client, encodeParams } = generation;
+      return toResult(await client.unsafe(sql, encodeParams(params)));
     } catch (error) {
       failure = error;
       throw error;
@@ -319,8 +348,10 @@ class PostgresPool {
       this.leave(generation, undefined);
       return null;
     }
-    const pinned: ReservedAsyncDriver = pinConnection(reserved, (lost) =>
-      this.leave(generation, lost),
+    const pinned: ReservedAsyncDriver = pinConnection(
+      reserved,
+      generation.encodeParams,
+      (lost) => this.leave(generation, lost),
     );
     if (!check) return pinned;
     try {
@@ -349,8 +380,10 @@ class PostgresPool {
       const drained = new Promise<void>((resolve) => {
         drain = resolve;
       });
+      const client: PostgresClient = this.open();
       this.current = {
-        client: this.open(),
+        client,
+        encodeParams: paramEncoder(client),
         active: 0,
         retired: new AbortController(),
         drained,
@@ -434,9 +467,13 @@ export function createPostgresDriver(
     };
     const connect = loaded.default ?? (loaded as unknown as PostgresFactory);
     const custom = options?.driverOptions;
+    const customTypes = custom?.types as Record<string, CustomType> | undefined;
+    const claimed: ReadonlySet<unknown> = new Set(
+      Object.values(customTypes ?? {}).flatMap((type) => type.from ?? []),
+    );
     opened = new PostgresPool(() => {
       let zone: string | undefined;
-      return connect(url, {
+      const client: PostgresClient = connect(url, {
         ...clientOptions(options),
         onnotice,
         ...custom,
@@ -452,9 +489,11 @@ export function createPostgresDriver(
             serialize: (value: Date | string | number): string =>
               formatNaiveTimestamp(value, zone),
           },
-          ...(custom?.types as Record<string, unknown> | undefined),
+          ...customTypes,
         },
       });
+      correctPostgresJs3(client.options, claimed);
+      return client;
     });
     return opened;
   };

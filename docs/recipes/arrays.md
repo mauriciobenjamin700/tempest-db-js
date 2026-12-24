@@ -114,6 +114,10 @@ await session
   .rowsAffected();
 ```
 
+Um elemento `null` volta como `null`, e todo tipo de elemento vai e volta, `boolean`,
+`bigint`, `Date` e `Uint8Array` incluídos. Vale também para um array solto num parâmetro
+do `session.raw`, como em `id = ANY($1)`.
+
 !!! tip "Default com expressão"
 
     `default(["send"])` vira `ARRAY['send']::TEXT[]`. Para um default que o
