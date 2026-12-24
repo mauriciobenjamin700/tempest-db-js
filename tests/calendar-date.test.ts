@@ -5,12 +5,14 @@ import {
   BaseRepository,
   Model,
   codecsOf,
+  col,
   column,
   createEngine,
   customType,
   insert,
   join,
   select,
+  val,
 } from "../src/index.js";
 
 const DAY = new Date("2026-01-15T00:00:00.000Z");
@@ -48,11 +50,33 @@ describe("date columns", () => {
     const single = pg.compile(
       select(Holiday).where({ day: { lt: noon, gte: DAY } }).node,
     );
-    const joined = pg.compile(join(Holiday, "h").where({ "h.day": noon }).node);
+    const joined = pg.compile(join(Holiday, "h").where({ "h.day": { gt: noon } }).node);
     const joinedDay = pg.compile(join(Holiday, "h").where({ "h.day": DAY }).node);
     expect(single.params.map((p) => p instanceof CalendarDate)).toEqual([false, true]);
     expect(joined.params.map((p) => p instanceof CalendarDate)).toEqual([false]);
     expect(joinedDay.params.map((p) => p instanceof CalendarDate)).toEqual([true]);
+  });
+
+  it("ask for the day in an equality, however it is written", () => {
+    const noon = new Date("2026-01-15T12:00:00.000Z");
+    const day = (builder: { node: unknown }) =>
+      getDialect("postgresql")
+        .compile(builder.node as never)
+        .params.map((param) => param instanceof CalendarDate);
+    for (const where of [
+      { day: noon },
+      { day: { ne: noon } },
+      { day: { in: [noon] } },
+      col("day").eq(noon),
+      val(noon).eq(col("day")),
+    ]) {
+      expect(day(select(Holiday).where(where))).toEqual([true]);
+    }
+    expect(day(select(Holiday).where(val(noon).gt(col("day"))))).toEqual([false]);
+    expect(day(select(Holiday).where({ day: { between: [DAY, noon] } }))).toEqual([
+      true,
+      false,
+    ]);
   });
 
   it("store the day of a date with a time of day", () => {

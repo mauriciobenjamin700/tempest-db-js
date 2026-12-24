@@ -95,8 +95,8 @@ const ALWAYS_FALSE = "1 = 0";
 interface LeftSide {
   /** Render the left side, binding whatever it carries. */
   render(): string;
-  /** Convert an operand into what the left side holds. */
-  encode(value: unknown): unknown;
+  /** Convert an operand of an operator into what the left side holds. */
+  encode(value: unknown, operator: string): unknown;
   /** How to name it in an error. */
   readonly subject: string;
 }
@@ -134,21 +134,17 @@ function numberType(nodes: readonly ExprNode[]): CastType | undefined {
   return wide ? "bigint" : "integer";
 }
 
-/** The property a node refers to, when it is a plain column reference. */
-function columnOf(node: ExprNode): string | undefined {
-  return node.kind === "column" ? node.name : undefined;
-}
-
 /**
  * Convert an operand into what the left side of its comparison holds.
  *
  * @param left The left-hand side.
+ * @param op The operator name.
  * @param operand The operand as written.
  * @returns The value to bind.
  * @throws Error When it is not something a column can be compared with.
  */
-function storedOperand(left: LeftSide, operand: unknown): unknown {
-  const stored = operand === undefined ? undefined : left.encode(operand);
+function storedOperand(left: LeftSide, op: string, operand: unknown): unknown {
+  const stored = operand === undefined ? undefined : left.encode(operand, op);
   assertOperand(left.subject, stored);
   return stored;
 }
@@ -179,10 +175,10 @@ function havingScope(
   return {
     ...scope,
     id: (ref) => aliases.get(ref)?.() ?? scope.id(ref),
-    encode: (ref, value) => {
-      if (!aliases.has(ref)) return scope.encode(ref, value);
+    encode: (ref, value, operator) => {
+      if (!aliases.has(ref)) return scope.encode(ref, value, operator);
       const column = columns.get(ref);
-      return column === undefined ? value : scope.encode(column, value);
+      return column === undefined ? value : scope.encode(column, value, operator);
     },
   };
 }
@@ -1306,7 +1302,7 @@ export abstract class BaseDialect {
         for (const [key, value] of Object.entries(node.fields)) {
           const left: LeftSide = {
             render: () => scope.id(key),
-            encode: (operand) => scope.encode(key, operand),
+            encode: (operand, op) => scope.encode(key, operand, op),
             subject: JSON.stringify(key),
           };
           const operators = isOperatorObject(value) ? value : { eq: value };
@@ -1337,15 +1333,39 @@ export abstract class BaseDialect {
       case "compare": {
         const { left, right } = node;
         const side: LeftSide = {
-          render: () => this.renderExpr(left, params, scope, columnOf(right)),
-          encode: (operand) =>
-            left.kind === "column" ? scope.encode(left.name, operand) : operand,
+          render: () => this.renderCompared(left, node.op, right, params, scope),
+          encode: (operand, op) =>
+            left.kind === "column" ? scope.encode(left.name, operand, op) : operand,
           subject: left.kind === "column" ? JSON.stringify(left.name) : "An expression",
         };
         const operand = right.kind === "value" ? right.value : expressionFromNode(right);
         return this.compileOperator(side, node.op, operand, params, scope);
       }
     }
+  }
+
+  /**
+   * Render the left side of a comparison.
+   *
+   * @param left The left side.
+   * @param op The operator.
+   * @param right The right side. When it is a column and the left one a bare value,
+   *   the value is converted like an operand of that column.
+   * @param params The parameter collector.
+   * @param scope Resolves the columns they mention.
+   * @returns The SQL text.
+   */
+  private renderCompared(
+    left: ExprNode,
+    op: string,
+    right: ExprNode,
+    params: Params,
+    scope: ColumnScope,
+  ): string {
+    if (left.kind !== "value" || right.kind !== "column" || isRendered(left.value)) {
+      return this.renderExpr(left, params, scope);
+    }
+    return this.bindOperand(scope.encode(right.name, left.value, op), params, scope);
   }
 
   /**
@@ -1452,27 +1472,14 @@ export abstract class BaseDialect {
    * @param node The expression AST.
    * @param params The parameter collector.
    * @param scope Resolves the columns the expression mentions.
-   * @param comparedWith The column a bare value is compared with, whose codec
-   *   converts it.
    * @returns The SQL text of the expression.
    */
-  private renderExpr(
-    node: ExprNode,
-    params: Params,
-    scope: ColumnScope,
-    comparedWith?: string,
-  ): string {
+  private renderExpr(node: ExprNode, params: Params, scope: ColumnScope): string {
     switch (node.kind) {
       case "column":
         return scope.id(node.name);
-      case "value": {
-        const { value } = node;
-        const encoded =
-          comparedWith === undefined || value === undefined || isRendered(value)
-            ? value
-            : scope.encode(comparedWith, value);
-        return this.renderValue(encoded, params, scope);
-      }
+      case "value":
+        return this.renderValue(node.value, params, scope);
       case "fn": {
         const args = node.args.map((a) => this.renderExpr(a, params, scope)).join(", ");
         return `${node.name}(${args})`;
@@ -1679,8 +1686,8 @@ export abstract class BaseDialect {
       case "between": {
         const [lo, hi] = this.operandList(left, op, operand);
         const id = left.render();
-        const from = this.renderOperand(left, lo, params, scope);
-        return `${id} BETWEEN ${from} AND ${this.renderOperand(left, hi, params, scope)}`;
+        const from = this.renderOperand(left, op, lo, params, scope);
+        return `${id} BETWEEN ${from} AND ${this.renderOperand(left, op, hi, params, scope)}`;
       }
       case "isNull":
         assertOperand(left.subject, operand);
@@ -1693,10 +1700,10 @@ export abstract class BaseDialect {
         }
         return this.ilikeEscaped(
           left.render(),
-          params.bind(`%${escapeLike(String(storedOperand(left, operand)))}%`),
+          params.bind(`%${escapeLike(String(storedOperand(left, op, operand)))}%`),
         );
     }
-    const value = isRendered(operand) ? operand : storedOperand(left, operand);
+    const value = isRendered(operand) ? operand : storedOperand(left, op, operand);
     const right = (): string => this.bindOperand(value, params, scope);
     switch (op) {
       case "eq":
@@ -1735,11 +1742,12 @@ export abstract class BaseDialect {
   /** Render an operand: a fragment inline, a value converted for the left side. */
   private renderOperand(
     left: LeftSide,
+    op: string,
     operand: unknown,
     params: Params,
     scope: ColumnScope,
   ): string {
-    const value = isSqlExpression(operand) ? operand : storedOperand(left, operand);
+    const value = isSqlExpression(operand) ? operand : storedOperand(left, op, operand);
     return this.bindOperand(value, params, scope);
   }
 
@@ -1809,10 +1817,13 @@ export abstract class BaseDialect {
       this.checkSubquery(operand.node);
       return `${left.render()} ${keyword} (${this.compileSelect(operand.node, params, scope.sources)})`;
     }
-    const values = this.operandList(left, negate ? "notIn" : "in", operand);
+    const op = negate ? "notIn" : "in";
+    const values = this.operandList(left, op, operand);
     if (values.length === 0) return negate ? ALWAYS_TRUE : ALWAYS_FALSE;
     const id = left.render();
-    const list = values.map((v) => this.renderOperand(left, v, params, scope)).join(", ");
+    const list = values
+      .map((value) => this.renderOperand(left, op, value, params, scope))
+      .join(", ");
     return `${id} ${keyword} (${list})`;
   }
 }

@@ -35,8 +35,13 @@ export interface ColumnScope {
    * No column stores a bare object, so one left here is a misspelled operator. Bound,
    * it would match no row — or, beside another filter, let a `DELETE` through with a
    * condition nobody wrote.
+   *
+   * @param ref The reference.
+   * @param value The value as written.
+   * @param operator The operator between them, which decides what a moment compared
+   *   with a day stands for.
    */
-  encode(ref: string, value: unknown): unknown;
+  encode(ref: string, value: unknown, operator: string): unknown;
   /** The names of the columns a bare reference points at. */
   readonly names: NameMap | undefined;
   /** Every table in reach, for the subqueries written inside this clause. */
@@ -102,13 +107,13 @@ export function columnScope(
       const [table, prop] = parts;
       return `${quote(table)}.${quote(sources.get(table)?.names?.[prop] ?? prop)}`;
     },
-    encode(ref: string, value: unknown): unknown {
+    encode(ref: string, value: unknown, operator: string): unknown {
       let codec = own.codecs?.[ref];
       if (!codec) {
         const parts = splitRef(ref);
         if (parts) codec = sources.get(parts[0])?.codecs?.[parts[1]];
       }
-      const stored = codec ? toComparable(codec.toDb(value)) : value;
+      const stored = codec ? toComparable(codec.toDb(value), operator) : value;
       if (isPlainObject(stored)) {
         throw new Error(
           `${JSON.stringify(ref)} is compared with an object that is neither a value of the column nor an operator object: { ${Object.keys(stored).join(", ")} }.`,
