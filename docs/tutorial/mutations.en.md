@@ -32,6 +32,23 @@ insert(User).values([
 ]);
 ```
 
+### `undefined` is a column left out
+
+A key whose value is `undefined` counts as **not given**, in `values()`, in `set()` and in
+the patch of an [upsert](../recipes/upsert.md). That is what lets an optional field of a
+request go straight in:
+
+```ts
+insert(User).values({ name: input.name, age: input.age, role: input.role });
+// input.role is undefined → the column is not named, and takes its default
+
+update(User).set({ name: input.name, nickname: input.nickname }).where({ id });
+// input.nickname is undefined → the stored nickname stays
+```
+
+To write `NULL`, say `null`. A row with nothing given inserts a row of defaults
+(`INSERT ... DEFAULT VALUES`); a `set()` with nothing given throws.
+
 ### `.returning()` — get back what was inserted
 
 Without `returning`, the execution result is the **number of affected
@@ -149,6 +166,19 @@ await session
 The rows **never pass through the Node process**. Archiving a million orders is one
 statement, not a million round trips.
 
+Columns are paired **by name**, whatever order the query projects them in, and the query
+has to project exactly the target columns. To fill a column from one with another name, or
+from an expression, use `.compute()`:
+
+```ts
+insert(ArchivedOrder).fromSelect(
+  ["id", "total", "archivedAt"],
+  select(Order, ["id"]).compute({ total: col("amount"), archivedAt: val(new Date()) }),
+);
+```
+
+It takes `.onConflictDoNothing()` and `.onConflictDoUpdate()` like any insert.
+
 ### `UPDATE ... FROM`
 
 ```ts
@@ -160,6 +190,9 @@ update(Order)
 
 1. `set()` now takes a **column reference**, not only a value or `sql.raw`.
 2. The join condition goes in `where`, where SQL wants it.
+
+A bare name (`customerId`) is always a column of the table being written, even when the
+other table has one with the same name; `.returning()` gives back that table's row only.
 
 ### `DELETE ... USING`
 

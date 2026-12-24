@@ -32,6 +32,7 @@ import { renderExcluded, renderPortableToken } from "./expressions.js";
 import { type NameMap, type SqlExpression, isSqlExpression } from "./index.js";
 import type { JoinNode } from "./join.js";
 import type { DeleteNode, ExtraSource, InsertNode, UpdateNode } from "./mutations.js";
+import type { RowQuery } from "./projection.js";
 import {
   type AggregateTerm,
   type LockClause,
@@ -668,11 +669,7 @@ export abstract class BaseDialect {
     const scope = this.scope(node, withSource(outer, node.alias ?? node.table, node));
     const withClause = this.compileWith(node.with, params);
     const aliases = this.aliasedExpressions(node, params, scope);
-    const plain = node.aggregates.length > 0 ? node.groupBy : node.columns;
-    const cols = [
-      ...(plain === "*" ? ["*"] : plain.map((c) => scope.id(c))),
-      ...[...aliases].map(([alias, render]) => `${render()} AS ${this.quoteId(alias)}`),
-    ].join(", ");
+    const cols = this.compileProjection(node, scope, aliases);
     const from = node.alias
       ? `${this.quoteId(node.table)} AS ${this.quoteId(node.alias)}`
       : this.quoteId(node.table);
@@ -720,6 +717,34 @@ export abstract class BaseDialect {
   }
 
   /**
+   * Render what a SELECT projects.
+   *
+   * Each entry is rendered in the order it is written, so the parameters an
+   * expression binds sit where the text has them.
+   *
+   * @param node The select AST.
+   * @param scope Resolves the columns.
+   * @param aliases The aggregates and computed expressions.
+   * @returns The comma-separated list.
+   */
+  private compileProjection(
+    node: SelectNode,
+    scope: ColumnScope,
+    aliases: AliasedExpressions,
+  ): string {
+    const aliased = (alias: string): string =>
+      `${aliases.get(alias)?.()} AS ${this.quoteId(alias)}`;
+    if (node.projection) {
+      return node.projection
+        .map((key) => (aliases.has(key) ? aliased(key) : scope.id(key)))
+        .join(", ");
+    }
+    const plain = node.aggregates.length > 0 ? node.groupBy : node.columns;
+    const columns = plain === "*" ? ["*"] : plain.map((column) => scope.id(column));
+    return [...columns, ...[...aliases.keys()].map(aliased)].join(", ");
+  }
+
+  /**
    * The aliases a SELECT adds to its columns, each with a way to render it.
    *
    * @param node The select AST.
@@ -751,21 +776,19 @@ export abstract class BaseDialect {
    * SQL order, so placeholder positions stay correct.
    */
   private compileInsert(node: InsertNode, params: Params): string {
-    if (node.fromSelect) {
-      const target = node.fromSelect.columns
-        .map((c) => this.columnId(c, node.names))
-        .join(", ");
-      const source = node.fromSelect.select as SelectNode | JoinNode | SetNode;
-      const query =
-        source.kind === "join_select"
-          ? this.compileJoin(source, params)
-          : source.kind === "set_op"
-            ? this.compileSetOp(source, params)
-            : this.compileSelect(source, params);
-      const returning = this.compileReturning(node.returning, node.names);
-      return `INSERT INTO ${this.quoteId(node.table)} (${target}) ${query}${returning}`;
+    if (node.fromSelect) return this.compileInsertSelect(node, node.fromSelect, params);
+    if (node.values.length === 0) {
+      throw new Error(
+        `INSERT into "${node.table}" has no row: values() needs at least one.`,
+      );
     }
     const columns = insertColumns(node.values);
+    if (columns.length === 0) {
+      const rows = this.defaultRows(node);
+      const conflict = this.compileConflict(node, params);
+      const returning = this.compileReturning(node.returning, node.names);
+      return `INSERT INTO ${this.quoteId(node.table)} ${rows}${conflict}${returning}`;
+    }
     const conflict = node.onConflict;
     const cacheable =
       conflict?.targetWhere === undefined &&
@@ -786,6 +809,59 @@ export abstract class BaseDialect {
       params.bind((conflict?.update as Record<string, unknown>)[c]);
     }
     return this.insertTemplate(node, columns, conflictCols, params);
+  }
+
+  /**
+   * Compile an `INSERT ... SELECT`.
+   *
+   * @param node The insert node.
+   * @param source The target columns and the query that fills them.
+   * @param params The parameter collector.
+   * @returns The SQL text.
+   */
+  private compileInsertSelect(
+    node: InsertNode,
+    source: NonNullable<InsertNode["fromSelect"]>,
+    params: Params,
+  ): string {
+    const target = source.columns.map((c) => this.columnId(c, node.names)).join(", ");
+    const query = source.select as RowQuery;
+    const rows =
+      query.kind === "join_select"
+        ? this.compileJoin(query, params)
+        : query.kind === "set_op"
+          ? this.compileSetOp(query, params)
+          : this.compileSelect(query, params);
+    const written = node.onConflict ? this.rowsWithConflict(rows) : rows;
+    const conflict = this.compileConflict(node, params);
+    const returning = this.compileReturning(node.returning, node.names);
+    return `INSERT INTO ${this.quoteId(node.table)} (${target}) ${written}${conflict}${returning}`;
+  }
+
+  /**
+   * Shape the query of an `INSERT ... SELECT` that an `ON CONFLICT` follows.
+   *
+   * @param query The rendered query.
+   * @returns The query as this dialect can parse it there.
+   */
+  protected rowsWithConflict(query: string): string {
+    return query;
+  }
+
+  /**
+   * Render the rows of an insert that names no column: every value is a default.
+   *
+   * @param node The insert node.
+   * @returns What follows the table name.
+   * @throws Error When there is more than one row, which has no standard form.
+   */
+  protected defaultRows(node: InsertNode): string {
+    if (node.values.length > 1) {
+      throw new Error(
+        `INSERT into "${node.table}" got ${node.values.length} rows with no column. A row of defaults can only be inserted one at a time.`,
+      );
+    }
+    return "DEFAULT VALUES";
   }
 
   /**
@@ -813,29 +889,28 @@ export abstract class BaseDialect {
         return `(${cells.join(", ")})`;
       })
       .join(", ");
-    let sql = `INSERT INTO ${this.quoteId(node.table)} (${colSql}) VALUES ${rowsSql}`;
-    if (node.onConflict) {
-      const update = node.onConflict.update;
-      const conflictCols = update === "nothing" ? [] : Object.keys(update);
-      const conflictScope = this.conflictScope(node);
-      let cursor = 0;
-      sql += this.renderConflict(
-        node.onConflict,
-        conflictCols,
-        () => {
-          const key = conflictCols[cursor++] as string;
-          return this.renderValue(
-            (update as Record<string, unknown>)[key],
-            params,
-            conflictScope,
-          );
-        },
-        params,
-        conflictScope,
-      );
-    }
-    sql += this.compileReturning(node.returning, names);
-    return sql;
+    const conflict = this.compileConflict(node, params);
+    const returning = this.compileReturning(node.returning, names);
+    return `INSERT INTO ${this.quoteId(node.table)} (${colSql}) VALUES ${rowsSql}${conflict}${returning}`;
+  }
+
+  /**
+   * Compile the conflict clause of an INSERT, binding what it carries.
+   *
+   * @param node The insert node.
+   * @param params The parameter collector.
+   * @returns The clause with a leading space, or an empty string.
+   */
+  private compileConflict(node: InsertNode, params: Params): string {
+    if (!node.onConflict) return "";
+    const { update } = node.onConflict;
+    const patch = update === "nothing" ? {} : update;
+    const columns = Object.keys(patch);
+    const scope = this.conflictScope(node);
+    let cursor = 0;
+    const nextValue = (): string =>
+      this.renderValue(patch[columns[cursor++] as string], params, scope);
+    return this.renderConflict(node.onConflict, columns, nextValue, params, scope);
   }
 
   /**
@@ -946,7 +1021,13 @@ export abstract class BaseDialect {
 
   private compileUpdate(node: UpdateNode, params: Params): string {
     const scope = this.writeScope(node, node.from);
-    const sets = Object.entries(node.set)
+    const assignments = Object.entries(node.set);
+    if (assignments.length === 0) {
+      throw new Error(
+        `UPDATE on "${node.table}" has nothing to set: set() was not given a value for any column.`,
+      );
+    }
+    const sets = assignments
       .map(
         ([col, value]) =>
           `${this.columnId(col, node.names)} = ${this.renderValue(value, params, scope)}`,
@@ -957,7 +1038,11 @@ export abstract class BaseDialect {
     const where = this.compileCondition(node.where, params, scope);
     assertRestricted("UPDATE", node, where);
     if (where) sql += ` WHERE ${where}`;
-    sql += this.compileReturning(node.returning, node.names);
+    sql += this.compileReturning(
+      node.returning,
+      node.names,
+      this.qualifier(node.from, node),
+    );
     return sql;
   }
 
@@ -978,8 +1063,15 @@ export abstract class BaseDialect {
   ): ColumnScope {
     let sources = withSource(NO_SOURCES, node.table, node);
     for (const source of extra ?? []) sources = withSource(sources, source.alias, source);
-    const qualifier = extra?.length ? `${this.quoteId(node.table)}.` : "";
-    return this.scope(node, sources, qualifier);
+    return this.scope(node, sources, this.qualifier(extra, node));
+  }
+
+  /** The prefix a bare column of a write needs, when a second table is in reach. */
+  private qualifier(
+    extra: readonly ExtraSource[] | undefined,
+    node: UpdateNode | DeleteNode,
+  ): string {
+    return extra?.length ? `${this.quoteId(node.table)}.` : "";
   }
 
   private compileDelete(node: DeleteNode, params: Params): string {
@@ -989,7 +1081,11 @@ export abstract class BaseDialect {
     const where = this.compileCondition(node.where, params, scope);
     assertRestricted("DELETE", node, where);
     if (where) sql += ` WHERE ${where}`;
-    sql += this.compileReturning(node.returning, node.names);
+    sql += this.compileReturning(
+      node.returning,
+      node.names,
+      this.qualifier(node.using, node),
+    );
     return sql;
   }
 
@@ -1048,13 +1144,27 @@ export abstract class BaseDialect {
     return ` ${keyword} ${list}`;
   }
 
+  /**
+   * Render the `RETURNING` clause.
+   *
+   * With a second table in the statement, PostgreSQL's `*` returns the columns of
+   * both, and one that shares a name with a column of the written table replaces it
+   * in the row the driver builds. The prefix keeps the clause to the table being
+   * written.
+   *
+   * @param returning The columns, `"*"`, or `null` for none.
+   * @param names The node's property → column map, if any.
+   * @param prefix The quoted table and a dot, when another table is in reach.
+   * @returns The clause with a leading space, or an empty string.
+   */
   protected compileReturning(
     returning: readonly string[] | "*" | null,
     names?: NameMap | undefined,
+    prefix = "",
   ): string {
     if (returning === null) return "";
-    if (returning === "*") return " RETURNING *";
-    return ` RETURNING ${returning.map((c) => this.columnId(c, names)).join(", ")}`;
+    if (returning === "*") return ` RETURNING ${prefix}*`;
+    return ` RETURNING ${returning.map((c) => `${prefix}${this.columnId(c, names)}`).join(", ")}`;
   }
 
   /**
@@ -1586,6 +1696,35 @@ export class SqliteDialect extends BaseDialect {
   }
 
   /**
+   * SQLite returns the columns of the written table only, and does not parse
+   * `RETURNING "t".*`, so the names stay bare.
+   */
+  protected override compileReturning(
+    returning: readonly string[] | "*" | null,
+    names?: NameMap | undefined,
+  ): string {
+    return super.compileReturning(returning, names);
+  }
+
+  /**
+   * SQLite reads the `ON` of an `ON CONFLICT` right after a table name as the start
+   * of a join condition; a `WHERE` in between settles it.
+   */
+  protected override rowsWithConflict(query: string): string {
+    return `SELECT * FROM (${query}) WHERE TRUE`;
+  }
+
+  /** SQLite has no conflict clause after `DEFAULT VALUES`. */
+  protected override defaultRows(node: InsertNode): string {
+    if (node.onConflict) {
+      throw new Error(
+        `SQLite takes no ON CONFLICT after DEFAULT VALUES: give at least one column a value in the insert into "${node.table}".`,
+      );
+    }
+    return super.defaultRows(node);
+  }
+
+  /**
    * SQLite has no text-search engine, so the prebuilt substring fallback is
    * compiled instead. The rows are right; the ranking is what is missing.
    */
@@ -1697,6 +1836,11 @@ const mysqlQuotedIds = new Map<string, string>();
  */
 export class MysqlDialect extends BaseDialect {
   readonly name = "mysql" as const;
+
+  /** MySQL spells a row of defaults as an empty list, and takes several. */
+  protected override defaultRows(node: InsertNode): string {
+    return `() VALUES ${node.values.map(() => "()").join(", ")}`;
+  }
 
   /** MySQL has no `FILTER` clause. */
   protected override aggregateFilter(): string {

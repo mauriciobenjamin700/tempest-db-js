@@ -117,6 +117,11 @@ export interface SelectNode {
     | undefined;
   /** `WITH` entries this statement carries, in order. */
   readonly with?: readonly import("./cte.js").CteNode[] | undefined;
+  /**
+   * The keys to project and their order, when another statement pairs the columns by
+   * position or takes only one of them. Absent, every column and alias is projected.
+   */
+  readonly projection?: readonly string[] | undefined;
   /** Extra projected expressions, by result alias (window functions, CASE, …). */
   readonly computed?: Readonly<Record<string, ExprNode>> | undefined;
   readonly limit: number | undefined;

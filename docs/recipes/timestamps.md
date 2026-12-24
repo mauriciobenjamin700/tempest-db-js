@@ -11,7 +11,8 @@ no SQLite, `now()` no PostgreSQL).
 ## A teoria em uma frase
 
 - `.default(sql.now())` → o valor é preenchido **no INSERT** se você não passar nada.
-- `.onUpdate(sql.now())` → o valor é **reaplicado a cada UPDATE**, automaticamente.
+- `.onUpdate(sql.now())` → o valor é **reaplicado a cada UPDATE**, automaticamente —
+  inclusive no `DO UPDATE` de um [upsert](upsert.md).
 
 É o mesmo modelo do `server_default` + `onupdate` do SQLAlchemy.
 

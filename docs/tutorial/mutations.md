@@ -32,6 +32,23 @@ insert(User).values([
 ]);
 ```
 
+### `undefined` é uma coluna que ficou de fora
+
+Uma chave com valor `undefined` conta como **não informada**, em `values()`, em `set()` e
+no patch de um [upsert](../recipes/upsert.md). É o que permite passar direto um campo
+opcional do request:
+
+```ts
+insert(User).values({ name: input.name, age: input.age, role: input.role });
+// input.role é undefined → a coluna não é citada, e recebe o default dela
+
+update(User).set({ name: input.name, nickname: input.nickname }).where({ id });
+// input.nickname é undefined → o nickname guardado continua lá
+```
+
+Pra gravar `NULL`, diga `null`. Uma linha sem nada informado insere uma linha de defaults
+(`INSERT ... DEFAULT VALUES`); um `set()` sem nada informado lança.
+
 ### `.returning()` — recuperar o que foi inserido
 
 Sem `returning`, o resultado da execução é o **número de linhas afetadas**. Com
@@ -148,6 +165,19 @@ await session
 As linhas **não passam pelo processo Node**. Arquivar um milhão de pedidos vira um
 statement, não um milhão de idas e voltas.
 
+As colunas são pareadas **por nome**, seja qual for a ordem em que a query as projeta, e a
+query precisa projetar exatamente as colunas de destino. Pra preencher uma coluna a partir
+de outra com nome diferente, ou de uma expressão, use `.compute()`:
+
+```ts
+insert(ArchivedOrder).fromSelect(
+  ["id", "total", "archivedAt"],
+  select(Order, ["id"]).compute({ total: col("amount"), archivedAt: val(new Date()) }),
+);
+```
+
+Aceita `.onConflictDoNothing()` e `.onConflictDoUpdate()` como qualquer insert.
+
 ### `UPDATE ... FROM`
 
 ```ts
@@ -159,6 +189,9 @@ update(Order)
 
 1. O `set()` passou a aceitar **referência de coluna**, não só valor e `sql.raw`.
 2. A condição de junção vai no `where`, que é onde o SQL a quer.
+
+Um nome solto (`customerId`) é sempre coluna da tabela que está sendo escrita, mesmo quando
+a outra tem uma de mesmo nome; o `.returning()` devolve só a linha dessa tabela.
 
 ### `DELETE ... USING`
 

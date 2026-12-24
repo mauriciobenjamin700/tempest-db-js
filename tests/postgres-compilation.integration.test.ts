@@ -55,7 +55,16 @@ class Entry extends Model {
   createdAt = column.timestamp().notNull();
 }
 
-const MODELS = [Account, Entry];
+class Defaults extends Model {
+  static override tablename = "compile_defaults";
+  static override naming = "snake_case" as const;
+  id = column.integer().primaryKey().identity();
+  label = column.text().notNull().default("none");
+  amount = money();
+  touchedAt = column.timestamp().onUpdate(sql.now());
+}
+
+const MODELS = [Account, Entry, Defaults];
 
 describe.skipIf(!url)("PostgreSQL — SQL compilation", () => {
   let engine: AsyncEngine;
@@ -196,6 +205,65 @@ describe.skipIf(!url)("PostgreSQL — SQL compilation", () => {
         )
         .rowsAffected();
       expect(removed).toBe(2);
+    });
+  });
+
+  describe("writes", () => {
+    it("returns the written row, not the one of the second table", async () => {
+      const query = update(Entry)
+        .set({ entryAmount: cents(1) })
+        .from(Account, "acc")
+        .where({ accountId: col("acc.id") as never, id: 3 });
+      expect(await session.execute(query.returning()).all()).toEqual([
+        { id: 3, accountId: 2, entryAmount: cents(1), createdAt: new Date(3000) },
+      ]);
+      expect(await session.execute(query.returning(["id"])).all()).toEqual([{ id: 3 }]);
+    });
+
+    it("converts and refreshes in the patch of an upsert", async () => {
+      const query = insert(Defaults)
+        .values({ id: 1, amount: cents(1) })
+        .onConflictDoUpdate(["id"], { amount: cents(2), label: undefined as never });
+      await session.execute(query).rowsAffected();
+      await session.execute(query).rowsAffected();
+      const row = await session.execute(select(Defaults)).one();
+      expect(row).toMatchObject({ id: 1, amount: cents(2), label: "none" });
+      expect(row.touchedAt).toBeInstanceOf(Date);
+    });
+
+    it("inserts a row of defaults", async () => {
+      const row = await session
+        .execute(
+          insert(Defaults)
+            .values({ id: undefined as never })
+            .returning(),
+        )
+        .one();
+      expect(row).toMatchObject({ label: "none", amount: null, touchedAt: null });
+    });
+
+    it("copies by column name, resolving a conflict", async () => {
+      const copy = insert(Entry).fromSelect(
+        ["createdAt", "entryAmount", "accountId", "id"],
+        select(Entry),
+      );
+      expect(await session.execute(copy.onConflictDoNothing(["id"])).rowsAffected()).toBe(
+        0,
+      );
+      const rewritten = await session
+        .execute(
+          copy
+            .onConflictDoUpdate(
+              ["id"],
+              { accountId: sql.excluded("accountId") },
+              { updateWhere: { id: 3 } },
+            )
+            .returning(),
+        )
+        .all();
+      expect(rewritten).toEqual([
+        { id: 3, accountId: 2, entryAmount: cents(9), createdAt: new Date(3000) },
+      ]);
     });
   });
 });

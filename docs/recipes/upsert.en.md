@@ -41,6 +41,12 @@ session.execute(
 The first argument is the conflicting column(s) (a unique/PK constraint). The
 second is what to overwrite on conflict.
 
+The patch is a write like `update().set()`: a [custom type](custom-types.md) is converted,
+a column with [`.onUpdate(...)`](timestamps.md) that the patch does not name takes that
+value — an upsert that hits a stored row refreshes its `updatedAt` — and a key whose value
+is `undefined` is left out. A patch with no column throws; `onConflictDoNothing` is the one
+that keeps the row.
+
 !!! tip "Combine with RETURNING"
 
     `.returning()` works alongside — grab the final row (inserted or updated):

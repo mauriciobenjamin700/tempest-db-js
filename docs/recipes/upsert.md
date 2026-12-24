@@ -41,6 +41,12 @@ session.execute(
 O primeiro argumento é a(s) coluna(s) do conflito (uma constraint única/PK). O
 segundo é o que sobrescrever quando há conflito.
 
+O patch é uma escrita como a do `update().set()`: um [tipo próprio](custom-types.md) é
+convertido, uma coluna com [`.onUpdate(...)`](timestamps.md) que o patch não cita recebe
+aquele valor — o upsert que acerta uma linha guardada renova o `updatedAt` dela — e uma
+chave com valor `undefined` fica de fora. Patch sem nenhuma coluna lança; quem mantém a
+linha é o `onConflictDoNothing`.
+
 !!! tip "Combine com RETURNING"
 
     `.returning()` funciona junto — pegue a linha final (inserida ou atualizada):

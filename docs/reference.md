@@ -417,7 +417,7 @@ Banco identificado pela URL; execução **async por padrão**, sync opcional pra
 | `aliased(Model, alias)` | Lê o mesmo model sob outro nome (`FROM t AS a`) — self-join e subquery correlacionada na mesma tabela. |
 | `exists(sub)` / `notExists(sub)` | `EXISTS (...)` correlacionado; `col("tabela.coluna")` referencia a query externa. |
 | `scalar(sub)` | Subquery de **uma** coluna como valor; exige `.asSubquery(col)`. |
-| `insert(M).fromSelect(cols, query)` | `INSERT ... SELECT` — as linhas não passam pelo processo. |
+| `insert(M).fromSelect(cols, query)` | `INSERT ... SELECT` — as linhas não passam pelo processo. Colunas pareadas por nome. |
 | `update(M).from(Other, alias)` / `del(M).using(Other, alias)` | Escrita que lê outra tabela; erro explícito onde o dialeto não tem. |
 | `caseWhen(branches, else?)` / `cast(expr, tipo)` | `CASE WHEN ... END` e `CAST(x AS tipo)`; o tipo é portátil e mapeado por dialeto. |
 | `sum/avg/min/max(coluna \| expressão)` | Agregação sobre expressão — é o que dá `SUM(CASE WHEN ...)`. `min`/`max` de coluna têm o tipo dela. |

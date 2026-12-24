@@ -32,6 +32,7 @@ import {
   defaultAsWriteValue,
   isSqlExpression,
 } from "./index.js";
+import { type RowQuery, type RowSource, alignProjection } from "./projection.js";
 import type { WhereInput } from "./query.js";
 import { ValidationError } from "./serialize.js";
 
@@ -178,6 +179,37 @@ function assertConsistentRows(
   ]);
 }
 
+/**
+ * Drop the keys whose value is `undefined`.
+ *
+ * `{ name: input.name }` with no name given is a column left out, the way
+ * `JSON.stringify` and every optional property read it. Kept, the key would bind
+ * `NULL`: over a default on insert, over the stored value on update.
+ *
+ * @param values The row or patch as the caller wrote it.
+ * @returns The keys that carry a value.
+ */
+function givenValues(values: object): Record<string, unknown> {
+  const entries = Object.entries(values);
+  return Object.fromEntries(entries.filter(([, value]) => value !== undefined));
+}
+
+/**
+ * Refuse to write through an alias.
+ *
+ * @param model The model a write was asked for.
+ * @returns The same model.
+ * @throws Error When it is an alias: the statement would name a table that does not
+ *   exist.
+ */
+function writable<C extends ModelClass>(model: C): C {
+  const base = aliasOf(model);
+  if (!base) return model;
+  throw new Error(
+    `"${model.tablename}" is an alias of "${base.tablename}", which is a way to read the table. Write to the model itself.`,
+  );
+}
+
 /** A short description of a rejected value, for the validation message. */
 function describeValue(value: unknown): string {
   if (typeof value === "function") return "a function";
@@ -269,6 +301,9 @@ export class InsertBuilder<Full, Ins, Ret = number> {
   /**
    * Provide one row or many rows to insert, typed by the insert shape.
    *
+   * A key whose value is `undefined` counts as not given, so the column takes its
+   * default. A row with no key at all inserts a row of defaults.
+   *
    * @param rows One row, or an array of rows.
    * @returns A builder carrying the rows.
    * @throws ValidationError When a value is not a column value the dialect can
@@ -278,17 +313,14 @@ export class InsertBuilder<Full, Ins, Ret = number> {
   values(
     rows: WriteValues<Ins> | readonly WriteValues<Ins>[],
   ): InsertBuilder<Full, Ins, Ret> {
-    const list = (Array.isArray(rows) ? rows : [rows]) as readonly Record<
-      string,
-      unknown
-    >[];
+    const list = (Array.isArray(rows) ? rows : [rows]) as readonly object[];
     // Encode before validating: a custom type's domain value (a Money object,
     // say) is not bindable until its codec has converted it, so validating first
     // would reject exactly the values the codec exists for.
-    const encoded = list.map((row) => encodeWriteValues(this.source, row));
+    const encoded = list.map((row) => encodeWriteValues(this.source, givenValues(row)));
     for (const row of encoded) assertWritableValues(this.source, row, "values");
     assertConsistentRows(this.source, encoded);
-    return this.with<Ret>({ values: encoded });
+    return this.with<Ret>({ values: encoded, fromSelect: undefined });
   }
 
   /**
@@ -325,6 +357,10 @@ export class InsertBuilder<Full, Ins, Ret = number> {
   /**
    * On a unique/PK conflict on `target`, overwrite the given columns (upsert).
    *
+   * The patch is a write like `update().set()`: custom types are converted, a column
+   * with `.onUpdate()` that the patch does not name takes that value, and a key whose
+   * value is `undefined` is left out.
+   *
    * @param target The conflicting column(s) — a unique or primary key.
    * @param set The columns to update with new values.
    * @param options `indexWhere` names the predicate of a partial unique index
@@ -332,17 +368,23 @@ export class InsertBuilder<Full, Ins, Ret = number> {
    *   rows are rewritten.
    * @returns A builder carrying the conflict clause.
    * @throws ValidationError When a `set` value cannot be bound.
+   * @throws Error When there is no column to overwrite.
    */
   onConflictDoUpdate(
     target: readonly (keyof Full & string)[],
     set: WritePatch<Full>,
     options?: OnConflictUpdateOptions<Full>,
   ): InsertBuilder<Full, Ins, Ret> {
-    assertWritableValues(this.source, set as Record<string, unknown>, "set");
+    const patch = patchValues(this.source, set);
+    if (Object.keys(patch).length === 0) {
+      throw new Error(
+        `onConflictDoUpdate() on "${this.source.tablename}" has no column to overwrite. Use onConflictDoNothing() to keep the stored row.`,
+      );
+    }
     return this.with<Ret>({
       onConflict: {
         target,
-        update: set as Record<string, unknown>,
+        update: patch,
         targetWhere: options?.indexWhere
           ? toCondNode(options.indexWhere as never)
           : undefined,
@@ -359,10 +401,13 @@ export class InsertBuilder<Full, Ins, Ret = number> {
    * The rows never leave the database, which is the point: archiving or copying a
    * million rows should not become a million round trips through this process.
    *
-   * @param columns The target columns, in the order the query projects them.
-   * @param query The query producing the rows.
+   * Columns are paired by **name**: whatever order the query projects them in, each
+   * value lands on the column of the same name. Use `.compute()` to rename one.
+   *
+   * @param columns The target columns.
+   * @param query The query producing the rows, projecting exactly those columns.
    * @returns A builder ready to execute.
-   * @throws Error When no target column is given.
+   * @throws Error When no target column is given, or the query projects others.
    *
    * @example
    * ```ts
@@ -379,9 +424,12 @@ export class InsertBuilder<Full, Ins, Ret = number> {
     if (columns.length === 0) {
       throw new Error("fromSelect() needs at least one target column.");
     }
+    const { node, source } = query as RowSource;
+    const context = `fromSelect() into "${this.source.tablename}"`;
+    const rows = alignProjection(node as RowQuery, source, columns, context);
     return this.with<Ret>({
       values: [],
-      fromSelect: { columns: [...columns], select: query.node },
+      fromSelect: { columns: [...columns], select: rows },
     });
   }
 
@@ -403,7 +451,7 @@ export function insert<C extends ModelClass>(
   return new InsertBuilder(
     {
       kind: "insert",
-      table: model.tablename,
+      table: writable(model).tablename,
       values: [],
       returning: null,
       names: columnNamesOf(model) ?? undefined,
@@ -493,6 +541,25 @@ function withOnUpdateValues(
 }
 
 /**
+ * Turn a patch into what a `SET` clause writes.
+ *
+ * Shared by `update().set()` and `onConflictDoUpdate()`, which are the same write
+ * reached two ways. The `onUpdate` values go in **before** the conversion, because a
+ * literal one is a domain value like any other.
+ *
+ * @param model The model being written.
+ * @param patch The caller's patch.
+ * @returns The columns to write, in stored representation.
+ * @throws ValidationError When a value cannot be bound to its column.
+ */
+function patchValues(model: ModelClass, patch: object): Record<string, unknown> {
+  const complete = withOnUpdateValues(model, givenValues(patch));
+  const encoded = encodeWriteValues(model, complete);
+  assertWritableValues(model, encoded, "set");
+  return encoded;
+}
+
+/**
  * UPDATE builder.
  *
  * @typeParam Full     - the complete row type.
@@ -520,7 +587,7 @@ export class UpdateBuilder<Full, Guarded extends boolean, Ret = number> {
    *
    * A value is bound as a parameter unless it is a {@link sql} expression, which
    * is rendered inline instead — that is how a counter is written without a
-   * read-modify-write race.
+   * read-modify-write race. A key whose value is `undefined` is left out.
    *
    * @param values The column → value map.
    * @returns A builder carrying the assignments.
@@ -535,11 +602,7 @@ export class UpdateBuilder<Full, Guarded extends boolean, Ret = number> {
    * ```
    */
   set(values: WritePatch<Full>): UpdateBuilder<Full, Guarded, Ret> {
-    const encoded = encodeWriteValues(this.source, values as Record<string, unknown>);
-    assertWritableValues(this.source, encoded, "set");
-    return this.with<Guarded, Ret>({
-      set: withOnUpdateValues(this.source, encoded),
-    });
+    return this.with<Guarded, Ret>({ set: patchValues(this.source, values) });
   }
 
   /**
@@ -599,7 +662,7 @@ export function update<C extends ModelClass>(
   return new UpdateBuilder(
     {
       kind: "update",
-      table: model.tablename,
+      table: writable(model).tablename,
       set: {},
       where: undefined,
       guarded: false,
@@ -710,7 +773,7 @@ export function del<C extends ModelClass>(model: C): DeleteBuilder<InferModel<C>
   return new DeleteBuilder(
     {
       kind: "delete",
-      table: model.tablename,
+      table: writable(model).tablename,
       where: undefined,
       guarded: false,
       returning: null,

@@ -418,7 +418,7 @@ Database identified by URL; execution **async by default**, sync optional for SQ
 | `aliased(Model, alias)` | Reads the same model under another name (`FROM t AS a`) — self-joins and same-table correlated subqueries. |
 | `exists(sub)` / `notExists(sub)` | Correlated `EXISTS (...)`; `col("table.column")` references the outer query. |
 | `scalar(sub)` | A **one**-column subquery as a value; requires `.asSubquery(col)`. |
-| `insert(M).fromSelect(cols, query)` | `INSERT ... SELECT` — the rows never pass through the process. |
+| `insert(M).fromSelect(cols, query)` | `INSERT ... SELECT` — the rows never pass through the process. Columns are paired by name. |
 | `update(M).from(Other, alias)` / `del(M).using(Other, alias)` | Writes that read another table; explicit error where the dialect lacks it. |
 | `caseWhen(branches, else?)` / `cast(expr, type)` | `CASE WHEN ... END` and `CAST(x AS type)`; the type is portable and mapped per dialect. |
 | `sum/avg/min/max(column \| expression)` | Aggregation over an expression — what makes `SUM(CASE WHEN ...)` possible. `min`/`max` of a column have its type. |
