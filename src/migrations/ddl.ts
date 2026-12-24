@@ -180,6 +180,7 @@ export function renderDefault(
   }
   const value = def.value;
   if (value === null) return "NULL";
+  if (type?.kind === "json") return quoteLiteral(JSON.stringify(value));
   if (Array.isArray(value) && type?.kind === "array") {
     const elementType = renderColumnType(arrayElement(type.meta.element), dialect);
     const items = value.map((v) => renderDefault({ kind: "literal", value: v }, dialect));

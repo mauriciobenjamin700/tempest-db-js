@@ -209,6 +209,23 @@ describe("JSON columns", () => {
     expect(rows).toEqual([{ theData: "hello" }, { theData: "" }, { theData: { a: 1 } }]);
   });
 
+  it("writes a default as JSON in the DDL", async () => {
+    class Preset extends Model {
+      static override tablename = "presets";
+      id = column.integer().primaryKey();
+      name = column.json<unknown>().default("hello");
+      on = column.json<unknown>().default(true);
+      code = column.jsonb<unknown>().default("123");
+      list = column.json<unknown>().default([1, "a"]);
+    }
+    const ddl = (dialect: "sqlite" | "postgresql") =>
+      renderOperation({ kind: "create_table", table: reflectTable(Preset) }, dialect);
+    expect(ddl("postgresql")[0]).toContain(`"on" JSON DEFAULT 'true'`);
+    for (const stmt of ddl("sqlite")) await session.raw(stmt).all();
+    const row = await session.execute(insert(Preset).values({ id: 1 }).returning()).one();
+    expect(row).toEqual({ id: 1, name: "hello", on: true, code: "123", list: [1, "a"] });
+  });
+
   it("reads the same through the synchronous session", () => {
     const sync = createSyncEngine("sqlite://:memory:").session();
     sync.raw("CREATE TABLE docs (id INTEGER PRIMARY KEY, the_data TEXT, label TEXT)");
