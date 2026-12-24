@@ -445,19 +445,25 @@ export abstract class BaseDialect {
     if (!entries || entries.length === 0) return "";
     const recursive = entries.some((entry) => entry.recursive) ? "RECURSIVE " : "";
     const rendered = entries.map((entry) => {
-      const body =
-        entry.body.kind === "set_op"
-          ? this.compileSetOp(entry.body, params)
-          : this.compileSelect(entry.body, params);
       const hint =
         entry.materialized === null
           ? ""
           : entry.materialized
             ? " MATERIALIZED"
             : " NOT MATERIALIZED";
-      return `${this.quoteId(entry.name)} AS${hint} (${body})`;
+      const columns = entry.columns
+        ? ` (${entry.columns.map((name) => this.quoteId(name)).join(", ")})`
+        : "";
+      return `${this.quoteId(entry.name)}${columns} AS${hint} (${this.compileRows(entry.body, params)})`;
     });
     return `WITH ${recursive}${rendered.join(", ")} `;
+  }
+
+  /** Compile a query that yields rows, whichever builder it came from. */
+  private compileRows(node: RowQuery, params: Params): string {
+    if (node.kind === "join_select") return this.compileJoin(node, params);
+    if (node.kind === "set_op") return this.compileSetOp(node, params);
+    return this.compileSelect(node, params);
   }
 
   /**
@@ -494,9 +500,9 @@ export abstract class BaseDialect {
   /**
    * Compile a set operation.
    *
-   * A branch carrying its own `ORDER BY`/`LIMIT` is parenthesized: without the
-   * parentheses those clauses bind to the **combined** result, which is a
-   * different query and a classic source of silently wrong output.
+   * A branch carrying its own `ORDER BY`/`LIMIT`/`OFFSET` is set apart: otherwise
+   * those clauses bind to the **combined** result, which is a different query and a
+   * classic source of silently wrong output.
    *
    * @param node The set-operation node.
    * @param params The parameter collector.
@@ -504,30 +510,56 @@ export abstract class BaseDialect {
    */
   protected compileSetOp(node: SetNode, params: Params): string {
     const keyword = ` ${this.setOperator(node.op)} `;
+    const withClause = this.compileWith(node.with, params);
     const branches = node.branches.map((branch) => {
-      const sql =
-        branch.kind === "join_select"
-          ? this.compileJoin(branch, params)
-          : this.compileSelect(branch, params);
-      const scoped = branch.orderBy.length > 0 || branch.limit !== undefined;
-      return scoped ? `(${sql})` : sql;
+      const sql = this.compileRows(branch, params);
+      const scoped =
+        branch.orderBy.length > 0 ||
+        branch.limit !== undefined ||
+        branch.offset !== undefined;
+      return scoped ? this.scopedBranch(sql) : sql;
     });
-    let sql = branches.join(keyword);
+    let sql = `${withClause}${branches.join(keyword)}`;
     if (node.orderBy.length > 0) {
       const terms = node.orderBy
         .map((t) => {
           const id =
             typeof t.column === "string"
-              ? this.quoteId(t.column)
-              : this.renderExpr(t.column, params, this.scope({}, NO_SOURCES));
+              ? this.columnId(t.column, node.names)
+              : this.renderExpr(t.column, params, this.scope(node, NO_SOURCES));
           return `${id} ${t.direction === "desc" ? "DESC" : "ASC"}`;
         })
         .join(", ");
       sql += ` ORDER BY ${terms}`;
     }
-    if (node.limit !== undefined) sql += ` LIMIT ${params.bind(node.limit)}`;
-    if (node.offset !== undefined) sql += ` OFFSET ${params.bind(node.offset)}`;
+    sql += this.renderPage(node, params);
     return sql;
+  }
+
+  /**
+   * Set a branch apart from the clauses of the combined result.
+   *
+   * @param branch The rendered branch.
+   * @returns The branch, in the form this dialect accepts next to a set operator.
+   */
+  protected scopedBranch(branch: string): string {
+    return `(${branch})`;
+  }
+
+  /**
+   * Render the clauses that cut a result to a page.
+   *
+   * @param node The statement carrying them.
+   * @param params The parameter collector.
+   * @returns The clauses with a leading space each, or an empty string.
+   */
+  protected renderPage(
+    node: { readonly limit: number | undefined; readonly offset: number | undefined },
+    params: Params,
+  ): string {
+    const limit = node.limit === undefined ? "" : ` LIMIT ${params.bind(node.limit)}`;
+    const offset = node.offset === undefined ? "" : ` OFFSET ${params.bind(node.offset)}`;
+    return `${limit}${offset}`;
   }
 
   /** Build the scope of a clause, quoting identifiers the way this dialect does. */
@@ -695,16 +727,13 @@ export abstract class BaseDialect {
           const id =
             typeof t.column !== "string"
               ? this.renderExpr(t.column, params, scope)
-              : aliases.has(t.column)
-                ? this.quoteId(t.column)
-                : scope.id(t.column);
+              : (this.orderedAlias(node, t.column, aliases) ?? scope.id(t.column));
           return `${id} ${t.direction === "desc" ? "DESC" : "ASC"}`;
         })
         .join(", ");
       sql += ` ORDER BY ${terms}`;
     }
-    if (node.limit !== undefined) sql += ` LIMIT ${params.bind(node.limit)}`;
-    if (node.offset !== undefined) sql += ` OFFSET ${params.bind(node.offset)}`;
+    sql += this.renderPage(node, params);
     if (node.lock) {
       if (node.distinct || node.groupBy.length > 0 || node.aggregates.length > 0) {
         throw new Error(
@@ -739,9 +768,38 @@ export abstract class BaseDialect {
         .map((key) => (aliases.has(key) ? aliased(key) : scope.id(key)))
         .join(", ");
     }
-    const plain = node.aggregates.length > 0 ? node.groupBy : node.columns;
+    const grouped = node.aggregates.length > 0 || node.groupBy.length > 0;
+    const plain = grouped ? node.groupBy : node.columns;
     const columns = plain === "*" ? ["*"] : plain.map((column) => scope.id(column));
-    return [...columns, ...[...aliases.keys()].map(aliased)].join(", ");
+    const terms = [...columns, ...[...aliases.keys()].map(aliased)];
+    if (terms.length === 0) {
+      throw new Error(
+        `SELECT from "${node.table}" projects nothing: name a column, or add an expression with compute().`,
+      );
+    }
+    return terms.join(", ");
+  }
+
+  /**
+   * Render an alias in `ORDER BY`.
+   *
+   * Every dialect accepts an output alias there, as long as it is in the output. A
+   * subquery narrowed to one column leaves the others out, and sorting by one of
+   * them takes the expression it stood for.
+   *
+   * @param node The select AST.
+   * @param name The name in the `ORDER BY` term.
+   * @param aliases The aggregates and computed expressions.
+   * @returns The SQL text, or `undefined` when the name is not an alias.
+   */
+  private orderedAlias(
+    node: SelectNode,
+    name: string,
+    aliases: AliasedExpressions,
+  ): string | undefined {
+    const projected = !node.projection || node.projection.includes(name);
+    if (projected && aliases.has(name)) return this.quoteId(name);
+    return aliases.get(name)?.();
   }
 
   /**
@@ -825,13 +883,7 @@ export abstract class BaseDialect {
     params: Params,
   ): string {
     const target = source.columns.map((c) => this.columnId(c, node.names)).join(", ");
-    const query = source.select as RowQuery;
-    const rows =
-      query.kind === "join_select"
-        ? this.compileJoin(query, params)
-        : query.kind === "set_op"
-          ? this.compileSetOp(query, params)
-          : this.compileSelect(query, params);
+    const rows = this.compileRows(source.select as RowQuery, params);
     const written = node.onConflict ? this.rowsWithConflict(rows) : rows;
     const conflict = this.compileConflict(node, params);
     const returning = this.compileReturning(node.returning, node.names);
@@ -1089,16 +1141,26 @@ export abstract class BaseDialect {
     return sql;
   }
 
+  /**
+   * Compile a join.
+   *
+   * A composite row is split by its `alias.column` labels. A picked source is flat,
+   * so its labels are the ones its table has — the row is read, and a `UNION` or a
+   * CTE matched, as if it came from a `SELECT` on that table.
+   *
+   * @param node The join AST.
+   * @param params The parameter collector.
+   * @returns The SQL text.
+   */
   protected compileJoin(node: JoinNode, params: Params): string {
     const scope = this.scope({}, joinSources(node));
     const cols = node.selections
       .map((s) => {
         const ref = `${s.alias}.${s.column}`;
-        // `pick` projects one source flat, so the labels are the bare column
-        // names a single-table shape needs, not the "alias.column" a composite
-        // row is split by.
-        const label = node.pick ? s.column : ref;
-        return `${scope.id(ref)} AS ${this.quoteId(label)}`;
+        const label = node.pick
+          ? this.columnId(s.column, node.names?.[s.alias])
+          : this.quoteId(ref);
+        return `${scope.id(ref)} AS ${label}`;
       })
       .join(", ");
     let sql = `${this.compileWith(node.with, params)}SELECT ${cols} FROM ${this.quoteId(node.base.table)} AS ${this.quoteId(node.base.alias)}`;
@@ -1115,8 +1177,7 @@ export abstract class BaseDialect {
         .join(", ");
       sql += ` ORDER BY ${terms}`;
     }
-    if (node.limit !== undefined) sql += ` LIMIT ${params.bind(node.limit)}`;
-    if (node.offset !== undefined) sql += ` OFFSET ${params.bind(node.offset)}`;
+    sql += this.renderPage(node, params);
     return sql;
   }
 
@@ -1712,6 +1773,20 @@ export class SqliteDialect extends BaseDialect {
    */
   protected override rowsWithConflict(query: string): string {
     return `SELECT * FROM (${query}) WHERE TRUE`;
+  }
+
+  /** SQLite takes no parentheses around a branch, but a subquery is a branch. */
+  protected override scopedBranch(branch: string): string {
+    return `SELECT * FROM (${branch})`;
+  }
+
+  /** SQLite parses `OFFSET` only after a `LIMIT`, where a negative one means none. */
+  protected override renderPage(
+    node: { readonly limit: number | undefined; readonly offset: number | undefined },
+    params: Params,
+  ): string {
+    const page = super.renderPage(node, params);
+    return node.limit === undefined && page ? ` LIMIT -1${page}` : page;
   }
 
   /** SQLite has no conflict clause after `DEFAULT VALUES`. */

@@ -7,9 +7,11 @@
  * database only reports at runtime: branches whose projections do not line up.
  */
 
-import type { ModelClass } from "./index.js";
+import type { CteNode } from "./cte.js";
+import type { ModelClass, NameMap } from "./index.js";
 import type { JoinNode } from "./join.js";
-import type { OrderTerm, SelectNode, SortDirection } from "./query.js";
+import { alignProjection, outputNames, projectedKeys } from "./projection.js";
+import type { AggregateTerm, OrderTerm, SelectNode, SortDirection } from "./query.js";
 
 /** Which set operation combines the branches. */
 export type SetOperator = "union" | "unionAll" | "intersect" | "except";
@@ -18,12 +20,21 @@ export type SetOperator = "union" | "unionAll" | "intersect" | "except";
 export interface SetNode {
   readonly kind: "set_op";
   readonly op: SetOperator;
-  /** The combined SELECTs, in order. A branch may be a join projecting one source. */
+  /**
+   * The combined SELECTs, in order. A branch may be a join projecting one source.
+   * Every branch projects the same keys in the same order.
+   */
   readonly branches: readonly (SelectNode | JoinNode)[];
   /** Ordering applied to the **result**, not to a branch. */
   readonly orderBy: readonly OrderTerm[];
   readonly limit: number | undefined;
   readonly offset: number | undefined;
+  /** Property → column map of the result, which takes the first branch's names. */
+  readonly names?: NameMap | undefined;
+  /** The first branch's aggregates, which say how the result's aliases are typed. */
+  readonly aggregates?: readonly AggregateTerm[] | undefined;
+  /** `WITH` entries of the whole statement, in order. */
+  readonly with?: readonly CteNode[] | undefined;
 }
 
 /**
@@ -99,12 +110,44 @@ function branchSource(branch: Branch<unknown>): ModelClass | undefined {
 }
 
 /**
+ * Gather the `WITH` entries of every branch.
+ *
+ * SQL has one `WITH` per statement, at its front, so a branch read from a CTE hands
+ * its entry over. The same CTE read by two branches is one entry.
+ *
+ * @param op The operator, for the message.
+ * @param nodes The branches.
+ * @returns The entries, or `undefined` when no branch has one.
+ * @throws Error When two different entries share a name.
+ */
+function sharedEntries(
+  op: SetOperator,
+  nodes: readonly (SelectNode | JoinNode)[],
+): readonly CteNode[] | undefined {
+  const entries = new Map<string, CteNode>();
+  for (const entry of nodes.flatMap((node) => node.with ?? [])) {
+    const known = entries.get(entry.name);
+    if (known && known !== entry) {
+      throw new Error(
+        `${op}(): two branches define a different CTE named "${entry.name}". Give one of them another name.`,
+      );
+    }
+    entries.set(entry.name, entry);
+  }
+  return entries.size > 0 ? [...entries.values()] : undefined;
+}
+
+/**
  * Build a set operation over two or more branches.
+ *
+ * SQL pairs the branches' columns by position and names the result after the first
+ * one. The types here pair them by name, so the other branches are put in the first
+ * one's order.
  *
  * @param op The operator.
  * @param branches The SELECTs to combine.
  * @returns The combined builder.
- * @throws Error When fewer than two branches are given.
+ * @throws Error When fewer than two branches are given, or their columns differ.
  */
 function combine<Row>(
   op: SetOperator,
@@ -120,14 +163,25 @@ function combine<Row>(
       `${op}(): the first branch must project a single source — narrow a join with .pick(alias).`,
     );
   }
+  const keys = projectedKeys(first.node, source) ?? [];
+  const nodes = branches.map((branch) => ({
+    ...alignProjection(branch.node, branchSource(branch), keys, `${op}()`),
+    with: undefined,
+  }));
   return new SetBuilder<Row>(
     {
       kind: "set_op",
       op,
-      branches: branches.map((b) => b.node),
+      branches: nodes,
       orderBy: [],
       limit: undefined,
       offset: undefined,
+      names: outputNames(first.node, keys),
+      aggregates: first.node.kind === "select" ? first.node.aggregates : undefined,
+      with: sharedEntries(
+        op,
+        branches.map((branch) => branch.node),
+      ),
     },
     source,
   );

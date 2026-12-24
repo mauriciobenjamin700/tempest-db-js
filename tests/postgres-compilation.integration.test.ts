@@ -15,13 +15,18 @@ import {
   column,
   count,
   createEngine,
+  cte,
+  cteRecursive,
   customType,
   del,
   exists,
   insert,
+  join,
   max,
   select,
   sql,
+  union,
+  unionAll,
   update,
 } from "../src/index.js";
 import { reflectTable, renderOperation } from "../src/migrations/index.js";
@@ -205,6 +210,70 @@ describe.skipIf(!url)("PostgreSQL — SQL compilation", () => {
         )
         .rowsAffected();
       expect(removed).toBe(2);
+    });
+  });
+
+  describe("projection", () => {
+    it("combines branches by name, each with its own order, limit and CTE", async () => {
+      const late = cte(
+        "late",
+        Entry,
+        select(Entry).where({ createdAt: { gte: new Date(2000) } }),
+      );
+      const query = union(
+        late.select(["id", "accountId"]).orderBy("createdAt").limit(1),
+        select(Entry, ["accountId", "id"]).orderBy("id").limit(1),
+        late.select(["accountId", "id"]).where({ id: 3 }),
+      ).orderBy("accountId", "desc");
+      const rows = await session.execute(query.orderBy("id")).all();
+      expect(rows).toEqual([
+        { id: 3, accountId: 2 },
+        { id: 1, accountId: 1 },
+        { id: 2, accountId: 1 },
+      ]);
+    });
+
+    it("types the aggregates of a combined query", async () => {
+      const perAccount = select(Entry).aggregate(["accountId"], {
+        n: count(),
+        top: max("entryAmount"),
+      });
+      const rows = await session
+        .execute(union(perAccount, perAccount).orderBy("accountId"))
+        .all();
+      expect(rows).toEqual([
+        { accountId: 1, n: 2, top: cents(7) },
+        { accountId: 2, n: 1, top: cents(9) },
+      ]);
+    });
+
+    it("reads a picked join like its table, also inside a recursive CTE", async () => {
+      const chain = cteRecursive("chain", Entry, (self) =>
+        unionAll(
+          select(Entry).where({ id: 1 }),
+          join(Entry, "e")
+            .innerJoin(self, "c", { "e.accountId": "c.accountId" })
+            .where(col("e.id").gt(col("c.id")))
+            .pick("e"),
+        ),
+      );
+      const rows = await session.execute(chain.select().orderBy("id")).all();
+      expect(rows).toEqual([
+        { id: 1, accountId: 1, entryAmount: cents(5), createdAt: new Date(1000) },
+        { id: 2, accountId: 1, entryAmount: cents(7), createdAt: new Date(2000) },
+      ]);
+    });
+
+    it("narrows a grouped query to one column", async () => {
+      const busiest = select(Entry)
+        .aggregate(["accountId"], { n: count().filter({ id: { gt: 0 } }) })
+        .orderBy("n", "desc")
+        .limit(1)
+        .asSubquery("accountId");
+      const rows = await session
+        .execute(select(Account, ["id"]).where({ id: { in: busiest } }))
+        .all();
+      expect(rows).toEqual([{ id: 1 }]);
     });
   });
 

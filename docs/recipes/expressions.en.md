@@ -253,6 +253,22 @@ select(User).where(scalar(biggest).gt(100));
 pins the projection to **one** column. A scalar subquery returning two columns is a
 runtime error in every database; here it is a compile error.
 
+On a grouped query, name a grouped column or one of the aggregates — only that one is
+projected, whatever the subquery filters or sorts by:
+
+```ts
+const busy = select(Order)
+  .aggregate(["userId"], { n: count() })
+  .having({ n: { gt: 10 } })
+  .asSubquery("userId");
+
+select(User).where({ id: { in: busy } });
+// WHERE "id" IN (SELECT "userId" FROM "orders" GROUP BY "userId" HAVING COUNT(*) > $1)
+
+const top = select(Order).aggregate([], { top: max("total") }).asSubquery("top");
+select(Order).where(col("total").eq(scalar(top)));
+```
+
 ## Table aliases outside a join
 
 `join(Model, "a")` has always required an alias, so a self-join works there. A plain

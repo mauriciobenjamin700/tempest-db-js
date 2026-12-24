@@ -40,6 +40,17 @@ union(
 Os ramos precisam projetar a **mesma** forma. É o erro que o banco só reporta em runtime
 e que um builder tipado pega antes.
 
+!!! check "As colunas são pareadas por nome, não por posição"
+
+    O SQL pareia as colunas dos ramos por **posição**: `SELECT id, title … UNION SELECT
+    title, id …` roda, e coloca títulos embaixo de `id`. Aqui os outros ramos são escritos
+    na ordem do primeiro, então `["id", "title"]` e `["title", "id"]` combinam certo, e uma
+    linha inteira (`select(Post)`) é escrita coluna por coluna. Um ramo com colunas
+    diferentes das do primeiro lança, dizendo quais.
+
+    O resultado é lido como o primeiro ramo: os nomes de propriedade, os tipos de coluna e
+    as agregações dele.
+
 ## `ORDER BY` e `LIMIT`: no conjunto, não no ramo
 
 `.orderBy()` / `.limit()` / `.offset()` do resultado aplicam ao **combinado**, que é o que
@@ -53,7 +64,11 @@ union(
 ```
 
 Sem os parênteses, aquele `LIMIT` passaria a valer para o conjunto inteiro — uma query
-diferente, e uma fonte clássica de resultado silenciosamente errado.
+diferente, e uma fonte clássica de resultado silenciosamente errado. O SQLite não aceita os
+parênteses, e recebe `SELECT * FROM (SELECT ... LIMIT 3)` no lugar.
+
+Um ramo pode ler de uma [CTE](cte.md): o `WITH` dela vai para a frente do statement, uma vez
+só, por mais ramos que a leiam.
 
 !!! warning "MySQL: `INTERSECT`/`EXCEPT` fora de escopo"
 
@@ -65,4 +80,5 @@ diferente, e uma fonte clássica de resultado silenciosamente errado.
 
 - Quatro operadores, no mesmo builder executável do `select`.
 - Forma dos ramos verificada em tempo de compilação.
+- As colunas são pareadas por nome, na ordem do primeiro ramo.
 - Ordenação e limite aplicam ao conjunto; ramo com os seus é parentetizado. 🚀

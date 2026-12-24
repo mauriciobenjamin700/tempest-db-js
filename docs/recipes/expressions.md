@@ -252,6 +252,22 @@ select(User).where(scalar(maior).gt(100));
 fixa a projeção em **uma** coluna. Subquery escalar devolvendo duas colunas é erro de
 runtime em todo banco; aqui é erro de compilação.
 
+Numa query agrupada, cite uma coluna agrupada ou uma das agregações — só ela é projetada,
+seja qual for o filtro ou a ordenação da subquery:
+
+```ts
+const ativos = select(Order)
+  .aggregate(["userId"], { n: count() })
+  .having({ n: { gt: 10 } })
+  .asSubquery("userId");
+
+select(User).where({ id: { in: ativos } });
+// WHERE "id" IN (SELECT "userId" FROM "orders" GROUP BY "userId" HAVING COUNT(*) > $1)
+
+const maior = select(Order).aggregate([], { maior: max("total") }).asSubquery("maior");
+select(Order).where(col("total").eq(scalar(maior)));
+```
+
 ## Alias de tabela fora do join
 
 `join(Model, "a")` sempre exigiu alias, então self-join funciona lá. Um `select()` comum

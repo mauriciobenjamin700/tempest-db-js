@@ -85,7 +85,7 @@ export interface JoinNode {
   /** Per-column codecs of every source, by `alias.column`. */
   readonly codecs?: Readonly<Record<string, ColumnCodec>> | undefined;
   /**
-   * Project only this source, with **bare** column names instead of the
+   * Project only this source, under its table's column names instead of the
    * `alias.column` labels a composite row needs.
    *
    * Set by {@link JoinBuilder.pick}. It is what lets a join stand where a plain
@@ -207,6 +207,11 @@ export class JoinBuilder<S extends Sources> {
     alias: string,
     on: Record<string, string>,
   ): JoinClause {
+    if (Object.keys(on).length === 0) {
+      throw new Error(
+        `Joining "${model.tablename}" as "${alias}" needs a condition: name at least one pair of columns.`,
+      );
+    }
     return {
       kind,
       table: aliasOf(model)?.tablename ?? model.tablename,

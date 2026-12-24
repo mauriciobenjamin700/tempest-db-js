@@ -30,6 +30,7 @@ import {
   codecsOf,
   columnNamesOf,
 } from "./index.js";
+import { projectedKeys } from "./projection.js";
 
 // --------------------------------------------------------------------------
 // AST
@@ -710,8 +711,12 @@ export class SelectBuilder<Full, Proj = Full, Grouped extends boolean = false> {
    * embedded in the outer statement, which is what collapses the claim-a-batch
    * pattern into one round trip instead of selecting ids and sending them back.
    *
-   * @param column The single column to project (checked against the model).
+   * On a grouped query it is one of the grouped columns or an aggregate's alias; an
+   * alias the subquery only filters or sorts by does not have to be projected.
+   *
+   * @param column The single column or alias to project.
    * @returns A subquery carrying that column's type.
+   * @throws Error When the query is grouped and does not have that column.
    *
    * @example
    * ```ts
@@ -730,8 +735,17 @@ export class SelectBuilder<Full, Proj = Full, Grouped extends boolean = false> {
    *   .returning();
    * ```
    */
-  asSubquery<K extends keyof Full & string>(column: K): Subquery<Full[K]> {
-    return { node: { ...this.node, columns: [column] } } as Subquery<Full[K]>;
+  asSubquery<K extends keyof Full & string>(column: K): Subquery<Full[K]>;
+  /** Narrow to one of the query's own aliases (`max("total")` as `top`). */
+  asSubquery<K extends keyof Proj & string>(column: K): Subquery<Proj[K]>;
+  asSubquery(column: string): Subquery<unknown> {
+    const grouped = this.node.aggregates.length > 0 || this.node.groupBy.length > 0;
+    if (grouped && !projectedKeys(this.node, this.source)?.includes(column)) {
+      throw new Error(
+        `asSubquery("${column}"): the query on "${this.node.table}" is grouped, and "${column}" is neither a grouped column nor one of its aggregates.`,
+      );
+    }
+    return { node: { ...this.node, projection: [column] } };
   }
 
   /**

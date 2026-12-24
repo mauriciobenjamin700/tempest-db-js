@@ -7,7 +7,7 @@
  * the order is settled here, from the names, before any SQL exists.
  */
 
-import { type ModelClass, columnsOf } from "./index.js";
+import { type ModelClass, type NameMap, columnsOf } from "./index.js";
 import type { JoinNode } from "./join.js";
 import type { SelectNode } from "./query.js";
 import type { SetNode } from "./setops.js";
@@ -50,6 +50,40 @@ export function projectedKeys(
   const columns = grouped ? node.groupBy : node.columns;
   if (columns !== "*") return [...new Set([...columns, ...aliases])];
   return model ? [...new Set([...Object.keys(columnsOf(model)), ...aliases])] : null;
+}
+
+/**
+ * The column names a query comes out with, for the keys whose name differs.
+ *
+ * An alias is written as it is; a column carries its database name, and a set
+ * operation takes the names of its first branch.
+ *
+ * @param node The query.
+ * @param keys Its keys.
+ * @returns Key → column name, or `undefined` when every name is the key itself.
+ */
+export function outputNames(
+  node: RowQuery,
+  keys: readonly string[],
+): NameMap | undefined {
+  if (node.kind === "set_op") {
+    return outputNames(node.branches[0] as SelectNode | JoinNode, keys);
+  }
+  const names =
+    node.kind === "select" ? node.names : node.pick && node.names?.[node.pick];
+  if (!names) return undefined;
+  const aliases =
+    node.kind === "select"
+      ? new Set([
+          ...node.aggregates.map(({ alias }) => alias),
+          ...Object.keys(node.computed ?? {}),
+        ])
+      : new Set();
+  const renamed = keys.flatMap((key): [string, string][] => {
+    const name = aliases.has(key) ? undefined : names[key];
+    return name === undefined || name === key ? [] : [[key, name]];
+  });
+  return renamed.length > 0 ? Object.fromEntries(renamed) : undefined;
 }
 
 /** The same query, projecting `keys` in that order. */
@@ -95,7 +129,7 @@ export function alignProjection<Q extends RowQuery>(
       extra.length > 0 ? `it also projects ${quoted(extra)}` : "",
     ].filter((problem) => problem !== "");
     throw new Error(
-      `${context} needs a query projecting exactly ${quoted(keys)}, and ${problems.join(" and ")}.`,
+      `${context} pairs columns by name, so the query has to project exactly ${quoted(keys)}: ${problems.join(" and ")}.`,
     );
   }
   return reorder(node, keys);

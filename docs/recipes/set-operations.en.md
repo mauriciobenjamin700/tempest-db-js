@@ -41,6 +41,17 @@ union(
 Branches must project the **same** shape. That is the mistake the database only reports
 at runtime and a typed builder catches first.
 
+!!! check "Columns are paired by name, not by position"
+
+    SQL pairs the branches' columns by **position**: `SELECT id, title … UNION SELECT title,
+    id …` runs, and puts titles under `id`. Here the other branches are written in the first
+    one's order, so `["id", "title"]` and `["title", "id"]` combine correctly, and a whole
+    row (`select(Post)`) is spelled out column by column. A branch whose columns differ from
+    the first one's throws, naming them.
+
+    The result reads like the first branch: its property names, its column types, and its
+    aggregates.
+
 ## `ORDER BY` and `LIMIT`: on the set, not on a branch
 
 The result's `.orderBy()` / `.limit()` / `.offset()` apply to the **combined** query,
@@ -55,7 +66,11 @@ union(
 ```
 
 Without the parentheses that `LIMIT` would bind to the whole set — a different query, and
-a classic source of silently wrong output.
+a classic source of silently wrong output. SQLite does not parse the parentheses, and gets
+`SELECT * FROM (SELECT ... LIMIT 3)` instead.
+
+A branch may read from a [CTE](cte.md): its `WITH` moves to the front of the statement,
+once, however many branches read it.
 
 !!! warning "MySQL: `INTERSECT`/`EXCEPT` are out of scope"
 
@@ -67,4 +82,5 @@ a classic source of silently wrong output.
 
 - Four operators, on the same executable builder as `select`.
 - Branch shapes checked at compile time.
+- Columns pair by name, in the first branch's order.
 - Ordering and limits apply to the set; a branch with its own is parenthesized. 🚀
