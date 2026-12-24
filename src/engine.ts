@@ -107,10 +107,17 @@ export interface ReservedAsyncDriver extends AsyncDriver {
   release(): Promise<void>;
 }
 
-/** Encode a JS value into something a SQLite driver can bind. */
+/**
+ * Encode a JS value into something a SQLite driver can bind.
+ *
+ * SQLite stores a date as text and compares it as text, so a `date` is always
+ * written as midnight of its day: the form rows already have, and the only one two
+ * rows of the same day share.
+ */
 function encodeSqliteParam(value: unknown): unknown {
   if (value === undefined || value === null) return null;
   if (typeof value === "boolean") return value ? 1 : 0;
+  if (value instanceof CalendarDate) return `${value.toDay()}T00:00:00.000Z`;
   if (value instanceof Date) return value.toISOString();
   if (value instanceof Uint8Array) return value;
   if (typeof value === "object") return JSON.stringify(value);

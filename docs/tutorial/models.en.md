@@ -111,6 +111,32 @@ await session.execute(insert(Product).values({ id: 1, price: "10.50" }));
     `"10.5"` on SQLite, and as `"10.50"` on PostgreSQL. On MySQL, `DECIMAL` without a
     scale keeps no decimals at all. Declare `column.numeric(10, 2)`.
 
+### A `date` is a day
+
+`column.date()` stores the **day** of the `Date`, in UTC, and gives it back as midnight
+UTC. A time that comes with it is dropped on write, on every database:
+
+```ts
+const noon = new Date("2026-01-15T12:00:00Z");
+await holidays.create({ id: 1, day: noon });
+
+(await holidays.getById(1)).day;            // 2026-01-15T00:00:00.000Z
+await holidays.list({ day: noon });         // finds it: an equality compares the day
+await holidays.list({ day: { lt: noon } }); // finds it: midnight comes before noon
+```
+
+`eq`, `ne`, `in` and `notIn` ask for the day. `lt`, `lte`, `gt`, `gte` and `between` take
+the time of the operand into account, so `{ lt: new Date() }` includes today.
+
+!!! warning "Older SQLite rows with a time"
+
+    SQLite used to store the time as well. A row written with one no longer matches an
+    equality. To normalize a table:
+
+    ```sql
+    UPDATE holidays SET day = substr(day, 1, 10) || 'T00:00:00.000Z';
+    ```
+
 ### A column the database numbers (`identity`)
 
 For a sequence that is **not** the primary key — a message's order of arrival, for

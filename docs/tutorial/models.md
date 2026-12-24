@@ -112,6 +112,32 @@ await session.execute(insert(Product).values({ id: 1, price: "10.50" }));
     SQLite, e como `"10.50"` no PostgreSQL. No MySQL, `DECIMAL` sem escala não guarda
     casa nenhuma. Declare `column.numeric(10, 2)`.
 
+### Uma `date` é um dia
+
+`column.date()` guarda o **dia** do `Date`, em UTC, e o devolve como meia-noite UTC. A
+hora que vier junto é descartada ao gravar, em todos os bancos:
+
+```ts
+const noon = new Date("2026-01-15T12:00:00Z");
+await holidays.create({ id: 1, day: noon });
+
+(await holidays.getById(1)).day;            // 2026-01-15T00:00:00.000Z
+await holidays.list({ day: noon });         // encontra: igualdade compara o dia
+await holidays.list({ day: { lt: noon } }); // encontra: a meia-noite vem antes do meio-dia
+```
+
+`eq`, `ne`, `in` e `notIn` perguntam pelo dia. `lt`, `lte`, `gt`, `gte` e `between`
+consideram a hora do operando, então `{ lt: new Date() }` inclui hoje.
+
+!!! warning "Linhas antigas do SQLite com hora"
+
+    Antes, o SQLite guardava também a hora. Uma linha gravada com hora não casa mais com
+    uma igualdade. Para normalizar uma tabela:
+
+    ```sql
+    UPDATE holidays SET day = substr(day, 1, 10) || 'T00:00:00.000Z';
+    ```
+
 ### Coluna numerada pelo banco (`identity`)
 
 Para uma sequência que **não** é a chave primária — a ordem de chegada de uma mensagem,
