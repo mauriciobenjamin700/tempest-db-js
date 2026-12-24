@@ -29,11 +29,21 @@ class Order extends Model {
 | `create` / `createMany` / `update` | `toDb` before the value is bound |
 | rows read (`select`, `RETURNING`, `stream`, joins) | `fromDb` after the base coercion |
 | `where` (bare value, operator, `in` list, `between`) | `toDb` on the operand |
+| `col("total").eq(value)`, a `caseWhen` condition, `updateWhere` | `toDb` on the operand |
+| `having` over a grouped column, `min`, `max` or `firstOf` | `toDb` on the operand |
 | DDL and the migration IR | **nothing** — the schema uses the `base` type |
 
 ```ts
 await orders.list({ total: new Money(900n) });   // compared in cents, in the database
 ```
+
+!!! note "The operand is a domain value everywhere"
+
+    `col("total").gt(new Money(900n))` converts the same way `{ total: … }` does — pass
+    the domain value, not the stored one. What is **not** converted is a value compared
+    with something other than the column itself: `fn.abs("total").gt(900n)` compares the
+    result of a function, and `having({ sum: { gt: 900 } })` a number the database
+    computed.
 
 !!! info "The schema knows nothing about the custom type — which is why it cannot drift"
 

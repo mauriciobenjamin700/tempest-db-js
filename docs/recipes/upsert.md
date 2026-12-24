@@ -98,6 +98,28 @@ insert(Outbound)
 Veja a receita [Fila durável com PostgreSQL](queue.md) para o caso de uso
 completo.
 
+## Ler a linha guardada e a que está chegando
+
+Duas linhas se encontram num `DO UPDATE`. Uma coluna solta é a **guardada**;
+`sql.excluded` é a que está sendo inserida — tanto no patch quanto no `updateWhere`:
+
+```ts
+import { col, sql } from "tempest-db-js";
+
+insert(Reading)
+  .values(readings)
+  .onConflictDoUpdate(
+    ["sensor"],
+    {
+      value: sql.excluded("value"),
+      samples: sql.expr`${col("samples")} + 1`,
+    },
+    { updateWhere: { readAt: { lt: sql.excluded("readAt") } } },  // só leitura mais nova
+  );
+// DO UPDATE SET "value" = excluded."value", "samples" = "readings"."samples" + 1
+//  WHERE "readings"."readAt" < excluded."readAt"
+```
+
 ## Portabilidade
 
 `ON CONFLICT` funciona igual em **SQLite** e **PostgreSQL** — o dialeto gera a

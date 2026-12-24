@@ -29,11 +29,21 @@ class Order extends Model {
 | `create` / `createMany` / `update` | `toDb` antes de ligar o valor |
 | linha lida (`select`, `RETURNING`, `stream`, join) | `fromDb` depois da coerção base |
 | `where` (valor solto, operador, lista de `in`, `between`) | `toDb` no operando |
+| `col("total").eq(valor)`, condição de `caseWhen`, `updateWhere` | `toDb` no operando |
+| `having` sobre coluna agrupada, `min`, `max` ou `firstOf` | `toDb` no operando |
 | DDL e IR de migração | **nada** — o schema usa o tipo `base` |
 
 ```ts
 await orders.list({ total: new Money(900n) });   // compara em centavos, no banco
 ```
+
+!!! note "O operando é valor de domínio em todo lugar"
+
+    `col("total").gt(new Money(900n))` converte do mesmo jeito que `{ total: … }` — passe
+    o valor de domínio, não o armazenado. O que **não** é convertido é um valor comparado
+    com outra coisa que não a própria coluna: `fn.abs("total").gt(900n)` compara o
+    resultado de uma função, e `having({ sum: { gt: 900 } })` um número que o banco
+    calculou.
 
 !!! info "O schema não sabe do tipo custom — e é por isso que não gera drift"
 

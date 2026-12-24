@@ -7,6 +7,7 @@
  * update, delete and join all share one condition language.
  */
 
+import type { SqlExpression } from "./index.js";
 import type { Operator, WhereInput } from "./query.js";
 
 /** Field-map condition (implicit AND of its entries). */
@@ -436,16 +437,19 @@ export function caseWhen<Row = Record<string, unknown>>(
  * // WHERE CAST("externalId" AS INTEGER) = $1
  * ```
  */
-export function cast(operand: Expression | string, to: CastType): Expression {
+export function cast(operand: FunctionArg, to: CastType): Expression {
   return new Expression({ kind: "cast", operand: toArg(operand), to });
 }
 
 /** Function names are interpolated verbatim, so they must be plain identifiers. */
 const FUNCTION_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
+/** What a function takes: a column name, an expression, or a `sql.*` fragment. */
+export type FunctionArg = Expression | SqlExpression | string;
+
 /** Coerce a function argument: a bare string is a column, everything else a value. */
-function toArg(arg: Expression | string): ExprNode {
-  return typeof arg === "string" ? { kind: "column", name: arg } : arg.node;
+function toArg(arg: FunctionArg): ExprNode {
+  return typeof arg === "string" ? { kind: "column", name: arg } : toExprNode(arg);
 }
 
 /**
@@ -462,7 +466,7 @@ function toArg(arg: Expression | string): ExprNode {
  * @returns An expression for the call.
  * @throws Error When `name` is not a plain SQL identifier.
  */
-function call(name: string, ...args: (Expression | string)[]): Expression {
+function call(name: string, ...args: FunctionArg[]): Expression {
   if (!FUNCTION_NAME.test(name)) {
     throw new Error(
       `fn.call() takes a plain SQL function name; got ${JSON.stringify(name)}.`,
@@ -486,17 +490,17 @@ function call(name: string, ...args: (Expression | string)[]): Expression {
  */
 export const fn = {
   /** `lower(x)`. */
-  lower: (arg: Expression | string): Expression => call("lower", arg),
+  lower: (arg: FunctionArg): Expression => call("lower", arg),
   /** `upper(x)`. */
-  upper: (arg: Expression | string): Expression => call("upper", arg),
+  upper: (arg: FunctionArg): Expression => call("upper", arg),
   /** `trim(x)`. */
-  trim: (arg: Expression | string): Expression => call("trim", arg),
+  trim: (arg: FunctionArg): Expression => call("trim", arg),
   /** `length(x)`. */
-  length: (arg: Expression | string): Expression => call("length", arg),
+  length: (arg: FunctionArg): Expression => call("length", arg),
   /** `abs(x)`. */
-  abs: (arg: Expression | string): Expression => call("abs", arg),
+  abs: (arg: FunctionArg): Expression => call("abs", arg),
   /** `coalesce(a, b, ...)`. */
-  coalesce: (...args: (Expression | string)[]): Expression => call("coalesce", ...args),
+  coalesce: (...args: FunctionArg[]): Expression => call("coalesce", ...args),
   /**
    * Any other SQL function, by name. Portability is the caller's problem —
    * `date_trunc` is PostgreSQL, `strftime` is SQLite.

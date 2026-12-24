@@ -10,6 +10,7 @@
  * builders, making an accidental full-table write a compile error.
  */
 
+import { aliasOf } from "./aliased.js";
 import {
   type CondNode,
   type Condition,
@@ -416,6 +417,37 @@ export function insert<C extends ModelClass>(
 // UPDATE
 // --------------------------------------------------------------------------
 
+/**
+ * An extra table of an `UPDATE ... FROM` or a `DELETE ... USING`, with how its
+ * columns are named and converted — `col("c.tierName")` has to reach the column the
+ * other table really has.
+ */
+export interface ExtraSource {
+  readonly table: string;
+  /** The name it is read under. */
+  readonly alias: string;
+  /** Property → column map, or `undefined` when every name is the identity. */
+  readonly names?: NameMap | undefined;
+  /** Per-column codecs for custom types, by property name. */
+  readonly codecs?: Readonly<Record<string, ColumnCodec>> | undefined;
+}
+
+/**
+ * Describe a model as an extra source.
+ *
+ * @param model The model, which may itself be an alias of another.
+ * @param alias The name to read it under.
+ * @returns The AST entry.
+ */
+function extraSource(model: ModelClass, alias: string): ExtraSource {
+  return {
+    table: aliasOf(model)?.tablename ?? model.tablename,
+    alias,
+    names: columnNamesOf(model) ?? undefined,
+    codecs: codecsOf(model) ?? undefined,
+  };
+}
+
 /** Serializable AST for an UPDATE. */
 export interface UpdateNode {
   readonly kind: "update";
@@ -423,7 +455,7 @@ export interface UpdateNode {
   readonly codecs?: Readonly<Record<string, ColumnCodec>> | undefined;
   readonly table: string;
   /** Extra source tables (`UPDATE ... FROM other`), by alias. */
-  readonly from?: readonly { readonly table: string; readonly alias: string }[];
+  readonly from?: readonly ExtraSource[];
   readonly set: Record<string, unknown>;
   readonly where: CondNode | undefined;
   /** True once a where-clause or explicit opt-in makes the write safe. */
@@ -526,7 +558,7 @@ export class UpdateBuilder<Full, Guarded extends boolean, Ret = number> {
    */
   from<C extends ModelClass>(model: C, alias: string): UpdateBuilder<Full, Guarded, Ret> {
     return this.with<Guarded, Ret>({
-      from: [...(this.node.from ?? []), { table: model.tablename, alias }],
+      from: [...(this.node.from ?? []), extraSource(model, alias)],
     });
   }
 
@@ -590,7 +622,7 @@ export interface DeleteNode {
   readonly codecs?: Readonly<Record<string, ColumnCodec>> | undefined;
   readonly table: string;
   /** Extra source tables (`DELETE ... USING other`), by alias. */
-  readonly using?: readonly { readonly table: string; readonly alias: string }[];
+  readonly using?: readonly ExtraSource[];
   readonly where: CondNode | undefined;
   readonly guarded: boolean;
   /** True once the caller said that deleting every row is intended. */
@@ -639,7 +671,7 @@ export class DeleteBuilder<Full, Guarded extends boolean, Ret = number> {
     alias: string,
   ): DeleteBuilder<Full, Guarded, Ret> {
     return this.with<Guarded, Ret>({
-      using: [...(this.node.using ?? []), { table: model.tablename, alias }],
+      using: [...(this.node.using ?? []), extraSource(model, alias)],
     });
   }
 

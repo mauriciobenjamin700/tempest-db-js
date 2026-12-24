@@ -202,6 +202,40 @@ forma objeto era ligado como parâmetro — a subquery comparava a coluna com a 
 `"users.id"`. Agora o `where` aceita expressão tanto no valor solto quanto dentro do
 operador (`{ total: { gt: col("orders.paid") } }`).
 
+O nome com ponto passa pelo [mapa de nomes](naming.md) e pelos
+[tipos próprios](custom-types.md) da tabela de fora: escreva a propriedade,
+`col("users.createdAt")`, seja qual for o nome da coluna no banco.
+
+## Um fragmento `sql.*` como operando
+
+O que `set()` e `values()` aceitam, uma condição também aceita — como valor solto, dentro
+de um operador, numa lista de `in` ou no `between`:
+
+```ts
+import { select, sql } from "tempest-db-js";
+
+select(Session).where({ expiresAt: { lt: sql.now() } });
+// WHERE "expiresAt" < now()
+
+select(Session).where({ expiresAt: { gt: sql.expr`now() - ${"1 hour"}::interval` } });
+// WHERE "expiresAt" > now() - $1::interval
+```
+
+Vale também para argumento de `fn.*`, para `val()` e para os ramos do `caseWhen`. Uma
+interpolação de `sql.expr` que já é uma expressão é renderizada, não ligada:
+`` sql.expr`${col("hits")} + ${1}` `` vira `"hits" + $1`.
+
+## `undefined` é erro, não `NULL`
+
+```ts
+select(User).where({ email: input.email });
+// input.email é undefined → ❌ "email" is compared with undefined. …
+```
+
+O driver liga `undefined` como `NULL`, e `= NULL` não casa com nenhuma linha: a query
+responderia "ninguém" por causa de uma variável que nunca foi preenchida. Omita a chave
+quando não há o que filtrar, e use `null` para casar com `NULL`.
+
 ## Subquery escalar
 
 ```ts

@@ -26,6 +26,7 @@ import {
   type InferModel,
   type ModelClass,
   type NameMap,
+  type SqlExpression,
   codecsOf,
   columnNamesOf,
 } from "./index.js";
@@ -223,13 +224,14 @@ export function isSubquery(value: unknown): value is Subquery<unknown> {
 }
 
 /**
- * A comparison operand: a value of the column's type, or another expression.
+ * A comparison operand: a value of the column's type, another expression, or a
+ * `sql.*` fragment (`{ expiresAt: { lt: sql.now() } }`).
  *
  * Accepting an {@link Expression} is what makes a correlated subquery readable —
  * `where({ userId: col("users.id") })` compares two columns instead of binding
  * the string `"users.id"` as a parameter.
  */
-export type Operand<T> = T | Expression;
+export type Operand<T> = T | Expression | SqlExpression;
 
 /** Operators valid on every column type. */
 interface BaseOperators<T> {
@@ -241,9 +243,9 @@ interface BaseOperators<T> {
    * One of the given values (`IN`) — a list, or a single-column
    * {@link Subquery} built with `.asSubquery(column)`.
    */
-  in?: readonly T[] | Subquery<T>;
+  in?: readonly (T | SqlExpression)[] | Subquery<T>;
   /** None of the given values (`NOT IN`), as a list or a {@link Subquery}. */
-  notIn?: readonly T[] | Subquery<T>;
+  notIn?: readonly (T | SqlExpression)[] | Subquery<T>;
   /** `IS NULL` (true) / `IS NOT NULL` (false). */
   isNull?: boolean;
 }
@@ -259,7 +261,7 @@ interface OrderedOperators<T> extends BaseOperators<T> {
   /** Less than or equal. */
   lte?: Operand<T>;
   /** Inclusive range `BETWEEN lo AND hi`. */
-  between?: readonly [T, T];
+  between?: readonly [T | SqlExpression, T | SqlExpression];
 }
 
 /** Extra operators for string-like types. */
@@ -330,7 +332,7 @@ export type OperatorsFor<T> = [T] extends [readonly unknown[]]
  * `string`, is a compile error.
  */
 export type WhereInput<Row = Record<string, unknown>> = {
-  [K in keyof Row]?: Row[K] | Expression | OperatorsFor<NonNullable<Row[K]>>;
+  [K in keyof Row]?: Operand<Row[K]> | OperatorsFor<NonNullable<Row[K]>>;
 };
 
 /** The full set of operator keys, for the dialect compiler to recognize. */

@@ -208,14 +208,14 @@ export const sql = {
   uuidv4: (): SqlExpression => expression("uuidv4"),
   /**
    * The **incoming** value of a column, valid only inside an upsert's
-   * `onConflictDoUpdate` patch.
+   * `onConflictDoUpdate` — in the patch and in `updateWhere`.
    *
    * A multi-row upsert cannot spell the new value as a literal — each row has its
    * own — so the assignment has to name the row being inserted:
    * `EXCLUDED."total"` on PostgreSQL and SQLite, `VALUES(total)` on MySQL.
    *
    * @param column The column's property name.
-   * @returns The expression, for use as a write value.
+   * @returns The expression, for use as a write value or as an operand.
    */
   excluded: (column: string): SqlExpression => expression({ excluded: column }),
   /**
@@ -231,7 +231,8 @@ export const sql = {
   /**
    * A parameterized SQL expression, written as a tagged template. Static text is
    * SQL; every `${...}` interpolation becomes a bound parameter, so the fragment
-   * is injection-safe by construction.
+   * is injection-safe by construction. An interpolated expression (`col()`,
+   * another `sql.*`) is rendered in place.
    *
    * Cannot be used as a column default — a `DEFAULT` clause has nowhere to bind
    * parameters; use {@link sql.raw} there.
@@ -1208,6 +1209,7 @@ export {
   Expression,
   type ExprNode,
   fn,
+  type FunctionArg,
   isCondition,
   isExpression,
   not,
@@ -1263,6 +1265,7 @@ export {
 export {
   DeleteBuilder,
   type DeleteNode,
+  type ExtraSource,
   del,
   InsertBuilder,
   type InsertNode,

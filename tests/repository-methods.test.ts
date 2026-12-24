@@ -172,7 +172,7 @@ describe("column names inside a written value", () => {
       .values({ id: 1, lastSeen: 1, firstSeen: 1 })
       .onConflictDoUpdate(["id"], { lastSeen: col("firstSeen") as never });
     const compiled = getDialect("postgresql").compile(keep.node);
-    expect(compiled.sql).toContain('DO UPDATE SET "last_seen" = "first_seen"');
+    expect(compiled.sql).toContain('DO UPDATE SET "last_seen" = "renamed"."first_seen"');
     expect(compiled.params).toEqual([1, 1, 1]);
     const copy = update(Renamed)
       .set({ lastSeen: col("firstSeen") as never })

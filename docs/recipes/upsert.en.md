@@ -97,6 +97,28 @@ insert(Outbound)
 
 See the [durable queue recipe](queue.md) for the full use case.
 
+## Reading the stored row and the incoming one
+
+Two rows meet in a `DO UPDATE`. A bare column is the **stored** one; `sql.excluded` is the
+one being inserted — in the patch and in `updateWhere` alike:
+
+```ts
+import { col, sql } from "tempest-db-js";
+
+insert(Reading)
+  .values(readings)
+  .onConflictDoUpdate(
+    ["sensor"],
+    {
+      value: sql.excluded("value"),
+      samples: sql.expr`${col("samples")} + 1`,
+    },
+    { updateWhere: { readAt: { lt: sql.excluded("readAt") } } },  // newer readings only
+  );
+// DO UPDATE SET "value" = excluded."value", "samples" = "readings"."samples" + 1
+//  WHERE "readings"."readAt" < excluded."readAt"
+```
+
 ## Portability
 
 `ON CONFLICT` works identically on **SQLite** and **PostgreSQL** — the dialect

@@ -287,7 +287,7 @@ Retorna `DeleteBuilder<Full, false>` (`del` porque `delete` é reservado).
 ## Tipos da AST
 
 Expostos pra ferramentas e dialetos: `SelectNode`, `InsertNode`, `UpdateNode`,
-`DeleteNode`, `OrderTerm`, `SortDirection`, `WhereInput`, `Returning`, `LockClause`,
+`DeleteNode`, `ExtraSource`, `OrderTerm`, `SortDirection`, `WhereInput`, `Returning`, `LockClause`,
 `LockOptions`, `OnConflict`, `OnConflictOptions`, `OnConflictUpdateOptions`,
 `WriteValues`, `WritePatch`, `NameMap`, `SqlExpression`, `ExprNode`, `Expression`,
 `Subquery`.

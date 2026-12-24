@@ -20,7 +20,7 @@ import {
   columnNamesOf,
   columnsOf,
 } from "./index.js";
-import type { OperatorsFor, SortDirection } from "./query.js";
+import type { Operand, OperatorsFor, SortDirection } from "./query.js";
 
 // ---------------------------------------------------------------------------
 // AST
@@ -60,7 +60,7 @@ export type JoinWhereInput<S extends Sources> = Partial<
     {
       [A in keyof S]: {
         [C in keyof NonNullable<S[A]> & string as `${A & string}.${C}`]:
-          | NonNullable<S[A]>[C]
+          | Operand<NonNullable<S[A]>[C]>
           | OperatorsFor<NonNullable<NonNullable<S[A]>[C]>>;
       };
     }[keyof S]
