@@ -20,7 +20,8 @@ class Order extends Model {
 ```
 
 1. **Fábrica**, não coluna pronta: cada declaração precisa da própria instância.
-2. Compõe com `.notNull()`, `.default()`, `.unique()` como qualquer coluna.
+2. Compõe com `.notNull()`, `.default()`, `.unique()` como qualquer coluna. O valor de
+   `.default()` é o de **domínio**: `money().default(new Money(0n))`.
 
 ## Onde a conversão acontece
 
@@ -29,6 +30,7 @@ class Order extends Model {
 | `create` / `createMany` / `update` | `toDb` antes de ligar o valor |
 | linha lida (`select`, `RETURNING`, `stream`, join) | `fromDb` depois da coerção base |
 | `where` (valor solto, operador, lista de `in`, `between`) | `toDb` no operando |
+| `.default(valor)` / `.onUpdate(valor)` | `toDb`, uma vez, quando o modelo é declarado |
 | DDL e IR de migração | **nada** — o schema usa o tipo `base` |
 
 ```ts
