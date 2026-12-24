@@ -104,6 +104,9 @@ interface CursorPayload {
 /** Prefix of the result aliases carrying an instant as the database spells it. */
 const EXACT_PREFIX = "__cursor_";
 
+/** The instants PostgreSQL sorts before and after every other one. */
+const INFINITE: RegExp = /^-?infinity$/;
+
 /**
  * Whether a cursor has to carry this column as the database's own text.
  *
@@ -124,6 +127,9 @@ function needsExactText(column: Column<unknown>, dialect: Dialect): boolean {
 /**
  * Encode the ordering-key values of a row into an opaque cursor.
  *
+ * JSON writes `Infinity` and `NaN` as `null`, which here means a null column, so they
+ * travel by name.
+ *
  * @param columns The model's columns, for per-column encoding.
  * @param keys The ordering keys this page is using.
  * @param row The last row of the page, with the exact text of the keys that need it.
@@ -137,10 +143,11 @@ function encodeCursor(
   const k: Record<string, unknown> = {};
   for (const key of keys) {
     const exact = row[`${EXACT_PREFIX}${key}`];
-    k[key] =
+    const value =
       exact === undefined
         ? encodeColumnValue(columns[key] as Column<unknown>, row[key])
         : exact;
+    k[key] = typeof value === "number" && !Number.isFinite(value) ? String(value) : value;
   }
   const payload: CursorPayload = { v: 1, k };
   return Buffer.from(JSON.stringify(payload), "utf8").toString("base64url");
@@ -217,7 +224,10 @@ function decodeCursor(
       values[key] = decodeKey(key, column, raw);
       continue;
     }
-    if (typeof raw !== "string" || Number.isNaN(Date.parse(raw))) {
+    if (
+      typeof raw !== "string" ||
+      (Number.isNaN(Date.parse(raw)) && !INFINITE.test(raw))
+    ) {
       throw new InvalidCursor(`${JSON.stringify(key)} is not an instant`);
     }
     values[key] = cast(
@@ -237,31 +247,46 @@ function decodeCursor(
  * over every row of the pages already read. A row-value comparison
  * (`(a, b) < (v, w)`) would do too, but SQLite's support for it varies by version.
  *
- * A null has nothing to compare against, so a key holding one keeps the
- * equality form.
+ * No comparison is true for a null, so a column that accepts one needs the nulls
+ * placed by hand: PostgreSQL sorts them above every value, the other databases
+ * below. A `notNull` column keeps the plain form.
  *
+ * @param columns The model's columns.
  * @param keys The ordering keys, most significant first.
  * @param values The key values of the last row of the previous page.
  * @param ascending Whether the page is ordered ascending.
+ * @param dialect The database being read.
  * @returns A condition selecting rows strictly after that one.
  */
 function afterCursor<Row>(
+  columns: Record<string, Column<unknown>>,
   keys: readonly string[],
   values: Record<string, unknown>,
   ascending: boolean,
+  dialect: Dialect,
 ): WhereArg<Row> {
   const [strictly, orEqual] = ascending ? ["gt", "gte"] : ["lt", "lte"];
+  const nullsLast: boolean = (dialect === "postgresql") === ascending;
+  const on = (key: string, condition: Record<string, unknown>): WhereInput<Row> =>
+    ({ [key]: condition }) as WhereInput<Row>;
   const build = (index: number): WhereArg<Row> => {
     const key = keys[index] as string;
     const value = values[key];
-    const beyond = { [key]: { [strictly as string]: value } } as WhereInput<Row>;
-    if (index === keys.length - 1) return beyond;
-    const rest = build(index + 1);
+    const rest = index === keys.length - 1 ? null : build(index + 1);
     if (value === null || value === undefined) {
-      return or<Row>(beyond, and<Row>({ [key]: null } as WhereInput<Row>, rest));
+      const beyond = nullsLast ? on(key, { in: [] }) : on(key, { isNull: false });
+      return rest ? or<Row>(beyond, and<Row>(on(key, { isNull: true }), rest)) : beyond;
     }
-    const bound = { [key]: { [orEqual as string]: value } } as WhereInput<Row>;
-    return and<Row>(bound, or<Row>(beyond, rest));
+    const { notNull, primaryKey } = (columns[key] as Column<unknown>).flags;
+    const nullsFollow: boolean = nullsLast && !notNull && !primaryKey;
+    const orNull = (condition: WhereInput<Row>): WhereArg<Row> =>
+      nullsFollow ? or<Row>(condition, on(key, { isNull: true })) : condition;
+    const beyond = orNull(on(key, { [strictly as string]: value }));
+    if (!rest) return beyond;
+    return and<Row>(
+      orNull(on(key, { [orEqual as string]: value })),
+      or<Row>(beyond, rest),
+    );
   };
   return build(0);
 }
@@ -628,7 +653,7 @@ export class BaseRepository<C extends ModelClass> {
     if (scoped) parts.push(scoped);
     if (filter.cursor) {
       const values = decodeCursor(columns, keys, filter.cursor, dialect);
-      parts.push(afterCursor(keys, values, ascending));
+      parts.push(afterCursor(columns, keys, values, ascending, dialect));
     }
 
     let query = select(this.model);

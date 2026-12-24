@@ -3,6 +3,18 @@
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o
 projeto adota [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
+## [0.11.2] — 2026-12-24
+
+### Corrigido
+
+- **`cursorPaginate` pulava linhas numa coluna que aceita nulo.** Nenhuma comparação é
+  verdadeira para `NULL`, então a página seguinte perdia as linhas nulas, ou todas as que
+  vinham depois delas. Agora cada linha aparece uma vez, na ordem do banco: o PostgreSQL põe
+  os nulos acima de todo valor, e o SQLite, abaixo. Coluna `notNull` gera o mesmo SQL de
+  antes. Um cursor da versão anterior continua valendo.
+- **`cursorPaginate` parava numa linha com `Infinity`, `NaN` ou um instante `infinity`** na
+  coluna de ordenação. Agora passa por ela.
+
 ## [0.11.1] — 2026-12-24
 
 Uma revisão independente da 0.11.0 achou o que faltava nela.

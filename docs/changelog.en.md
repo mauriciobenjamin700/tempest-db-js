@@ -3,6 +3,18 @@
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project adopts [Semantic Versioning](https://semver.org/).
 
+## [0.11.2] — 2026-12-24
+
+### Fixed
+
+- **`cursorPaginate` skipped rows on a column that accepts null.** No comparison is true for
+  `NULL`, so the next page lost the null rows, or every row after them. Each row now shows up
+  once, in the database's order: PostgreSQL puts nulls above every value, SQLite below. A
+  `notNull` column generates the same SQL as before. A cursor from the previous version is
+  still valid.
+- **`cursorPaginate` stopped at a row with `Infinity`, `NaN` or an `infinity` instant** in the
+  ordering column. It now goes past it.
+
 ## [0.11.1] — 2026-12-24
 
 An independent review of 0.11.0 found what it was missing.

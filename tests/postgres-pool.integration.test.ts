@@ -268,6 +268,28 @@ describe.skipIf(!url)("PostgreSQL — pool health options", () => {
     },
   );
 
+  it.each(["ttppp", "tpppp", "pppp", "ptppp"])(
+    "answers everything queued behind the connection that died: %s",
+    async (order) => {
+      const engine = victimEngine({ size: 1 });
+      await engine.session().raw("SELECT 1").all();
+      const work = [...order].map((kind, index) => {
+        const sql = `SELECT pg_sleep(${index === 0 ? 0.4 : 0}), $1::int AS x`;
+        return kind === "p"
+          ? engine.session().raw(sql, [index]).all()
+          : engine.session().transaction((tx) => tx.raw(sql, [index]).all());
+      });
+      const settled = Promise.allSettled(work);
+      await settle();
+      await killVictims(adminDriver);
+
+      const [running] = await settled;
+      expect(running?.status).toBe("rejected");
+      expect(await engine.session().raw("SELECT 1 AS x").all()).toEqual([{ x: 1 }]);
+      await engine.close();
+    },
+  );
+
   it("does not open a pool for work that arrives after close", async () => {
     const engine = victimEngine({ size: 1 });
     const running = engine.session().raw("SELECT pg_sleep(5)").all();

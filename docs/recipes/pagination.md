@@ -129,6 +129,13 @@ do {
     isso, várias linhas gravadas no mesmo `now()` cairiam antes ou depois da fronteira, e a
     paginação repetiria a página ou pularia o resto.
 
+!!! info "Coluna que aceita nulo"
+
+    Pode ordenar por ela: cada linha aparece uma vez. Os nulos ficam onde o banco os
+    ordena. No PostgreSQL, por último na ordem crescente; no SQLite, primeiro. Numa tabela
+    grande, prefira ordenar por coluna `notNull`, porque a condição extra dos nulos pode
+    impedir o banco de ir direto ao ponto do índice.
+
 ### Ordenar por mais de uma coluna
 
 `orderBy` aceita uma lista, da mais significativa para a menos:

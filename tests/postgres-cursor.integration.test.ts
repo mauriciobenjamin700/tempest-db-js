@@ -26,6 +26,9 @@ class CursorEvent extends withTimestamps(Model) {
   static override naming = "snake_case" as const;
   id = column.integer().primaryKey();
   bucket = column.integer().notNull();
+  rank = column.integer();
+  doneAt = column.timestamp();
+  score = column.double();
 }
 
 describe.skipIf(!url)("PostgreSQL — cursor pagination", () => {
@@ -45,7 +48,20 @@ describe.skipIf(!url)("PostgreSQL — cursor pagination", () => {
     }
     repo = new BaseRepository(CursorEvent, engine.session());
     await repo.createMany(
-      Array.from({ length: 25 }, (_, i) => ({ id: i + 1, bucket: i % 5 })),
+      Array.from({ length: 25 }, (_, i) => ({
+        id: i + 1,
+        bucket: i % 5,
+        rank: i % 3 === 0 ? null : i % 4,
+        doneAt: i % 2 === 0 ? null : new Date(Date.UTC(2026, 0, 1 + (i % 7))),
+        score: i % 5 === 0 ? null : i % 6,
+      })),
+    );
+    await driver.execute(
+      `UPDATE cursor_events SET
+         score = CASE id % 3 WHEN 0 THEN 'NaN' WHEN 1 THEN 'Infinity' ELSE '-Infinity' END::float8,
+         done_at = CASE id % 2 WHEN 0 THEN 'infinity' ELSE '-infinity' END::timestamp
+       WHERE id BETWEEN 8 AND 16`,
+      [],
     );
   });
 
@@ -87,7 +103,10 @@ describe.skipIf(!url)("PostgreSQL — cursor pagination", () => {
         expect(Object.keys(page.items[0] ?? {}).sort()).toEqual([
           "bucket",
           "createdAt",
+          "doneAt",
           "id",
+          "rank",
+          "score",
           "updatedAt",
         ]);
         if (page.nextCursor === null) break;
@@ -95,6 +114,36 @@ describe.skipIf(!url)("PostgreSQL — cursor pagination", () => {
       }
       expect(seen).toHaveLength(25);
       expect(new Set(seen).size).toBe(25);
+    },
+  );
+
+  it.each([
+    [["rank"], true],
+    [["rank"], false],
+    [["doneAt"], true],
+    [["doneAt"], false],
+    [["score"], true],
+    [["score"], false],
+    [["rank", "doneAt"], true],
+    [["rank", "doneAt"], false],
+  ] as const)(
+    "reads the rows of %j once when it holds nulls and infinities, ascending=%s",
+    async (orderBy, ascending) => {
+      const all = await repo.cursorPaginate({ limit: 100, orderBy, ascending });
+      const whole = all.items.map((r) => r.id);
+      expect(whole).toHaveLength(25);
+      for (const limit of [1, 4, 7]) {
+        const seen: number[] = [];
+        let cursor: string | null = null;
+        for (let guard = 0; guard < 30; guard++) {
+          const page: { items: { id: number }[]; nextCursor: string | null } =
+            await repo.cursorPaginate({ cursor, limit, orderBy, ascending });
+          seen.push(...page.items.map((r) => r.id));
+          if (page.nextCursor === null) break;
+          cursor = page.nextCursor;
+        }
+        expect(seen).toEqual(whole);
+      }
     },
   );
 
