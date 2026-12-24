@@ -12,7 +12,8 @@
  */
 
 import type { AsyncSession } from "./engine.js";
-import type { InferModel, ModelClass, WhereArg, WhereInput } from "./index.js";
+import { fingerprint } from "./fingerprint.js";
+import type { Column, InferModel, ModelClass, WhereArg, WhereInput } from "./index.js";
 import { and, columnsOf } from "./index.js";
 import { BaseRepository } from "./repository.js";
 
@@ -118,9 +119,12 @@ export class TenantScopedRepository<C extends ModelClass> extends BaseRepository
    * @throws Error When it differs from the scope's.
    */
   private refuseOther(given: unknown): void {
-    if (given === this.scope.id) return;
+    const column = columnsOf(this.model)[this.scope.column] as Column<unknown>;
+    const wanted: string = fingerprint(column, given);
+    const own: string = fingerprint(column, this.scope.id);
+    if (wanted === own) return;
     throw new Error(
-      `Refusing to write ${this.model.tablename}.${this.scope.column} = ${JSON.stringify(given)} from a repository scoped to ${JSON.stringify(this.scope.id)}.`,
+      `Refusing to write ${this.model.tablename}.${this.scope.column} = ${wanted} from a repository scoped to ${own}.`,
     );
   }
 }

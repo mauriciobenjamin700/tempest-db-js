@@ -16,7 +16,7 @@ import {
   needsExactText,
 } from "./cursor.js";
 import type { AsyncSession } from "./engine.js";
-import { keyText } from "./fingerprint.js";
+import { canonicalText, keyText } from "./fingerprint.js";
 import {
   type Column,
   type Expression,
@@ -148,7 +148,7 @@ export interface UpdatedRows<Row> {
 /** Raised by single-record lookups (`getById`) when nothing matches (404). */
 export class RecordNotFound extends Error {
   constructor(table: string, key: unknown) {
-    super(`${table} not found for key ${JSON.stringify(key)}`);
+    super(`${table} not found for key ${canonicalText(key)}`);
     this.name = "RecordNotFound";
   }
 }
@@ -235,11 +235,10 @@ export class BaseRepository<C extends ModelClass> {
    * @throws RecordNotFound When no row carries that key.
    */
   async getById(id: unknown): Promise<InferModel<C>> {
-    const filter = this.scopeFilters(
-      primaryKeyFilter(this.model, id) as WhereArg<InferModel<C>>,
-    ) as WhereArg<InferModel<C>>;
-    const row = await this.session.execute(select(this.model).where(filter)).first();
-    if (row === null) throw new RecordNotFound(this.model.tablename, filter);
+    const row = await this.getByIdOrNull(id);
+    if (row === null) {
+      throw new RecordNotFound(this.model.tablename, primaryKeyFilter(this.model, id));
+    }
     return row;
   }
 
