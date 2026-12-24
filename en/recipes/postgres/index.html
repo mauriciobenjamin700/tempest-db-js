@@ -2641,6 +2641,14 @@ fails, and the block dies halfway.</p>
   connection may live, which stops a server-side timeout from becoming a mystery error
   hours later.</li>
 </ul>
+<p>Even without <code>prePing</code>, a disconnect does not spread: the transaction that lost its connection
+rejects with the error, new work goes to a new pool, and healthy transactions finish on the old
+one.</p>
+<div class="admonition tip">
+<p class="admonition-title">Use postgres.js 4</p>
+<p>postgres.js 3 throws outside of any <code>catch</code> when a reserved connection that died is used.
+The package works around it for transactions; version 4 does not have the defect. Both work.</p>
+</div>
 <div class="admonition info">
 <p class="admonition-title">PostgreSQL only</p>
 <p>mysql2 has no equivalent knob, so passing <code>prePing</code>/<code>recycleMs</code> to a MySQL engine

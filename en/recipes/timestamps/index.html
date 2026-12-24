@@ -2545,6 +2545,15 @@ the mixin does underneath.</p>
 it's exactly what feeds the migration IR. In other words: the same model drives both
 execution and the generation of <code>CREATE TABLE</code>. A single source of truth.</p>
 </div>
+<div class="admonition warning">
+<p class="admonition-title">On PostgreSQL, prefer <code>{ timezone: true }</code></p>
+<p><code>column.datetime()</code> becomes a <code>TIMESTAMP</code> without time zone: it stores wall-clock time,
+and what gives it meaning is the <strong>session's</strong> <code>TimeZone</code>. The package writes and reads by
+that zone, so the <code>Date</code> that comes back is the one that was written, whatever the zone of
+the process. But the hour repeated at the end of daylight saving time is ambiguous, and
+changing the server's <code>TimeZone</code> changes what the old rows mean.
+<code>column.datetime({ timezone: true })</code> (<code>TIMESTAMPTZ</code>) has neither problem.</p>
+</div>
 <h2 id="useful-variations">Useful variations<a class="headerlink" href="#useful-variations" title="Permanent link">&para;</a></h2>
 <div class="tabbed-set tabbed-alternate" data-tabs="1:3"><input checked="checked" id="__tabbed_1_1" name="__tabbed_1" type="radio" /><input id="__tabbed_1_2" name="__tabbed_1" type="radio" /><input id="__tabbed_1_3" name="__tabbed_1" type="radio" /><div class="tabbed-labels"><label for="__tabbed_1_1">created_at only</label><label for="__tabbed_1_2">UUID as PK</label><label for="__tabbed_1_3">With timezone (PostgreSQL)</label></div>
 <div class="tabbed-content">

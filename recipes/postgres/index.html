@@ -2639,6 +2639,13 @@ transação: o <code>BEGIN</code> passa, um statement no meio falha, e o bloco m
   conexão pode estar viva, o que impede um timeout do lado do servidor de virar erro
   misterioso horas depois.</li>
 </ul>
+<p>Mesmo sem <code>prePing</code>, uma queda não se espalha: a transação que perdeu a conexão rejeita com
+o erro, o trabalho novo vai para um pool novo, e as transações saudáveis terminam no antigo.</p>
+<div class="admonition tip">
+<p class="admonition-title">Use o postgres.js 4</p>
+<p>O postgres.js 3 lança fora de qualquer <code>catch</code> quando se usa uma conexão reservada que
+morreu. O pacote contorna isso nas transações; o 4 não tem o defeito. Os dois funcionam.</p>
+</div>
 <div class="admonition info">
 <p class="admonition-title">PostgreSQL só</p>
 <p>O mysql2 não tem knob equivalente, então passar <code>prePing</code>/<code>recycleMs</code> num engine

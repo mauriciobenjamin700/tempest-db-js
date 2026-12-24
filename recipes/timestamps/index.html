@@ -2545,6 +2545,15 @@ mixin faz por baixo.</p>
 é exatamente o que alimenta o IR de migração. Ou seja: o mesmo modelo dirige tanto a
 execução quanto a geração de <code>CREATE TABLE</code>. Uma fonte da verdade só.</p>
 </div>
+<div class="admonition warning">
+<p class="admonition-title">No PostgreSQL, prefira <code>{ timezone: true }</code></p>
+<p><code>column.datetime()</code> vira <code>TIMESTAMP</code> sem fuso: guarda a hora de parede, e o que dá
+sentido a ela é o <code>TimeZone</code> da <strong>sessão</strong>. O pacote grava e lê por esse fuso, então o
+<code>Date</code> que volta é o que foi gravado, seja qual for o fuso do processo. Mas a hora
+repetida no fim do horário de verão é ambígua, e mudar o <code>TimeZone</code> do servidor muda o
+significado das linhas antigas. <code>column.datetime({ timezone: true })</code> (<code>TIMESTAMPTZ</code>)
+não tem nenhum dos dois problemas.</p>
+</div>
 <h2 id="variacoes-uteis">Variações úteis<a class="headerlink" href="#variacoes-uteis" title="Permanent link">&para;</a></h2>
 <div class="tabbed-set tabbed-alternate" data-tabs="1:3"><input checked="checked" id="__tabbed_1_1" name="__tabbed_1" type="radio" /><input id="__tabbed_1_2" name="__tabbed_1" type="radio" /><input id="__tabbed_1_3" name="__tabbed_1" type="radio" /><div class="tabbed-labels"><label for="__tabbed_1_1">Só created_at</label><label for="__tabbed_1_2">UUID como PK</label><label for="__tabbed_1_3">Com timezone (PostgreSQL)</label></div>
 <div class="tabbed-content">
