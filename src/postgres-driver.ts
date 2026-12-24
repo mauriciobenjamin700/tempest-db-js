@@ -79,10 +79,11 @@ interface PostgresReserved extends PostgresRunner {
 /** The postgres.js client, as far as this driver uses it. */
 interface PostgresClient extends PostgresRunner {
   reserve(): Promise<PostgresReserved>;
-  end(options?: { timeout: number }): Promise<void>;
-  /** What the server reported about the session, `TimeZone` included. */
-  readonly parameters?: Readonly<Record<string, string>>;
+  end(): Promise<void>;
 }
+
+/** Hears each session parameter the server reports. */
+type ParameterListener = (key: string, value: string) => void;
 
 /** The function the `postgres` module exports. */
 type PostgresFactory = (url: string, options: Record<string, unknown>) => PostgresClient;
@@ -117,6 +118,10 @@ function toResult(rows: unknown): DriverResult {
  * and listens on its `onclose`. This does the same on the first statement.
  * postgres.js 4 ignores the option, and rejects by itself.
  *
+ * Every statement races against that close, because postgres.js 3 only rejects the
+ * one that was running: those queued behind it on the same connection would wait
+ * forever.
+ *
  * @param reserved The client `reserve()` returned.
  * @param settle Called once, when the caller is done, with the error that ended
  *   the connection, if one did.
@@ -130,12 +135,18 @@ function pinConnection(
   let connection: PostgresConnection | null = null;
   let lost: { readonly error: unknown } | null = null;
   let released = false;
+  let lose: (error: unknown) => void = () => undefined;
+  const death = new Promise<never>((_resolve, reject) => {
+    lose = (error: unknown): void => {
+      lost ??= { error };
+      reject(error);
+    };
+  });
+  death.catch(() => undefined);
   const watch: PostgresQueryOptions = {
     onexecute(current: PostgresConnection): boolean {
       connection = current;
-      current.onclose = (error: unknown): void => {
-        lost ??= { error };
-      };
+      current.onclose = lose;
       return true;
     },
   };
@@ -153,14 +164,13 @@ function pinConnection(
       if (lost) throw lost.error;
       try {
         return toResult(
-          await reserved.unsafe(
-            sql,
-            encodeParams(params),
-            connection ? undefined : watch,
-          ),
+          await Promise.race([
+            reserved.unsafe(sql, encodeParams(params), connection ? undefined : watch),
+            death,
+          ]),
         );
       } catch (error) {
-        if (lostConnection(error)) lost ??= { error };
+        if (lostConnection(error)) lose(error);
         throw error;
       }
     },
@@ -228,6 +238,7 @@ async function reserveFrom(generation: Generation): Promise<PostgresReserved | n
  */
 class PostgresPool {
   private current: Generation | null = null;
+  private closed = false;
   private readonly draining = new Set<Promise<void>>();
 
   /** @param open Opens a new postgres.js pool. */
@@ -269,9 +280,20 @@ class PostgresPool {
     }
   }
 
-  /** Close the pool in use, and wait for the retired ones to finish. */
+  /**
+   * Close the pool in use, and wait for the retired ones to finish.
+   *
+   * The pool in use can lose a connection while it closes, and postgres.js 3 then
+   * never reports that it ended. Losing it retires the pool, so its work being
+   * over counts as closed too.
+   */
   async close(): Promise<void> {
-    await Promise.all([this.current?.client.end(), ...this.draining]);
+    this.closed = true;
+    const current: Generation | null = this.current;
+    await Promise.all([
+      current && Promise.race([current.client.end(), current.drained]),
+      ...this.draining,
+    ]);
   }
 
   /**
@@ -306,8 +328,18 @@ class PostgresPool {
     }
   }
 
-  /** Count one more user of the pool in use, opening it when there is none. */
+  /**
+   * Count one more user of the pool in use, opening it when there is none.
+   *
+   * @throws Error `CONNECTION_ENDED`, postgres.js's own code, after
+   *   {@link PostgresPool.close}.
+   */
   private enter(): Generation {
+    if (this.closed) {
+      throw Object.assign(new Error("CONNECTION_ENDED: the engine is closed"), {
+        code: "CONNECTION_ENDED",
+      });
+    }
     if (!this.current) {
       let drain: () => void = () => undefined;
       const drained = new Promise<void>((resolve) => {
@@ -374,6 +406,11 @@ function clientOptions(options: EngineOptions | undefined): Record<string, unkno
  * `UNSAFE_TRANSACTION`). The pinned connection runs `BEGIN`/`COMMIT`/`ROLLBACK`
  * and every statement between them, then goes back to the pool.
  *
+ * The zone that gives meaning to a `timestamp` is the one the first connection
+ * starts with. postgres.js keeps a single copy of the session parameters for the
+ * whole pool, so following it would let one connection's `SET TIME ZONE` change
+ * what the others read.
+ *
  * @param url The database URL.
  * @param options The engine options.
  * @param onnotice Receives what the server sends as a `NOTICE`.
@@ -392,24 +429,28 @@ export function createPostgresDriver(
       default?: PostgresFactory;
     };
     const connect = loaded.default ?? (loaded as unknown as PostgresFactory);
+    const custom = options?.driverOptions;
     opened = new PostgresPool(() => {
-      const client: PostgresClient = connect(url, {
+      let zone: string | undefined;
+      return connect(url, {
         ...clientOptions(options),
         onnotice,
-        ...options?.driverOptions,
+        ...custom,
+        onparameter: (key: string, value: string): void => {
+          if (key === "TimeZone") zone ??= value;
+          (custom?.onparameter as ParameterListener | undefined)?.(key, value);
+        },
         types: {
           naiveTimestamp: {
             to: TIMESTAMP_OID,
             from: [TIMESTAMP_OID],
-            parse: (text: string): Date =>
-              parseNaiveTimestamp(text, client.parameters?.TimeZone),
+            parse: (text: string): Date => parseNaiveTimestamp(text, zone),
             serialize: (value: Date | string | number): string =>
-              formatNaiveTimestamp(value, client.parameters?.TimeZone),
+              formatNaiveTimestamp(value, zone),
           },
-          ...(options?.driverOptions?.types as Record<string, unknown> | undefined),
+          ...(custom?.types as Record<string, unknown> | undefined),
         },
       });
-      return client;
     });
     return opened;
   };

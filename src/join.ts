@@ -12,9 +12,11 @@
 import { aliasOf } from "./aliased.js";
 import { type CondNode, type Condition, toCondNode } from "./conditions.js";
 import {
+  type ColumnCodec,
   type InferModel,
   type ModelClass,
   type NameMap,
+  codecsOf,
   columnNamesOf,
   columnsOf,
 } from "./index.js";
@@ -80,6 +82,8 @@ export interface JoinNode {
   readonly offset: number | undefined;
   /** Per-alias property → column maps, for the sources that rename columns. */
   readonly names?: Readonly<Record<string, NameMap>> | undefined;
+  /** Per-column codecs of every source, by `alias.column`. */
+  readonly codecs?: Readonly<Record<string, ColumnCodec>> | undefined;
   /**
    * Project only this source, with **bare** column names instead of the
    * `alias.column` labels a composite row needs.
@@ -145,6 +149,28 @@ function withAliasNames(
 }
 
 /**
+ * Add a source's codecs under `alias.column`, the way a join's `where` names it.
+ *
+ * @param current The node's existing codecs.
+ * @param alias The alias the model is joined under.
+ * @param model The joined model.
+ * @returns The updated map, or `undefined` when no source converts anything.
+ */
+function withAliasCodecs(
+  current: Readonly<Record<string, ColumnCodec>> | undefined,
+  alias: string,
+  model: ModelClass,
+): Readonly<Record<string, ColumnCodec>> | undefined {
+  const codecs = codecsOf(model);
+  if (!codecs) return current;
+  const qualified = Object.entries(codecs).map(([key, codec]) => [
+    `${alias}.${key}`,
+    codec,
+  ]);
+  return { ...current, ...Object.fromEntries(qualified) };
+}
+
+/**
  * Immutable, chainable multi-table SELECT builder.
  *
  * @typeParam S - the accumulated sources (alias → row type; nullable for left joins).
@@ -169,6 +195,7 @@ export class JoinBuilder<S extends Sources> {
         joins: [...this.node.joins, clause],
         selections: [...this.node.selections, ...selectionsFor(clause.alias, model)],
         names: withAliasNames(this.node.names, clause.alias, model),
+        codecs: withAliasCodecs(this.node.codecs, clause.alias, model),
       },
       { ...this.sources, [clause.alias]: model },
     );
@@ -301,6 +328,7 @@ export function join<C extends ModelClass, A extends string>(
       limit: undefined,
       offset: undefined,
       names: withAliasNames(undefined, alias, model),
+      codecs: withAliasCodecs(undefined, alias, model),
     },
     { [alias]: model },
   );

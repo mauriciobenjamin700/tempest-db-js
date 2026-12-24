@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { CalendarDate } from "../src/calendar-date.js";
+import { getDialect } from "../src/dialect.js";
 import {
   BaseRepository,
   Model,
@@ -6,6 +8,9 @@ import {
   column,
   createEngine,
   customType,
+  insert,
+  join,
+  select,
 } from "../src/index.js";
 
 const DAY = new Date("2026-01-15T00:00:00.000Z");
@@ -35,6 +40,37 @@ describe("date columns", () => {
     expect(codecs?.text?.toDb("2026-01-15")).toEqual(DAY);
     expect(codecs?.day?.toDb(null)).toBeNull();
     expect(codecsOf(Plain)).toBeNull();
+  });
+
+  it("compare with the time of day of the operand, in a table or in a join", () => {
+    const noon = new Date("2026-01-15T12:00:00.000Z");
+    const pg = getDialect("postgresql");
+    const single = pg.compile(
+      select(Holiday).where({ day: { lt: noon, gte: DAY } }).node,
+    );
+    const joined = pg.compile(join(Holiday, "h").where({ "h.day": noon }).node);
+    const joinedDay = pg.compile(join(Holiday, "h").where({ "h.day": DAY }).node);
+    expect(single.params.map((p) => p instanceof CalendarDate)).toEqual([false, true]);
+    expect(joined.params.map((p) => p instanceof CalendarDate)).toEqual([false]);
+    expect(joinedDay.params.map((p) => p instanceof CalendarDate)).toEqual([true]);
+  });
+
+  it("store the day of a date with a time of day", () => {
+    const noon = new Date("2026-01-15T12:00:00.000Z");
+    const { params } = getDialect("postgresql").compile(
+      insert(Holiday).values({ id: 1, day: noon }).node,
+    );
+    expect(params[1]).toBeInstanceOf(CalendarDate);
+    expect(params[1]).toEqual(noon);
+  });
+
+  it("convert a custom type in the filter of a join", () => {
+    const { params } = getDialect("sqlite").compile(
+      join(Plain, "p")
+        .leftJoin(Holiday, "h", { "p.id": "h.id" })
+        .where({ "h.text": "2026-01-15" }).node,
+    );
+    expect(params).toEqual([DAY]);
   });
 
   it("keep what SQLite has always stored", async () => {

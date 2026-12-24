@@ -15,6 +15,9 @@
 const ISO_TIMESTAMP: RegExp =
   /^(\d{4,6})-(\d{2})-(\d{2}) (\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,6}))?$/;
 
+/** A time of day followed by its zone: `12:00:00Z`, `12:00-03`, `12:00:00 +05:30`. */
+const EXPLICIT_ZONE: RegExp = /:\d{2}(?:\.\d+)?\s*(?:Z|[+-]\d{2}(?::?\d{2}){0,2})$/i;
+
 /** The names of UTC, which need no calendar lookup. */
 const UTC_NAME: RegExp = /^(?:Etc\/)?(?:UTC|UCT|GMT|Universal|Zulu)$/i;
 
@@ -169,12 +172,14 @@ export function parseNaiveTimestamp(text: string, zone: string | undefined): Dat
  *
  * @param value The instant, or what `new Date` accepts for one.
  * @param zone The session's `TimeZone`, as the server reported it.
- * @returns The text to bind. For a zone the runtime does not know, the UTC time.
+ * @returns The text to bind. For a zone the runtime does not know, the UTC time. A
+ *   text that names no zone is already wall-clock time, and goes as it is.
  */
 export function formatNaiveTimestamp(
   value: Date | string | number,
   zone: string | undefined,
 ): string {
+  if (typeof value === "string" && !EXPLICIT_ZONE.test(value)) return value;
   const instant: number = new Date(value).getTime();
   const offset: number = offsetOf(zone)?.at(instant) ?? 0;
   return new Date(instant + offset).toISOString();

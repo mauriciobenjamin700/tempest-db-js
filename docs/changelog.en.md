@@ -3,6 +3,29 @@
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project adopts [Semantic Versioning](https://semver.org/).
 
+## [0.11.1] — 2026-12-24
+
+An independent review of 0.11.0 found what it was missing.
+
+### Fixed
+
+- **One connection's `TimeZone` changed what the others read** (a 0.11.0 defect). A
+  `SET TIME ZONE` in a transaction silently shifted every `timestamp` without time zone read
+  on the same pool. The zone is now the one the pool's first connection gets when it opens.
+- **A transaction running several statements in parallel could still wait forever** when the
+  connection dropped: only the running one was rejected. Now all of them are.
+- **`engine.close()` never finished** if a connection dropped while it waited for running
+  work.
+- **A query after `engine.close()` could open a pool that nobody closed.** It now rejects with
+  `CONNECTION_ENDED`.
+- **A filter on a `date` column takes the operand's time into account again** (a 0.11.0
+  defect). `{ day: { lt: now } }` left today's rows out. An operand at midnight UTC still
+  stands for the day.
+- **A text without a zone written to a `timestamp` goes as it is**, microseconds included. A
+  text with an explicit zone is an instant, and is stored the way a `Date` would be.
+- **The `where` of a join converts custom types and `date`**, like a single table's. Code that
+  passed an already converted value to a join must pass the domain one.
+
 ## [0.11.0] — 2026-12-24
 
 Connections that die and times without a zone: two places where PostgreSQL was right and the

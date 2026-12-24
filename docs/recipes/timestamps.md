@@ -75,7 +75,9 @@ console.log(fresh.updatedAt > fresh.createdAt); // true — updatedAt avançou s
 
     `column.datetime()` vira `TIMESTAMP` sem fuso: guarda a hora de parede, e o que dá
     sentido a ela é o `TimeZone` da **sessão**. O pacote grava e lê por esse fuso, então o
-    `Date` que volta é o que foi gravado, seja qual for o fuso do processo. Mas a hora
+    `Date` que volta é o que foi gravado, seja qual for o fuso do processo. Vale o fuso com
+    que o pool abre: não use `SET TIME ZONE` numa sessão que grava essas colunas. Além disso,
+    a hora
     repetida no fim do horário de verão é ambígua, e mudar o `TimeZone` do servidor muda o
     significado das linhas antigas. `column.datetime({ timezone: true })` (`TIMESTAMPTZ`)
     não tem nenhum dos dois problemas.

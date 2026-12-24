@@ -16,6 +16,7 @@ import {
   Model,
   column,
   createEngine,
+  join,
   sql,
 } from "../src/index.js";
 
@@ -127,6 +128,80 @@ describe.skipIf(!url)("PostgreSQL — timestamp without time zone", () => {
       expect(await repo.list({ day: { in: [next] } })).toEqual([]);
       await repo.update({ id: 2 }, { day: next });
       expect((await repo.getById(2)).day).toEqual(next);
+    } finally {
+      await engine.close();
+    }
+  });
+
+  it("is not affected by the zone another connection switched to", async () => {
+    const engine = createEngine(url as string, {
+      pool: { size: 2 },
+      driverOptions: { connection: { TimeZone: "UTC" } },
+    });
+    const noon = "SELECT timestamp '2026-01-15 12:00:00' AS v";
+    const expected = [{ v: new Date("2026-01-15T12:00:00.000Z") }];
+    try {
+      const reads = await engine.session().transaction(async (tx) => {
+        await tx.raw("SET LOCAL TIME ZONE 'Asia/Tokyo'").all();
+        return Promise.all([engine.session().raw(noon).all(), tx.raw(noon).all()]);
+      });
+      expect(reads).toEqual([expected, expected]);
+    } finally {
+      await engine.close();
+    }
+  });
+
+  it("still tells the application about session parameters", async () => {
+    const seen: string[] = [];
+    const engine = engineIn("Asia/Kolkata", {
+      onparameter: (key: string, value: string) => seen.push(`${key}=${value}`),
+    });
+    try {
+      await engine.session().raw("SELECT 1").all();
+      expect(seen).toContain("TimeZone=Asia/Kolkata");
+    } finally {
+      await engine.close();
+    }
+  });
+
+  it("stores a text as the server would, and an explicit zone as an instant", async () => {
+    const engine = engineIn("America/Sao_Paulo");
+    const stored = async (value: unknown): Promise<string | undefined> => {
+      const rows = await engine
+        .session()
+        .raw<{ v: string }>("SELECT ($1::timestamp)::text AS v", [value])
+        .all();
+      return rows[0]?.v;
+    };
+    try {
+      expect(await stored("2026-01-15 12:00:00.123456")).toBe(
+        "2026-01-15 12:00:00.123456",
+      );
+      expect(await stored("2026-01-15")).toBe("2026-01-15 00:00:00");
+      expect(await stored("infinity")).toBe("infinity");
+      expect(await stored("2026-01-15T12:00:00Z")).toBe("2026-01-15 09:00:00");
+      expect(await stored("2026-01-15T12:00:00+03:00")).toBe("2026-01-15 06:00:00");
+    } finally {
+      await engine.close();
+    }
+  });
+
+  it("filters a joined date column by its day", async () => {
+    const engine = engineIn("America/Sao_Paulo");
+    try {
+      await createTable(engine);
+      const repo = new BaseRepository(Stamp, engine.session());
+      const day = new Date("2026-01-15T00:00:00.000Z");
+      await repo.create({ id: 1, day });
+      const rows = await engine
+        .session()
+        .execute(
+          join(Stamp, "a")
+            .innerJoin(Stamp, "b", { "a.id": "b.id" })
+            .where({ "a.day": day }),
+        )
+        .all();
+      expect(rows.map(({ a }) => a.id)).toEqual([1]);
     } finally {
       await engine.close();
     }
