@@ -141,6 +141,7 @@ type Operation =
   | { kind: "alter_primary_key"; table: string;
       from: readonly string[]; to: readonly string[] }
   | { kind: "recreate_table"; from: TableIR; to: TableIR } // rebuild do SQLite
+  | { kind: "repair"; table: string; fix: RepairFix }      // só PostgreSQL; veja §6
   | { kind: "execute"; up: string; down: string | null }   // escape hatch (data migration)
 ```
 
@@ -157,6 +158,7 @@ type Operation =
 | `create_index` | `drop_index` (e vice-versa) |
 | `add_constraint` | `drop_constraint` (e vice-versa) |
 | `alter_primary_key` / `recreate_table` | a mesma, trocando `from`/`to` |
+| `repair` | ela mesma: o schema que deixa é o que o histórico já tinha |
 | `execute {up,down}` | `execute {up:down, down:up}`; se `down` for `null` → **irreversível** |
 
 Como cada op carrega o necessário pra se inverter (a IR de uma tabela/coluna
@@ -283,6 +285,17 @@ dados:
 - **Modo não-interativo** (CI): nunca adivinha; sempre `drop`+`add`, com um **aviso** por
   tabela ou coluna apagada. `--autorename` aceita todos os candidatos, e
   `--rename-table`/`--rename-column` dizem um por um.
+
+### Repair: quando o histórico está certo e o banco não
+
+O drift tem duas origens. Se alguém mexeu no banco à mão, os modelos ou uma migração nova
+resolvem. Se uma versão antiga registrou uma mudança sem fazê-la, o replay já está no
+estado certo e o diff sai vazio para sempre.
+
+`revision --repair` compara o **banco** com o replay e emite operações `repair`, que o
+replay ignora. Cada uma confere no catálogo antes de agir, porque o mesmo arquivo roda em
+bancos que nunca estiveram errados. O que é para apagar é achado pela definição, e não
+pelo nome: a constraint certa pode ter o mesmo nome da errada.
 
 ---
 

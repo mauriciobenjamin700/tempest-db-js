@@ -282,19 +282,39 @@ What the rebuild takes care of:
 
 ## 7. Drift: does the DB diverge from the models?
 
-`introspectSqlite` reads the live schema from the database; `checkDrift` compares it
-with the models and returns a list of divergences (empty = no drift). The comparison
-is at the level of SQLite's **affinity**, so `varchar` vs `TEXT` is **not** a false
-positive:
+`checkDriftAsync` reads the live schema and compares it with the models. It returns a list
+of differences; an empty one means they are the same:
 
 ```ts
-import { checkDrift } from "tempest-db-js/migrations";
+import { checkDriftAsync } from "tempest-db-js/migrations";
 
-const issues = checkDrift(driver, [User, Post]);
+const issues = await checkDriftAsync(driver, "postgresql", [User, Post]);
 if (issues.length > 0) {
   console.error("schema drift:", issues); // great as a CI gate
 }
 ```
+
+On SQLite with a sync driver, `checkDrift(driver, models)` answers without `await`.
+
+| What is compared | PostgreSQL | SQLite |
+| --- | --- | --- |
+| Tables and columns, missing or left over | ✅ | ✅ |
+| Type | with length, precision, time zone, `json`/`jsonb`, enum values and array element | by affinity: `varchar` and `TEXT` are the same |
+| Nullability and primary key | ✅ | ✅ |
+| Numbering (`identity()` and the key's) | ✅ | — |
+| `UNIQUE` and foreign keys, with `ON DELETE`/`ON UPDATE` | ✅ | ✅ |
+| Indexes: name, columns, uniqueness, and whether they are partial | ✅ | ✅ |
+| `CHECK` | by name only | — |
+
+On PostgreSQL it looks at the schema an unqualified name resolves to (`public`, unless
+`search_path` says otherwise).
+
+!!! info "What is left out"
+
+    The text of a `CHECK`, of a partial index's predicate and of a default come back from
+    the database rewritten, and comparing them with the model would report every difference
+    in spelling. An index over an expression (`lower(email)`) cannot be declared in a
+    model, so it is not reported either.
 
 ## 8. CLI (programmatic)
 
