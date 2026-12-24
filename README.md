@@ -116,10 +116,14 @@ export default defineMigrationConfig({
 ```
 
 ```bash
-npx tempest-db revision -m "add users" --autogenerate   # detects renames interactively
-npx tempest-db upgrade                                   # apply pending migrations
-npx tempest-db current | history | heads | check
+npx tempest-db revision -m "add users" --autogenerate > migrations/0001_users.ts
+npx tempest-db upgrade                 # apply pending migrations
+npx tempest-db upgrade --sql           # print the script instead
+npx tempest-db downgrade 1             # revert the last one
+npx tempest-db current                 # also: history, heads, check
 ```
+
+Renames are asked about on a terminal. Each migration and the row that records it run in one transaction, under a lock on PostgreSQL and SQLite. An argument a command does not take is an error, and nothing runs.
 
 HTTP integration recipes (Hono, Express, Fastify) live in the [docs](https://mauriciobenjamin700.github.io/tempest-db-js/).
 

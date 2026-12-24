@@ -134,12 +134,17 @@ describe("migration CLI", () => {
     expect(auto).toContain("rename_column");
     expect(auto).not.toContain("drop_column");
 
-    // Without --autorename the safe drop + add is emitted instead.
-    const safe = (
-      await runMigrationCli(["revision", "-m", "rename", "--autogenerate"], cfg)
-    ).lines.join("\n");
-    expect(safe).toContain("drop_column");
-    expect(safe).not.toContain("rename_column");
+    // Without --autorename the column is replaced: SQLite does it in one rebuild,
+    // and the data that goes with it is named in a warning.
+    const safe = await runMigrationCli(
+      ["revision", "-m", "rename", "--autogenerate"],
+      cfg,
+    );
+    expect(safe.lines.join("\n")).toContain("recreate_table");
+    expect(safe.lines.join("\n")).not.toContain("rename_column");
+    expect(safe.warnings?.join("\n")).toMatch(
+      /drops the column users\.name and its data.*--rename-column users\.name:/,
+    );
     driver.close();
   });
 

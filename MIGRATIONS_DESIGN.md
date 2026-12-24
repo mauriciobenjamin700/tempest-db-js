@@ -371,21 +371,28 @@ Espelha o vocabulário do Alembic (familiaridade) com nomes claros:
 
 | Comando | Faz |
 |---|---|
-| `tempest-db-js revision -m "msg"` | Cria migração **vazia** (up/down em branco). |
-| `tempest-db-js revision --autogenerate -m "msg"` | Diff models × replay → migração preenchida. |
-| `tempest-db-js upgrade head` | Aplica até o(s) head(s). |
-| `tempest-db-js upgrade +1` / `<rev>` | Aplica N passos / até revisão. |
-| `tempest-db-js downgrade -1` / `<rev>` / `base` | Reverte. |
-| `tempest-db-js current` | Revisão(ões) aplicada(s) no banco. |
-| `tempest-db-js history` | Mostra o DAG (ascii). |
-| `tempest-db-js heads` | Lista heads (avisa se >1). |
-| `tempest-db-js merge <rev1> <rev2> -m "msg"` | Cria revisão de merge. |
-| `tempest-db-js stamp <rev>` | Marca como aplicada sem rodar (adoção em base existente). |
-| `tempest-db-js check` | Falha se models divergem das migrações (gate de CI). |
-| `tempest-db-js upgrade head --sql` | **Offline**: imprime o SQL em vez de executar. |
+| `tempest-db revision -m "msg"` | Imprime uma migração **vazia**. |
+| `tempest-db revision -m "msg" --autogenerate` | Diff models × replay → migração preenchida. |
+| … `--autorename` / `--rename-table` / `--rename-column` | Renomeações, sem perguntar. |
+| `tempest-db revision -m "msg" --repair` | Diff banco × replay → operações `repair` (PostgreSQL). |
+| `tempest-db upgrade` | Aplica todas as pendentes. |
+| `tempest-db upgrade --sql` | **Offline**: imprime o script, com transações e tabela de versões. |
+| `tempest-db downgrade [N]` | Reverte as `N` últimas (padrão 1). `N` é um inteiro a partir de 1. |
+| `tempest-db current` | Revisões aplicadas no banco. |
+| `tempest-db history` | Histórico em ordem de aplicação. |
+| `tempest-db heads` | Lista heads. |
+| `tempest-db check` | Falha se banco, migrações e models divergem (gate de CI). |
 
-`tempest-db-js check` no CI é o que impede "esqueci de gerar a migração": se o diff
+`tempest-db check` no CI é o que impede "esqueci de gerar a migração": se o diff
 models×replay não for vazio, falha o build.
+
+- **Argumento que o comando não conhece é erro**, com código 1, e nada roda. Não há `head`,
+  `base`, `+1` nem `<rev>` como no Alembic: quando existiam só neste documento,
+  `downgrade base` revertia uma migração e saía com 0.
+- O resultado vai para a saída padrão; pergunta, aviso e erro, para a de erro.
+- O `bin` fecha o driver do config no fim. O `runMigrationCli` não fecha: o driver é de
+  quem o abriu.
+- Não existem ainda: `merge` (uma revisão com dois pais é escrita à mão) e `stamp`.
 
 ---
 

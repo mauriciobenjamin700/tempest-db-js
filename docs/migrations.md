@@ -328,7 +328,8 @@ import { runMigrationCli } from "tempest-db-js/migrations";
 const config = { driver, dialect: "sqlite" as const, migrations, models: [User, Post] };
 await runMigrationCli(["upgrade"], config);                 // aplica pendentes
 await runMigrationCli(["upgrade", "--sql"], config);        // imprime SQL (offline)
-await runMigrationCli(["downgrade", "1"], config);          // reverte
+await runMigrationCli(["downgrade"], config);               // reverte a última
+await runMigrationCli(["downgrade", "3"], config);          // reverte as três últimas
 await runMigrationCli(["current"], config);                 // revisões aplicadas
 await runMigrationCli(["history"], config);                 // DAG
 await runMigrationCli(["heads"], config);                   // pontas
@@ -338,6 +339,70 @@ await runMigrationCli(["revision", "-m", "x", "--autogenerate"], config);
 
 `replaySchema(migrations)` reconstrói a IR "atual" sem banco — é o que o
 `--autogenerate` compara com os modelos.
+
+| Comando | Faz |
+| --- | --- |
+| `current` | Lista as revisões aplicadas. |
+| `history` / `heads` | Mostra o histórico, com ✓ no que já rodou / as pontas dele. |
+| `upgrade` | Aplica as pendentes. |
+| `upgrade --sql` | Imprime o script e não muda nada. |
+| `downgrade [N]` | Reverte as `N` últimas; sem `N`, uma. |
+| `check` | Compara banco, migrações e modelos. Sai com 1 se algo difere. |
+| `revision -m <msg>` | Imprime uma migração vazia. |
+| … `--autogenerate` | Preenche com a diferença entre as migrações e os modelos. |
+| … `--autorename` | Trata como renomeação todo par sem ambiguidade. |
+| … `--rename-table <de>:<para>` | Diz uma renomeação de tabela. Pode repetir. |
+| … `--rename-column <tabela>.<de>:<para>` | Diz uma renomeação de coluna. Pode repetir. |
+| … `--repair` | Preenche com o que falta no banco segundo as próprias migrações. |
+
+!!! danger "Argumento desconhecido é erro, e nada roda"
+
+    Estes comandos mudam e apagam dados de produção, então nada é ignorado em silêncio.
+    `downgrade base`, `downgrade -1`, `upgrade head` e um `--sql` com erro de digitação
+    saem com código 1 e não tocam no banco.
+
+O executável `tempest-db` faz o mesmo com o config do diretório (ou de `--config`),
+**fecha o driver** no fim e termina sozinho. O `runMigrationCli` deixa o driver aberto,
+porque quem o abriu ainda pode precisar dele.
+
+```bash
+npx tempest-db revision -m "add role" --autogenerate > migrations/0002_role.ts
+```
+
+A migração vai para a saída padrão. As perguntas sobre renomeação e os avisos vão para a
+de erro, e cada tabela ou coluna que a migração apaga ganha um aviso com o comando que a
+transformaria em renomeação.
+
+### O script do `--sql`
+
+É o que o `upgrade` faria, completo: cria a tabela de versões, põe cada migração na sua
+transação e registra a revisão. Quem o roda à mão pode seguir com o `upgrade` depois.
+
+```bash
+npx tempest-db upgrade --sql > pendentes.sql
+```
+
+### Consertar um banco que não é o que as migrações dizem
+
+Versões até a 0.11 registravam no PostgreSQL algumas mudanças sem fazê-las: uma coluna
+que virou enum ficava `TEXT`, uma chave perdia a numeração, e um `UNIQUE` ou uma chave
+estrangeira mudados numa coluna existente não mudavam. As migrações estão certas e o
+banco não, então o `--autogenerate` não vê nada. O `check` vê, e avisa:
+
+```bash
+npx tempest-db check
+npx tempest-db revision -m "repair" --repair > migrations/0009_repair.ts
+npx tempest-db upgrade
+```
+
+O `--repair` compara o banco com o histórico, e por isso pede que não haja migração
+pendente. Cada operação confere antes de agir: a mesma migração não faz nada num banco
+que está certo, e reverter também não.
+
+!!! warning "Leia a migração antes de aplicar"
+
+    Uma restrição que nenhuma migração declara é apagada, e pode ter sido criada à mão de
+    propósito. Cada uma aparece num aviso ao gerar.
 
 ### PostgreSQL pelo CLI
 
@@ -369,9 +434,9 @@ export default defineMigrationConfig({
 
 !!! warning "`check` por dialeto"
 
-    `checkDriftAsync` roteia: **SQLite** via `introspectSqliteAsync`,
-    **PostgreSQL** via `information_schema`, e **MySQL** devolve uma mensagem
-    explícita de "não implementado" — a introspecção MySQL ainda não existe.
+    `checkDriftAsync` roteia: **SQLite** pelos `PRAGMA`s, **PostgreSQL** pelo
+    `pg_catalog`, e **MySQL** devolve uma mensagem explícita de "não implementado" — a
+    introspecção MySQL ainda não existe.
 
 ## 9. Backup e restore
 
@@ -431,11 +496,15 @@ que ainda não migra é exatamente o que alguém precisa dumpar.
 
 ## Recap
 
-- `reflectSchema(models)` → IR; `diffSchema(atual, alvo)` → operações tipadas.
+- `reflectSchema(models)` → IR; `planMigration(atual, alvo, { dialect, renames })` →
+  operações tipadas, só do que mudou.
 - `generateMigration(...)` → arquivo TS editável com `up()`/`down()` invertido.
 - `MigrationRunner.upgrade/downgrade` aplica/reverte de verdade, com version table;
   o CLI usa o `AsyncMigrationRunner` e roda nos 3 bancos.
 - Cada migração é **uma transação sob uma trava** (PostgreSQL e SQLite); quem não
   aceita transação declara `transaction: false`.
+- `check` compara banco, migrações e modelos; `revision --repair` conserta um banco que
+  não é o que as migrações dizem.
+- Argumento desconhecido no CLI é erro, e nada roda.
 - Grafo **DAG** (`topoOrder`/`heads`) suporta branch/merge.
 - **SQL só no renderer do dialeto** — nunca um `.sql` solto.

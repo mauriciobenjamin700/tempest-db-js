@@ -329,7 +329,8 @@ import { runMigrationCli } from "tempest-db-js/migrations";
 const config = { driver, dialect: "sqlite" as const, migrations, models: [User, Post] };
 await runMigrationCli(["upgrade"], config);                 // apply pending
 await runMigrationCli(["upgrade", "--sql"], config);        // print SQL (offline)
-await runMigrationCli(["downgrade", "1"], config);          // revert
+await runMigrationCli(["downgrade"], config);               // revert the last one
+await runMigrationCli(["downgrade", "3"], config);          // revert the last three
 await runMigrationCli(["current"], config);                 // applied revisions
 await runMigrationCli(["history"], config);                 // DAG
 await runMigrationCli(["heads"], config);                   // tips
@@ -339,6 +340,71 @@ await runMigrationCli(["revision", "-m", "x", "--autogenerate"], config);
 
 `replaySchema(migrations)` reconstructs the "current" IR without a database — it's what
 `--autogenerate` compares against the models.
+
+| Command | Does |
+| --- | --- |
+| `current` | Lists the applied revisions. |
+| `history` / `heads` | Shows the history, with ✓ on what already ran / its tips. |
+| `upgrade` | Applies the pending ones. |
+| `upgrade --sql` | Prints the script and changes nothing. |
+| `downgrade [N]` | Reverts the last `N`; one, without `N`. |
+| `check` | Compares database, migrations and models. Exits with 1 when something differs. |
+| `revision -m <msg>` | Prints an empty migration. |
+| … `--autogenerate` | Fills it with the difference between the migrations and the models. |
+| … `--autorename` | Takes every unambiguous pair for a rename. |
+| … `--rename-table <from>:<to>` | States a table rename. Can be repeated. |
+| … `--rename-column <table>.<from>:<to>` | States a column rename. Can be repeated. |
+| … `--repair` | Fills it with what the database lacks according to its own migrations. |
+
+!!! danger "An unknown argument is an error, and nothing runs"
+
+    These commands change and delete production data, so nothing is silently ignored.
+    `downgrade base`, `downgrade -1`, `upgrade head` and a mistyped `--sql` exit with code
+    1 and do not touch the database.
+
+The `tempest-db` executable does the same with the config of the directory (or of
+`--config`), **closes the driver** at the end and exits by itself. `runMigrationCli` leaves
+the driver open, because whoever opened it may still need it.
+
+```bash
+npx tempest-db revision -m "add role" --autogenerate > migrations/0002_role.ts
+```
+
+The migration goes to standard output. The questions about renames and the warnings go to
+standard error, and each table or column the migration deletes gets a warning with the
+command that would make it a rename.
+
+### The `--sql` script
+
+It is all `upgrade` would do: it creates the version table, puts each migration in its
+transaction and records the revision. Whoever runs it by hand can go on with `upgrade`
+afterwards.
+
+```bash
+npx tempest-db upgrade --sql > pending.sql
+```
+
+### Repairing a database that is not what its migrations say
+
+Versions up to 0.11 recorded some changes on PostgreSQL without making them: a column that
+became an enum stayed `TEXT`, a key lost its numbering, and a `UNIQUE` or a foreign key
+changed on an existing column did not change. The migrations are right and the database is
+not, so `--autogenerate` sees nothing. `check` does, and says so:
+
+```bash
+npx tempest-db check
+npx tempest-db revision -m "repair" --repair > migrations/0009_repair.ts
+npx tempest-db upgrade
+```
+
+`--repair` compares the database with the history, which is why it wants no migration
+pending. Every operation looks before it acts: the same migration does nothing on a
+database that is right, and neither does reverting it.
+
+!!! warning "Read the migration before applying it"
+
+    A constraint no migration declares is dropped, and it may have been created by hand on
+    purpose. Each one shows up in a warning when the file is generated.
 
 ### PostgreSQL through the CLI
 
@@ -370,9 +436,9 @@ export default defineMigrationConfig({
 
 !!! warning "`check` per dialect"
 
-    `checkDriftAsync` routes: **SQLite** through `introspectSqliteAsync`,
-    **PostgreSQL** through `information_schema`, and **MySQL** returns an explicit
-    "not implemented" message — MySQL introspection does not exist yet.
+    `checkDriftAsync` routes: **SQLite** through its `PRAGMA`s, **PostgreSQL** through
+    `pg_catalog`, and **MySQL** returns an explicit "not implemented" message — MySQL
+    introspection does not exist yet.
 
 ## 9. Backup and restore
 
@@ -431,11 +497,15 @@ be migrated yet is exactly the one somebody needs a dump of.
 
 ## Recap
 
-- `reflectSchema(models)` → IR; `diffSchema(current, target)` → typed operations.
+- `reflectSchema(models)` → IR; `planMigration(current, target, { dialect, renames })` →
+  typed operations, only for what changed.
 - `generateMigration(...)` → editable TS file with inverted `up()`/`down()`.
 - `MigrationRunner.upgrade/downgrade` really applies/reverts, with a version table;
   the CLI uses `AsyncMigrationRunner` and runs on all three databases.
 - Each migration is **one transaction under a lock** (PostgreSQL and SQLite); one that
   does not take a transaction says `transaction: false`.
+- `check` compares database, migrations and models; `revision --repair` fixes a database
+  that is not what its migrations say.
+- An unknown argument on the CLI is an error, and nothing runs.
 - **DAG** graph (`topoOrder`/`heads`) supports branch/merge.
 - **SQL only in the dialect renderer** — never a loose `.sql` file.
