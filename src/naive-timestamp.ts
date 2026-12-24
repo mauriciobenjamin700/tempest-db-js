@@ -9,6 +9,8 @@
  * read back three hours late. postgres.js 4 binds the UTC digits instead, whatever
  * the session. This module reads and writes by the session's zone, so both agree
  * with the server.
+ *
+ * It also reads a `timestamptz`, whose text says its own offset, for postgres.js 3.
  */
 
 /** What PostgreSQL prints for a `timestamp` under the ISO date style. */

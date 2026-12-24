@@ -1366,7 +1366,13 @@ export class AsyncSession {
     }
   }
 
-  /** Lazily iterate result rows. Uses driver streaming when available. */
+  /**
+   * Iterate result rows without reading them all first.
+   *
+   * On PostgreSQL the rows come from a cursor, which holds one connection of the pool
+   * until the loop ends, by any way out of it. MySQL has no such thing here: its rows
+   * are read all at once.
+   */
   stream<B extends Executable>(builder: B): AsyncIterableIterator<RowOf<B>> {
     return this.active().rowsOf(builder);
   }
