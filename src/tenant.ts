@@ -12,7 +12,7 @@
  */
 
 import type { AsyncSession } from "./engine.js";
-import type { InferModel, ModelClass, WhereInput } from "./index.js";
+import type { InferModel, ModelClass, WhereArg, WhereInput } from "./index.js";
 import { and, columnsOf } from "./index.js";
 import { BaseRepository } from "./repository.js";
 
@@ -67,11 +67,11 @@ export class TenantScopedRepository<C extends ModelClass> extends BaseRepository
    * @returns The filters plus the tenant predicate.
    */
   protected override scopeFilters(
-    filters?: WhereInput<InferModel<C>>,
-  ): WhereInput<InferModel<C>> | undefined {
+    filters?: WhereArg<InferModel<C>>,
+  ): WhereArg<InferModel<C>> {
     const tenant = { [this.scope.column]: this.scope.id } as WhereInput<InferModel<C>>;
     if (!filters) return tenant;
-    return and<InferModel<C>>(filters, tenant) as unknown as WhereInput<InferModel<C>>;
+    return and<InferModel<C>>(filters, tenant);
   }
 
   /**

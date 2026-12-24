@@ -49,8 +49,8 @@ const rows = session
 ```
 
 A linha tem `status` (coluna de grupo, tipada pelo modelo) + `n` e `total` (os
-aliases). `count()` é sempre `number`; `sum`/`avg`/`min`/`max` são `number | null`
-(null quando o grupo não tem valores).
+aliases). `count()` é sempre `number`; `sum`/`avg` são `number | null` (null quando o
+grupo não tem valores); `min`/`max` têm o tipo **da coluna**.
 
 ## Filtrando antes de agrupar
 
@@ -70,13 +70,67 @@ select(Order)
 | `count()` | `COUNT(*)` | `number` |
 | `sum("col")` | `SUM(col)` | `number \| null` |
 | `avg("col")` | `AVG(col)` | `number \| null` |
-| `min("col")` | `MIN(col)` | `number \| null` |
-| `max("col")` | `MAX(col)` | `number \| null` |
+| `min("col")` | `MIN(col)` | tipo da coluna `\| null` |
+| `max("col")` | `MAX(col)` | tipo da coluna `\| null` |
+| `firstOf("col", { orderBy })` | valor na primeira linha do grupo | tipo da coluna `\| null` |
 
-!!! note "min/max são para colunas numéricas"
+!!! info "O mesmo tipo em todo banco"
 
-    `min`/`max` retornam `number | null`. Para colunas não-numéricas (texto,
-    datas), o valor volta cru do driver — trate o tipo você mesmo.
+    O PostgreSQL devolve `COUNT`, `SUM` e `AVG` como string (lá são `bigint` e
+    `numeric`); o SQLite, como número. O resultado é convertido para o tipo declarado:
+    `count()` é `number` nos dois, e `max("createdAt")` é `Date` nos dois.
+
+!!! tip "Soma que não cabe em `number`"
+
+    `sum` devolve `number`, que perde precisão acima de 2^53. Para um total exato,
+    some no banco como texto: `session.raw("SELECT SUM(cents)::text AS total ...")`.
+
+## Várias contagens numa leitura só
+
+`.filter()` restringe **uma** agregação, sem mexer nas vizinhas:
+
+```ts
+select(Order).aggregate(["region"], {
+  all: count(),
+  paid: count().filter({ status: "paid" }),
+  revenue: sum("amount").filter({ status: "paid" }),
+});
+// COUNT(*) AS "all", COUNT(*) FILTER (WHERE "status" = $1) AS "paid", ...
+```
+
+A tabela é lida uma vez, e não uma por condição. Vale para PostgreSQL e SQLite; o MySQL
+não tem `FILTER` e o dialeto lança — lá, use `sum(caseWhen(...))`.
+
+## O valor da linha mais recente de cada grupo
+
+`max("name")` responde o **último nome em ordem alfabética**. O nome que a pessoa usa
+**hoje** é o da linha mais recente dela:
+
+```ts
+import { firstOf, max, select } from "tempest-db-js";
+
+select(Message).aggregate(["author"], {
+  name: firstOf("authorName", { orderBy: [["sentAt", "desc"]] }),
+  lastAt: max("sentAt"),
+});
+// rows: { author: string; name: string | null; lastAt: Date | null }[]
+```
+
+!!! tip "Pular linha sem valor"
+
+    Se a linha mais recente tem `authorName` nulo, o resultado é nulo. Para pegar o
+    último nome **conhecido**, filtre:
+
+    ```ts
+    firstOf("authorName", { orderBy: [["sentAt", "desc"]] })
+      .filter({ authorName: { isNull: false } });
+    ```
+
+!!! note "Onde funciona"
+
+    PostgreSQL e SQLite 3.44+ (a primeira versão com `ORDER BY` dentro de agregação). No
+    SQLite o valor passa por JSON, então coluna `blob` é recusada pelo banco. No MySQL o
+    dialeto lança.
 
 ## HAVING — filtrar pelo resultado da agregação
 
@@ -135,7 +189,8 @@ const statuses = session
 ## Recap
 
 - `.aggregate(groupBy, spec)` → linha = colunas de grupo + aliases de agregação.
-- `count` → `number`; `sum/avg/min/max` → `number | null`.
+- `count` → `number`; `sum/avg` → `number | null`; `min/max/firstOf` → tipo da coluna.
+- `.filter()` restringe uma agregação; `firstOf` lê a primeira linha do grupo.
 - `where` filtra antes do `GROUP BY`; `.having()` filtra depois, pelos aliases;
   `[]` como groupBy agrega a tabela toda.
 - `.orderBy(alias)` ordena pelo resultado da agregação.

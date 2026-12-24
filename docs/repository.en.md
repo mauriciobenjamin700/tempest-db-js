@@ -138,6 +138,7 @@ A single-column key still takes the bare value (`getById(7)`) **and** the object
 | --- | --- |
 | `existsExcluding(filters, key)` | uniqueness **on an update**: "does another row already use this e-mail?" |
 | `bulkUpsert(rows, { conflictColumns, update? })` | batch `ON CONFLICT`, one statement |
+| `bulkInsertIgnore(rows, { conflictColumns })` | batch insert that skips a repeated row, returning how many went in |
 | `softDelete(key)` / `restore(key)` | the `withSoftDelete` mixin's other half |
 | `deleteBatch(keys)` | `DELETE ... WHERE id IN (...)`, returning the count |
 | `changesSince({ since, cursor, limit })` | delta sync for an offline client |
@@ -162,6 +163,32 @@ Writing N rows, the new value cannot be a literal — each row has its own. So t
 references the incoming row: `sql.excluded("col")`, which becomes `excluded."col"` on
 PostgreSQL and SQLite and `VALUES(col)` on MySQL. `update:` restricts which columns get
 overwritten.
+
+### `bulkInsertIgnore`
+
+```ts
+const added = await messages.bulkInsertIgnore(rows, {
+  conflictColumns: ["session", "messageId"],
+});
+```
+
+For an importer or a webhook receiver, where seeing the same row twice is expected and the
+first copy wins. The batch is split into statements that fit the driver's parameter limit,
+inside one transaction when there is more than one: all of it is stored, or nothing.
+
+!!! note "No signals"
+
+    `preSave`/`postSave` do not fire here nor in `bulkUpsert`: the database is what skipped
+    or overwrote each row, and the repository does not know which ones.
+
+### A composed filter in any method
+
+Every method that takes a filter accepts the object form **or** the result of
+`and`/`or`/`not`/`col(...)`:
+
+```ts
+await users.count(or<UserRow>({ role: "admin" }, { age: { gt: 65 } }));
+```
 
 ### `softDelete` / `restore`
 
@@ -218,7 +245,7 @@ await docs.create({ title: "new" });   // tenantId filled in
 ```
 
 The predicate joins **every** read — `list`, `first`, `exists`, `count`, `getById`,
-`paginate`, `cursorPaginate`, `update`, `delete` — because those methods go through a
+`paginate`, `cursorPaginate`, `update`, `delete`, `bulkUpsert` — because those methods go through a
 single scoping point (`scopeFilters`), not because each one remembers.
 
 !!! danger "Another tenant's row is "not found", not "forbidden""

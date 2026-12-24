@@ -138,6 +138,7 @@ Chave de uma coluna continua aceitando o valor cru (`getById(7)`) **e** o objeto
 | --- | --- |
 | `existsExcluding(filtros, chave)` | unicidade **num update**: "outro registro já usa este e-mail?" |
 | `bulkUpsert(linhas, { conflictColumns, update? })` | `ON CONFLICT` em lote, um statement |
+| `bulkInsertIgnore(linhas, { conflictColumns })` | insert em lote que pula a linha repetida, devolvendo quantas entraram |
 | `softDelete(chave)` / `restore(chave)` | par do mixin `withSoftDelete` |
 | `deleteBatch(chaves)` | `DELETE ... WHERE id IN (...)`, devolvendo a contagem |
 | `changesSince({ since, cursor, limit })` | sync incremental (delta) para cliente offline |
@@ -163,6 +164,32 @@ Numa gravação de N linhas o valor novo não pode ser literal — cada linha te
 isso o `SET` referencia a linha que está entrando: `sql.excluded("col")`, que vira
 `excluded."col"` no PostgreSQL e no SQLite e `VALUES(col)` no MySQL. `update:` restringe
 quais colunas são sobrescritas.
+
+### `bulkInsertIgnore`
+
+```ts
+const novas = await messages.bulkInsertIgnore(rows, {
+  conflictColumns: ["session", "messageId"],
+});
+```
+
+Para importador e receptor de webhook, onde ver a mesma linha duas vezes é esperado e a
+primeira cópia vale. O lote é quebrado em statements que cabem no limite de parâmetros do
+driver, dentro de uma transação quando passa de um: grava tudo ou nada.
+
+!!! note "Sem signals"
+
+    `preSave`/`postSave` não disparam aqui nem no `bulkUpsert`: quem pulou ou sobrescreveu
+    a linha foi o banco, e o repositório não sabe quais foram.
+
+### Filtro composto em qualquer método
+
+Todo método que recebe filtro aceita a forma de objeto **ou** o resultado de
+`and`/`or`/`not`/`col(...)`:
+
+```ts
+await users.count(or<UserRow>({ role: "admin" }, { age: { gt: 65 } }));
+```
 
 ### `softDelete` / `restore`
 
@@ -219,7 +246,7 @@ await docs.create({ title: "novo" });  // tenantId preenchido
 ```
 
 O predicado entra em **toda** leitura — `list`, `first`, `exists`, `count`, `getById`,
-`paginate`, `cursorPaginate`, `update`, `delete` — porque os métodos passam por um único
+`paginate`, `cursorPaginate`, `update`, `delete`, `bulkUpsert` — porque os métodos passam por um único
 ponto de escopo (`scopeFilters`), não porque cada um lembra.
 
 !!! danger "Linha de outro tenant é "não encontrada", não "proibida""

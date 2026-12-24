@@ -51,7 +51,7 @@ describe("ON CONFLICT with a partial-index predicate", () => {
       'INSERT INTO "outbound_messages" ("id", "consumer", "idempotencyKey", "status", "attempts") ' +
         "VALUES ($1, $2, $3, $4, $5) " +
         'ON CONFLICT ("consumer", "idempotencyKey") WHERE "consumer" = $6 ' +
-        'DO UPDATE SET "status" = $7 WHERE "attempts" < $8',
+        'DO UPDATE SET "status" = $7 WHERE "outbound_messages"."attempts" < $8',
     );
     expect(compiled.params).toEqual(["a", "c", "k", "queued", 0, "c", "retry", 5]);
   });

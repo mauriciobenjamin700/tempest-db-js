@@ -173,17 +173,27 @@ function insertColumns(rows: readonly Record<string, unknown>[]): string[] {
   return columns;
 }
 
+/**
+ * Whether a written value goes into the statement text instead of a parameter.
+ *
+ * @param value One value of an insert row or of a conflict patch.
+ * @returns True for a `sql.*` fragment and for a built expression such as `col()`.
+ */
+function isRendered(value: unknown): boolean {
+  return isSqlExpression(value) || isExpression(value);
+}
+
 /** True when any value written by an INSERT is a SQL expression, not a literal. */
 function insertHasExpression(node: InsertNode): boolean {
   for (const row of node.values) {
     for (const value of Object.values(row)) {
-      if (isSqlExpression(value)) return true;
+      if (isRendered(value)) return true;
     }
   }
   const update = node.onConflict?.update;
   if (update && update !== "nothing") {
     for (const value of Object.values(update)) {
-      if (isSqlExpression(value)) return true;
+      if (isRendered(value)) return true;
     }
   }
   return false;
@@ -461,14 +471,20 @@ export abstract class BaseDialect {
    *
    * @param expr The branded expression.
    * @param params The parameter collector for the statement being compiled.
+   * @param names The node's property → column map, for `sql.excluded`.
    * @returns The SQL text of the expression.
    */
-  protected renderExpression(expr: SqlExpression, params: Params): string {
+  protected renderExpression(
+    expr: SqlExpression,
+    params: Params,
+    names: NameMap | undefined,
+  ): string {
     const token = expr.expression;
     if (typeof token === "string") return renderPortableToken(token, this.name);
     if ("raw" in token) return token.raw;
     if ("excluded" in token) {
-      return renderExcluded(this.quoteId(token.excluded), token.excluded, this.name);
+      const name = names?.[token.excluded] ?? token.excluded;
+      return renderExcluded(this.quoteId(name), name, this.name);
     }
     const parts = token.parts;
     let sql = parts[0] ?? "";
@@ -479,11 +495,15 @@ export abstract class BaseDialect {
   }
 
   /** Render one write value: a SQL expression inline, anything else as a parameter. */
-  protected renderValue(value: unknown, params: Params): string {
-    if (isSqlExpression(value)) return this.renderExpression(value, params);
+  protected renderValue(
+    value: unknown,
+    params: Params,
+    names: NameMap | undefined,
+  ): string {
+    if (isSqlExpression(value)) return this.renderExpression(value, params, names);
     // A column reference written into a SET: `UPDATE ... SET tier = c.tier`.
     if (isExpression(value)) {
-      return this.renderExpr(value.node, params, (k) => this.columnId(k, undefined));
+      return this.renderExpr(value.node, params, (k) => this.columnId(k, names));
     }
     return params.bind(value);
   }
@@ -539,20 +559,25 @@ export abstract class BaseDialect {
    * by contrast, accepts the output alias everywhere, so it is emitted as
    * written.
    *
+   * The `WITH` clause is compiled before the projection because it comes first in
+   * the text: with positional `?` placeholders, a parameter in the projection
+   * bound ahead of the ones inside the CTE would swap places with them.
+   *
    * @param node The select AST.
    * @param params The parameter collector.
    * @returns The SQL text.
    */
   private compileSelect(node: SelectNode, params: Params): string {
     const names = node.names;
+    const withClause = this.compileWith(node.with, params);
     let cols: string;
     if (node.aggregates.length > 0) {
       // Grouped/aggregate query: SELECT group cols + `FN(col) AS "alias"`.
       const groupSel = node.groupBy.map((c) => this.columnId(c, names));
-      const aggSel = node.aggregates.map((a) => {
-        const inner = this.aggregateOperand(a, params, names);
-        return `${a.fn.toUpperCase()}(${inner}) AS ${this.quoteId(a.alias)}`;
-      });
+      const aggSel = node.aggregates.map(
+        (a) =>
+          `${this.renderAggregate(a, params, names, codecEncoder(node.codecs))} AS ${this.quoteId(a.alias)}`,
+      );
       cols = [...groupSel, ...aggSel].join(", ");
     } else {
       cols =
@@ -568,7 +593,7 @@ export abstract class BaseDialect {
     const from = node.alias
       ? `${this.quoteId(node.table)} AS ${this.quoteId(node.alias)}`
       : this.quoteId(node.table);
-    let sql = `${this.compileWith(node.with, params)}SELECT ${node.distinct ? "DISTINCT " : ""}${cols} FROM ${from}`;
+    let sql = `${withClause}SELECT ${node.distinct ? "DISTINCT " : ""}${cols} FROM ${from}`;
 
     const where = this.compileCondition(
       node.where,
@@ -588,8 +613,7 @@ export abstract class BaseDialect {
       const having = this.compileCondition(node.having, params, (key) => {
         const agg = aggByAlias.get(key);
         if (!agg) return this.columnId(key, names);
-        const inner = this.aggregateOperand(agg, params, names);
-        return `${agg.fn.toUpperCase()}(${inner})`;
+        return this.renderAggregate(agg, params, names, codecEncoder(node.codecs));
       });
       if (having) sql += ` HAVING ${having}`;
     }
@@ -686,7 +710,7 @@ export abstract class BaseDialect {
     const rowsSql = node.values
       .map((row) => {
         const cells = columns.map((c) =>
-          this.renderValue((row as Record<string, unknown>)[c] ?? null, params),
+          this.renderValue((row as Record<string, unknown>)[c] ?? null, params, names),
         );
         return `(${cells.join(", ")})`;
       })
@@ -701,10 +725,15 @@ export abstract class BaseDialect {
         conflictCols,
         () => {
           const key = conflictCols[cursor++] as string;
-          return this.renderValue((update as Record<string, unknown>)[key], params);
+          return this.renderValue(
+            (update as Record<string, unknown>)[key],
+            params,
+            names,
+          );
         },
         names,
         params,
+        node.table,
       );
     }
     sql += this.compileReturning(node.returning, names);
@@ -752,6 +781,7 @@ export abstract class BaseDialect {
         () => this.placeholder(++position),
         names,
         params,
+        node.table,
       );
     }
     sql += this.compileReturning(node.returning, names);
@@ -772,6 +802,9 @@ export abstract class BaseDialect {
    * @param nextValue Yields the SQL for the next `DO UPDATE` assignment value.
    * @param names The node's property → column map, if any.
    * @param params The parameter collector, for the predicates.
+   * @param table The table being written. `updateWhere` names it: a bare column
+   *   there could also be the one of `excluded`, and PostgreSQL refuses it as
+   *   ambiguous.
    * @returns The SQL text, leading space included.
    */
   protected renderConflict(
@@ -780,6 +813,7 @@ export abstract class BaseDialect {
     nextValue: () => string,
     names: NameMap | undefined,
     params: Params,
+    table: string,
   ): string {
     const idFor = (key: string): string => this.columnId(key, names);
     const target = onConflict.target.map(idFor).join(", ");
@@ -790,7 +824,11 @@ export abstract class BaseDialect {
       .map((c) => `${idFor(c)} = ${nextValue()}`)
       .join(", ");
     let sql = ` ON CONFLICT ${targetSql} DO UPDATE SET ${assignments}`;
-    const updateWhere = this.compileCondition(onConflict.updateWhere, params, idFor);
+    const updateWhere = this.compileCondition(
+      onConflict.updateWhere,
+      params,
+      (key) => `${this.quoteId(table)}.${idFor(key)}`,
+    );
     if (updateWhere) sql += ` WHERE ${updateWhere}`;
     return sql;
   }
@@ -800,7 +838,7 @@ export abstract class BaseDialect {
     const sets = Object.entries(node.set)
       .map(
         ([col, value]) =>
-          `${this.columnId(col, names)} = ${this.renderValue(value, params)}`,
+          `${this.columnId(col, names)} = ${this.renderValue(value, params, names)}`,
       )
       .join(", ");
     let sql = `UPDATE ${this.quoteId(node.table)} SET ${sets}`;
@@ -1026,6 +1064,64 @@ export abstract class BaseDialect {
    * @returns The SQL text of the expression.
    */
   /**
+   * Render one aggregate call, its `FILTER` included.
+   *
+   * @param agg The aggregate term.
+   * @param params The parameter collector.
+   * @param names The node's column-name map.
+   * @param encode Converts a filter operand for its column's custom type.
+   * @returns The SQL text, without the alias.
+   */
+  private renderAggregate(
+    agg: AggregateTerm,
+    params: Params,
+    names: NameMap | undefined,
+    encode: ReturnType<typeof codecEncoder>,
+  ): string {
+    const operand = this.aggregateOperand(agg, params, names);
+    const order = (agg.orderBy ?? [])
+      .map((term) => {
+        const id =
+          typeof term.column === "string"
+            ? this.columnId(term.column, names)
+            : this.renderExpr(term.column, params, (k) => this.columnId(k, names));
+        return `${id} ${term.direction === "desc" ? "DESC" : "ASC"}`;
+      })
+      .join(", ");
+    const condition = this.compileCondition(
+      agg.filter,
+      params,
+      (k) => this.columnId(k, names),
+      encode,
+    );
+    const filter = condition ? this.aggregateFilter(condition) : "";
+    if (agg.fn === "first") return this.firstAggregate(operand, order, filter);
+    return `${agg.fn.toUpperCase()}(${operand})${filter}`;
+  }
+
+  /**
+   * Render the `FILTER` clause of an aggregate.
+   *
+   * @param condition The rendered predicate.
+   * @returns The clause, leading space included.
+   */
+  protected aggregateFilter(condition: string): string {
+    return ` FILTER (WHERE ${condition})`;
+  }
+
+  /**
+   * Render "the value of `operand` in the first row by `order`".
+   *
+   * @param operand The rendered column.
+   * @param order The rendered `ORDER BY` terms.
+   * @param filter The rendered `FILTER` clause, or an empty string.
+   * @returns The SQL text.
+   */
+  protected firstAggregate(operand: string, order: string, filter: string): string {
+    return `(ARRAY_AGG(${operand} ORDER BY ${order})${filter})[1]`;
+  }
+
+  /**
    * Render what an aggregate is applied to: `*`, a column, or an expression.
    *
    * An expression operand is what makes a conditional aggregate
@@ -1177,6 +1273,8 @@ export abstract class BaseDialect {
       case "datetime":
       case "timestamp":
         return "TIMESTAMP";
+      case "timestamptz":
+        return "TIMESTAMP WITH TIME ZONE";
       case "uuid":
         return "UUID";
       case "json":
@@ -1327,6 +1425,15 @@ export abstract class BaseDialect {
 export class SqliteDialect extends BaseDialect {
   readonly name = "sqlite" as const;
 
+  /** SQLite has no arrays, so the ordered values travel through a JSON one. */
+  protected override firstAggregate(
+    operand: string,
+    order: string,
+    filter: string,
+  ): string {
+    return `json_extract(json_group_array(${operand} ORDER BY ${order})${filter}, '$[0]')`;
+  }
+
   /**
    * SQLite explains with `EXPLAIN QUERY PLAN`, and has no `ANALYZE` — the plain
    * `EXPLAIN` there dumps bytecode, which answers a different question.
@@ -1471,6 +1578,18 @@ const mysqlQuotedIds = new Map<string, string>();
 export class MysqlDialect extends BaseDialect {
   readonly name = "mysql" as const;
 
+  /** MySQL has no `FILTER` clause. */
+  protected override aggregateFilter(): string {
+    throw new Error(
+      "MySQL has no FILTER clause for aggregates; aggregate a caseWhen() instead.",
+    );
+  }
+
+  /** MySQL has no ordered array aggregate. */
+  protected override firstAggregate(): string {
+    throw new Error("firstOf() is PostgreSQL/SQLite only.");
+  }
+
   protected placeholder(): string {
     return "?";
   }
@@ -1568,6 +1687,7 @@ export class MysqlDialect extends BaseDialect {
         return "DATE";
       case "datetime":
       case "timestamp":
+      case "timestamptz":
         return "DATETIME";
       case "json":
       case "jsonb":

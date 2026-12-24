@@ -4,11 +4,13 @@ import {
   BaseRepository,
   Model,
   RecordNotFound,
+  col,
   column,
   createEngine,
   getDialect,
   insert,
   sql,
+  update,
   withSoftDelete,
   withTimestamps,
 } from "../src/index.js";
@@ -147,6 +149,37 @@ describe("BaseRepository — the methods that were missing", () => {
 
   it("changesSince refuses a model with no updatedAt", async () => {
     await expect(plains.changesSince({})).rejects.toThrow(/has no "updatedAt" column/);
+  });
+});
+
+describe("column names inside a written value", () => {
+  class Renamed extends Model {
+    static override tablename = "renamed";
+    static override naming = "snake_case" as const;
+    id = column.integer().primaryKey();
+    lastSeen = column.integer().notNull();
+    firstSeen = column.integer().notNull();
+  }
+
+  it("resolves sql.excluded and col() to the database name", () => {
+    const upsert = insert(Renamed)
+      .values({ id: 1, lastSeen: 1, firstSeen: 1 })
+      .onConflictDoUpdate(["id"], { lastSeen: sql.excluded("lastSeen") });
+    expect(getDialect("postgresql").compile(upsert.node).sql).toContain(
+      'DO UPDATE SET "last_seen" = excluded."last_seen"',
+    );
+    const keep = insert(Renamed)
+      .values({ id: 1, lastSeen: 1, firstSeen: 1 })
+      .onConflictDoUpdate(["id"], { lastSeen: col("firstSeen") as never });
+    const compiled = getDialect("postgresql").compile(keep.node);
+    expect(compiled.sql).toContain('DO UPDATE SET "last_seen" = "first_seen"');
+    expect(compiled.params).toEqual([1, 1, 1]);
+    const copy = update(Renamed)
+      .set({ lastSeen: col("firstSeen") as never })
+      .where({ id: 1 });
+    expect(getDialect("postgresql").compile(copy.node).sql).toContain(
+      'SET "last_seen" = "first_seen"',
+    );
   });
 });
 
