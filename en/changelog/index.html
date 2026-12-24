@@ -1,0 +1,4088 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="ORM type-safe e class-based para TypeScript — ergonomia do SQLAlchemy 2.0 trazida pro mundo JS/TS. Schema declarativo por classes, query builder com inferência forte, foco em SQLite e PostgreSQL. Base do futuro tempest-ts-sdk.">
+      
+      
+      
+        <link rel="canonical" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/changelog/">
+      
+      
+        <link rel="prev" href="../contributing/">
+      
+      
+      
+        
+          <link rel="alternate" href="../../changelog/" hreflang="pt">
+        
+          <link rel="alternate" href="./" hreflang="en">
+        
+      
+      
+      <link rel="icon" href="../../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.7.6">
+    
+    
+      
+        <title>Changelog - tempest-db-js</title>
+      
+    
+    
+      <link rel="stylesheet" href="../../assets/stylesheets/main.484c7ddc.min.css">
+      
+        
+        <link rel="stylesheet" href="../../assets/stylesheets/palette.ab4e12ef.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+    <script>__md_scope=new URL("../..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#changelog" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow md-header--lifted" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href="../" title="tempest-db-js" class="md-header__button md-logo" aria-label="tempest-db-js" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            tempest-db-js
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Changelog
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme)" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="indigo"  aria-label="Mudar para tema claro"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Mudar para tema claro" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m14.3 16-.7-2h-3.2l-.7 2H7.8L11 7h2l3.2 9zM20 8.69V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12zm-9.15 3.96h2.3L12 9z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: light)" data-md-color-scheme="default" data-md-color-primary="deep-purple" data-md-color-accent="deep-purple"  aria-label="Mudar para tema escuro"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Mudar para tema escuro" for="__palette_2" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="(prefers-color-scheme: dark)" data-md-color-scheme="slate" data-md-color-primary="deep-purple" data-md-color-accent="deep-purple"  aria-label="Usar preferência do sistema"  type="radio" name="__palette" id="__palette_2">
+    
+      <label class="md-header__button md-icon" title="Usar preferência do sistema" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+      <div class="md-header__option">
+  <div class="md-select">
+    
+    <button class="md-header__button md-icon" aria-label="Select language">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="m12.87 15.07-2.54-2.51.03-.03A17.5 17.5 0 0 0 14.07 6H17V4h-7V2H8v2H1v2h11.17C11.5 7.92 10.44 9.75 9 11.35 8.07 10.32 7.3 9.19 6.69 8h-2c.73 1.63 1.73 3.17 2.98 4.56l-5.09 5.02L4 19l5-5 3.11 3.11zM18.5 10h-2L12 22h2l1.12-3h4.75L21 22h2zm-2.62 7 1.62-4.33L19.12 17z"/></svg>
+    </button>
+    <div class="md-select__inner">
+      <ul class="md-select__list">
+        
+          <li class="md-select__item">
+            <a href="../../changelog/" hreflang="pt" class="md-select__link">
+              Português (BR)
+            </a>
+          </li>
+        
+          <li class="md-select__item">
+            <a href="./" hreflang="en" class="md-select__link">
+              English (US)
+            </a>
+          </li>
+        
+      </ul>
+    </div>
+  </div>
+</div>
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/mauriciobenjamin700/tempest-db-js" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+  </div>
+  <div class="md-source__repository">
+    mauriciobenjamin700/tempest-db-js
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+    
+      
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Home
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../installation/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Installation
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../tutorial/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Tutorial
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../recipes/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Recipes
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../examples/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Examples
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../guide/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Guide
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../roadmap/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Roadmap
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+  
+    <li class="md-tabs__item">
+      <a href="../contributing/" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Contributing
+
+      </a>
+    </li>
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    <li class="md-tabs__item md-tabs__item--active">
+      <a href="./" class="md-tabs__link">
+        
+  
+  
+    
+  
+  Changelog
+
+      </a>
+    </li>
+  
+
+      
+    </ul>
+  </div>
+</nav>
+    
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href="../" title="tempest-db-js" class="md-nav__button md-logo" aria-label="tempest-db-js" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    tempest-db-js
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/mauriciobenjamin700/tempest-db-js" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+  </div>
+  <div class="md-source__repository">
+    mauriciobenjamin700/tempest-db-js
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Home
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../installation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Installation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../tutorial/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Tutorial
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_3" id="__nav_3_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Tutorial
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorial/models/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Models
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorial/queries/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Queries
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorial/mutations/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Insert, update, delete
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorial/execution/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Running queries
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../tutorial/joins/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Joins
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../recipes/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Recipes
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_4" id="__nav_4_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Recipes
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../recipes/constraints/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Chaves estrangeiras e UNIQUE
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../recipes/timestamps/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    created_at / updated_at
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../recipes/mixins/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Model mixins
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../recipes/pagination/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Typed pagination
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../recipes/aggregations/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Aggregations & DISTINCT
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../recipes/upsert/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Upsert (ON CONFLICT)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../recipes/active-record/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Active-record (opt-in)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../recipes/unit-of-work/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Unit of work (opt-in)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../recipes/logging/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Logging & errors
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../recipes/integrity-errors/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Integrity errors (409)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../recipes/signals/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Repository signals
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../recipes/audit/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Audit trail
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../recipes/sqlite-drivers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Choosing the SQLite driver
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../recipes/transactions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Transactions & savepoints
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../recipes/json-enum/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    JSON & enum columns
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../recipes/custom-types/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Custom column types
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../recipes/serialization/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Serialization (row ↔ JSON)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../recipes/postgres/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Connecting to PostgreSQL
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../recipes/queue/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    A durable queue on PostgreSQL
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../recipes/outbox/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Transactional outbox
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../recipes/naming/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Column names
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../recipes/arrays/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    PostgreSQL array columns
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../recipes/case-insensitive/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Case-insensitive comparison
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../recipes/text-search/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Text search
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../recipes/raw-sql/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Raw SQL at runtime
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../recipes/expressions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Expressions in where
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../recipes/set-operations/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Set operations
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../recipes/window-functions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Window functions
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../recipes/cte/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CTEs (WITH and WITH RECURSIVE)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../recipes/mysql/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MySQL: what changes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../examples/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Examples
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_5" id="__nav_5_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Examples
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/todo-cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Todo CLI (SQLite)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/blog/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Blog (relations + joins)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/rest-api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    REST API (Hono + Repository)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/express-api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    REST API (Express + Repository)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/fastify-api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    REST API (Fastify + Repository)
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../examples/migrations-workflow/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Migrations workflow
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../guide/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Guide
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_6" id="__nav_6_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Guide
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Architecture
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../repository/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Repository
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../migrations/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Migrations
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    API reference
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../roadmap/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Roadmap
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../contributing/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Contributing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Changelog
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Changelog
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#0100-2026-12-24" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        [0.10.0] — 2026-12-24
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="[0.10.0] — 2026-12-24">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#security" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Security
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#added" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Added
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#changed" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Changed
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#fixed" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fixed
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#091-2026-09-05" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        [0.9.1] — 2026-09-05
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="[0.9.1] — 2026-09-05">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#fixed_1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fixed
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#090-2026-09-05" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        [0.9.0] — 2026-09-05
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="[0.9.0] — 2026-09-05">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#breaking" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ⚠️ Breaking
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#added_1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Added
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#fixed_2" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fixed
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#080-2026-09-05" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        [0.8.0] — 2026-09-05
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="[0.8.0] — 2026-09-05">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#added_2" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Added
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#breaking_1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ⚠️ Breaking
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#fixed_3" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fixed
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#070-2026-08-30" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        [0.7.0] — 2026-08-30
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="[0.7.0] — 2026-08-30">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#breaking_2" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ⚠️ Breaking
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#added_3" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Added
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#fixed_4" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fixed
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#known-limitations" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Known limitations
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#060-2026-08-30" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        [0.6.0] — 2026-08-30
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="[0.6.0] — 2026-08-30">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#breaking_3" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ⚠️ Breaking
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#added_4" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Added
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#fixed_5" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fixed
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#known-limitations_1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Known limitations
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#050-2026-08-30" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        [0.5.0] — 2026-08-30
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="[0.5.0] — 2026-08-30">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#added_5" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Added
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#fixed_6" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fixed
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#documented" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Documented
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#known-limitations_2" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Known limitations
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#040-2026-07-09" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        [0.4.0] — 2026-07-09
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="[0.4.0] — 2026-07-09">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#added_6" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Added
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#010-2026-06-29" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        [0.1.0] — 2026-06-29
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="[0.1.0] — 2026-06-29">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#added_7" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Added
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#notes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Notes
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#0100-2026-12-24" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        [0.10.0] — 2026-12-24
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="[0.10.0] — 2026-12-24">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#security" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Security
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#added" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Added
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#changed" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Changed
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#fixed" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fixed
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#091-2026-09-05" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        [0.9.1] — 2026-09-05
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="[0.9.1] — 2026-09-05">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#fixed_1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fixed
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#090-2026-09-05" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        [0.9.0] — 2026-09-05
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="[0.9.0] — 2026-09-05">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#breaking" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ⚠️ Breaking
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#added_1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Added
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#fixed_2" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fixed
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#080-2026-09-05" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        [0.8.0] — 2026-09-05
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="[0.8.0] — 2026-09-05">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#added_2" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Added
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#breaking_1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ⚠️ Breaking
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#fixed_3" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fixed
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#070-2026-08-30" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        [0.7.0] — 2026-08-30
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="[0.7.0] — 2026-08-30">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#breaking_2" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ⚠️ Breaking
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#added_3" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Added
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#fixed_4" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fixed
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#known-limitations" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Known limitations
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#060-2026-08-30" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        [0.6.0] — 2026-08-30
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="[0.6.0] — 2026-08-30">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#breaking_3" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        ⚠️ Breaking
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#added_4" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Added
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#fixed_5" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fixed
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#known-limitations_1" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Known limitations
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#050-2026-08-30" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        [0.5.0] — 2026-08-30
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="[0.5.0] — 2026-08-30">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#added_5" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Added
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#fixed_6" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fixed
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#documented" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Documented
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#known-limitations_2" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Known limitations
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#040-2026-07-09" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        [0.4.0] — 2026-07-09
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="[0.4.0] — 2026-07-09">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#added_6" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Added
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#010-2026-06-29" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        [0.1.0] — 2026-06-29
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="[0.1.0] — 2026-06-29">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#added_7" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Added
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#notes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Notes
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+    <a href="https://github.com/mauriciobenjamin700/tempest-db-js/edit/main/docs/changelog.en.md" title="Edit this page" class="md-content__button md-icon" rel="edit">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20.71 7.04c.39-.39.39-1.04 0-1.41l-2.34-2.34c-.37-.39-1.02-.39-1.41 0l-1.84 1.83 3.75 3.75M3 17.25V21h3.75L17.81 9.93l-3.75-3.75z"/></svg>
+    </a>
+  
+  
+
+
+<h1 id="changelog">Changelog<a class="headerlink" href="#changelog" title="Permanent link">&para;</a></h1>
+<p>The format follows <a href="https://keepachangelog.com/en/1.1.0/">Keep a Changelog</a> and the
+project adopts <a href="https://semver.org/">Semantic Versioning</a>.</p>
+<h2 id="0100-2026-12-24">[0.10.0] — 2026-12-24<a class="headerlink" href="#0100-2026-12-24" title="Permanent link">&para;</a></h2>
+<p>What a messaging gateway had to write by hand on top of the package, brought into it, and
+the defects found on the way.</p>
+<h3 id="security">Security<a class="headerlink" href="#security" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong><code>TenantScopedRepository.bulkUpsert</code> overwrote another tenant's row.</strong> A conflict with
+  somebody else's row ran the <code>DO UPDATE</code> on it, content and tenant. Every row is now stamped
+  with the repository's tenant, a row of another tenant <strong>throws</strong>, and a conflict with
+  somebody else's row leaves it untouched (it is absent from the result). Anyone calling
+  <code>bulkUpsert</code> on a scoped repository should upgrade.</li>
+</ul>
+<h3 id="added">Added<a class="headerlink" href="#added" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong><code>firstOf(column, { orderBy })</code></strong> — a column's value in each group's first row: every
+  author's <strong>current</strong> name, which <code>max("name")</code> does not answer. PostgreSQL and SQLite
+  3.44+.</li>
+<li><strong><code>.filter(condition)</code> on any aggregate</strong> — <code>COUNT(*) FILTER (WHERE ...)</code>, for several
+  counts in a single read of the table. PostgreSQL and SQLite.</li>
+<li><strong><code>min</code>/<code>max</code> typed by the column</strong> — <code>max("createdAt")</code> is <code>Date | null</code>, in the type and
+  in the value. Over an expression it stays <code>number | null</code>.</li>
+<li><strong><code>cursorPaginate</code> by several columns</strong> — <code>orderBy: ["sentAt", "seq"]</code>. The primary key
+  stays out when the ordering already has a <code>unique().notNull()</code> column.</li>
+<li><strong><code>repo.bulkInsertIgnore(rows, { conflictColumns })</code></strong> — a batch insert that skips what is
+  already stored, split at the driver's parameter limit and atomic.</li>
+<li><strong><code>column.bigInteger().identity({ always? })</code></strong> — a column numbered by the database outside
+  the primary key, with DDL, <code>ALTER</code> and drift detection on PostgreSQL.</li>
+<li><strong>A composed filter in every repository method</strong> — <code>and</code>/<code>or</code>/<code>not</code>/<code>col(...)</code> where only
+  the object form fitted.</li>
+<li><strong><code>cast(x, "timestamptz")</code></strong> and <strong><code>session.dialectName</code></strong>.</li>
+</ul>
+<h3 id="changed">Changed<a class="headerlink" href="#changed" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>The cursor predicate bounds the first column on its own</strong> (<code>a &lt;= v AND (a &lt; v OR ...)</code>),
+  which lets an index seek to the page. The rows are the same, and a cursor issued by 0.9
+  stays valid.</li>
+</ul>
+<h3 id="fixed">Fixed<a class="headerlink" href="#fixed" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong><code>cursorPaginate</code> and <code>changesSince</code> lost or repeated rows on PostgreSQL</strong> when ordered by
+  an instant written by <code>now()</code>: the database keeps microseconds and the cursor went through
+  a <code>Date</code>, which keeps milliseconds. The cursor now carries the database's text.</li>
+<li><strong>A tampered cursor threw a <code>TypeError</code> or a <code>SyntaxError</code></strong> when it had no keys or carried a
+  value its column cannot hold. It is always an <code>InvalidCursor</code> now.</li>
+<li><strong><code>count</code>, <code>sum</code> and <code>avg</code> came back as a string on PostgreSQL</strong> (<code>"2"</code>), although typed
+  <code>number</code>.</li>
+<li><strong><code>bulkUpsert</code> failed on a model with mapped column names</strong> (<code>naming = "snake_case"</code> or
+  <code>.name()</code>): <code>sql.excluded("writtenAt")</code> came out as <code>excluded."writtenAt"</code>. The same went
+  for <code>col(...)</code> inside <code>set()</code>, and in an upsert's patch <code>col(...)</code> became a parameter.</li>
+<li><strong><code>onConflictDoUpdate(..., { updateWhere })</code> failed on PostgreSQL</strong> with <code>column reference
+  is ambiguous</code>: the column is now qualified by its table.</li>
+<li><strong><code>repo.count()</code> read every primary key into memory</strong> to count them. It is a <code>COUNT(*)</code> now.</li>
+<li><strong>Swapped parameters on SQLite</strong> when the projection and a CTE both had parameters in the
+  same query.</li>
+</ul>
+<h2 id="091-2026-09-05">[0.9.1] — 2026-09-05<a class="headerlink" href="#091-2026-09-05" title="Permanent link">&para;</a></h2>
+<p>A packaging fix found while validating the published 0.9.0 artifact.</p>
+<h3 id="fixed_1">Fixed<a class="headerlink" href="#fixed_1" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>Each entry point shipped its own copy of the core</strong>, and the consequence was silent:
+  <code>tempest-db-js/migrations</code> and the <code>tempest-db</code> binary each carried <strong>their own</strong>
+  <code>Column</code>, so a model built through the main entry reflected as having <strong>no columns at
+  all</strong> — <code>instanceof Column</code> compared two different classes. In practice <code>reflectTable</code>
+  returned <code>{}</code>, the <code>CREATE TABLE</code> came out with only the constraints, and
+  <code>tempest-db check</code> saw nothing. The core is now bundled <strong>once</strong>, at the root, and the
+  other entries load it by the package's own name (a self-reference through <code>exports</code>),
+  with a packaging test asserting on the <strong>built</strong> files — the defect is invisible in the
+  source tree, which is a single module graph (surfaced by #48, but it affected the whole
+  migration workflow for as long as the subpath has existed).</li>
+</ul>
+<h2 id="090-2026-09-05">[0.9.0] — 2026-09-05<a class="headerlink" href="#090-2026-09-05" title="Permanent link">&para;</a></h2>
+<p>The #24–#51 cycle: 28 deliveries built on the analysis comparing this package against
+<code>tempest-fastapi-sdk</code>'s database layer and SQLAlchemy 2.0's surface. Three axes:
+<strong>correctness</strong> (a foreign key that was never enforced, a truncated composite key, a date
+format the package could not read back), <strong>query surface</strong> (CTEs, windows, set operations,
+EXISTS, CASE/CAST, writes that read another table) and <strong>what every service rewrote on top
+of the builder</strong> (mixins, cursor pagination, signals, outbox, audit, tenancy, integrity
+errors, backups).</p>
+<h3 id="breaking">⚠️ Breaking<a class="headerlink" href="#breaking" title="Permanent link">&para;</a></h3>
+<ul>
+<li>
+<p><strong>The 3rd parameter of <code>SyncSession</code>/<code>AsyncSession</code> changed from <code>QueryLogger</code> to
+  <code>QueryHooks</code></strong> (<code>{ onQuery, onQueryEnd, slowQueryMs }</code>), and likewise for the
+  <code>SyncEngine</code>/<code>AsyncEngine</code> constructors. Users of <code>createEngine</code>/<code>createSyncEngine</code>
+  are unaffected; code constructing a session or engine by hand with a logger function
+  passes <code>{ onQuery: logger }</code> instead (#29).</p>
+</li>
+<li>
+<p><strong>SQLite now enforces <code>FOREIGN KEY</code>.</strong> Enforcement used to be off (SQLite's own
+  per-connection default), so an orphan <code>INSERT</code> was accepted and <code>ON DELETE CASCADE</code>
+  never fired. The engine now turns it on when any SQLite connection opens, on both
+  drivers. A database that already holds an orphan row will start rejecting writes that
+  touch it — which is the point. Escape hatch:
+  <code>{ sqlite: { foreignKeys: false } }</code> (#24).</p>
+</li>
+</ul>
+<h3 id="added_1">Added<a class="headerlink" href="#added_1" title="Permanent link">&para;</a></h3>
+<ul>
+<li>
+<p><strong>Opt-in unit of work with an identity map</strong> — <code>session.unitOfWork()</code> returns an
+  identity map plus a change log: <code>get</code> of the same key twice returns <strong>the same
+  instance</strong> with no second query, and one <code>flush()</code> writes everything in a transaction
+  (inserts → updates → deletes, the order that keeps a foreign key satisfied when a new
+  parent and its children go together). An update carries <strong>only</strong> what changed, with
+  <code>Date</code> and <code>Uint8Array</code> compared by content — by reference, every row holding a date
+  would be rewritten on every flush. A mid-flush failure rolls the set back and <strong>keeps</strong>
+  the tracked state, so it can be fixed and flushed again. <code>Tracked&lt;Row&gt;</code> distinguishes a
+  tracked row from a loose one in the type. The plain-object default path is unchanged
+  (#51).</p>
+</li>
+<li>
+<p><strong><code>aliased(Model, alias)</code></strong> — reads the same model under another name
+  (<code>FROM "employees" AS "sub"</code>). The join builder already required an alias, but
+  <code>select()</code> had no way to name its table, and without that a correlated subquery over the
+  <strong>same</strong> table was not expressible: both sides would carry the same name. The result is
+  a real model — same columns, naming and codecs — so <code>select</code>, <code>join</code>,
+  <code>col("alias.column")</code> and row coercion take it with no special casing. Table args are
+  <strong>not</strong> carried over: an alias is a way to read the table, not a second declaration of
+  it (#50).</p>
+</li>
+<li>
+<p><strong><code>customType({ base, toDb, fromDb })</code></strong> — a column type of your own (money in cents,
+  <code>Temporal</code>, a branded id, a value object). The conversion runs in all <strong>three</strong> places
+  that matter: writes (<code>values</code>/<code>set</code>), reads (row coercion, <code>RETURNING</code>, <code>stream</code>, joins)
+  and <strong><code>where</code> operands</strong> — including each element of an <code>in</code> and both ends of a
+  <code>between</code>. The DDL and the IR keep using the <code>base</code> type, so a custom type is invisible
+  to the schema and cannot cause drift. <code>null</code> passes straight through, and a SQL
+  expression is not converted — it is rendered (#49).</p>
+</li>
+<li>
+<p><strong><code>check()</code> and <code>index()</code> in <code>tableArgs</code></strong> — <code>CHECK</code> (with the expression in the <strong>same
+  language as <code>where</code></strong>, not a raw string, so the diff compares a tree instead of text) and
+  indexes, including unique and <strong>partial</strong> ones. They flow into the IR, the diff, the DDL
+  and introspection: migrations create and drop them, and SQLite's table rebuild
+  <strong>recreates the indexes</strong> instead of letting them vanish with the old table.
+  <code>tempest-db check</code> now compares explicit indexes on both databases; <code>CHECK</code>s and partial
+  indexes are deliberately <strong>left out of the comparison</strong> — the database returns the
+  expression as text, and comparing text against the tree would report a difference for
+  every spelling. A partial index on MySQL throws (#48).</p>
+</li>
+<li>
+<p><strong>Writes that read another table</strong> — <code>insert(M).fromSelect(columns, query)</code>
+  (<code>INSERT ... SELECT</code>, with the rows <strong>never passing through the Node process</strong>),
+  <code>update(M).from(Other, alias)</code> and <code>del(M).using(Other, alias)</code>. Where a dialect lacks
+  the clause the compiler <strong>throws</strong>, with the alternative in the message
+  (<code>UPDATE ... FROM</code> does not exist on MySQL; <code>DELETE ... USING</code> exists on neither SQLite
+  nor MySQL): emitting it anyway would be a server error, and dropping it would change
+  <strong>which rows</strong> are written (#47).</p>
+</li>
+<li>
+<p><strong><code>set()</code>/<code>values()</code> accept a column reference</strong> (<code>col("c.tier")</code>), not just a value or
+  <code>sql.raw</code> — without it <code>UPDATE ... FROM</code> would have no way to write the value coming
+  from the other table (#47).</p>
+</li>
+<li>
+<p><strong>CTEs: <code>cte</code> and <code>cteRecursive</code></strong> — <code>WITH</code> and <code>WITH RECURSIVE</code>. A CTE's <code>.model</code> is a
+  real model whose table is the CTE's name, so <code>select</code>, <code>join</code> and <code>where</code> take it with
+  no special casing. The recursive form walks a tree in a single query, and <code>RECURSIVE</code> is
+  emitted for the <strong>clause</strong> when any entry is recursive, as the standard requires. A
+  materialization hint (<code>MATERIALIZED</code> / <code>NOT MATERIALIZED</code>) for PostgreSQL 12+ (#46).</p>
+</li>
+<li>
+<p><strong><code>join(...).pick(alias)</code></strong> — projects <strong>one</strong> join source with bare column names
+  instead of the composite row. It is what makes a join fit where a single-table <code>SELECT</code>
+  fits: a CTE's recursive branch, a <code>UNION</code> branch. Without it the branch's columns
+  (<code>"c.id"</code>) do not line up with the CTE's. Set operations now accept such a join branch
+  (#46).</p>
+</li>
+<li>
+<p><strong>Window functions and <code>select().compute()</code></strong> — <code>over(fn, { partitionBy, orderBy,
+  frame })</code> with <code>rowNumber</code>, <code>rank</code>, <code>denseRank</code>, <code>percentRank</code>, <code>lag</code>, <code>lead</code>,
+  <code>firstValue</code>, <code>lastValue</code> and any aggregate. <code>compute({ alias: expression })</code> projects
+  by alias <strong>without grouping</strong>, so the row stays and the value comes with it — and the
+  alias lands in the row type, because <code>Expression</code> now carries the value's type. A
+  function that only exists inside a window returns a <code>WindowFn</code>, which <strong>only</strong> <code>over()</code>
+  accepts: using <code>lag()</code> without <code>OVER</code> stops being a database runtime error and becomes
+  a compile error (#45).</p>
+</li>
+<li>
+<p><strong>Backup and restore, from the CLI and programmatically</strong> — <code>tempest-db backup &lt;file&gt;
+  --url</code> and <code>tempest-db restore</code>, plus <code>backupDatabase</code>/<code>restoreDatabase</code>. PostgreSQL
+  uses <code>pg_dump</code>/<code>pg_restore</code>/<code>psql</code> with the format picked <strong>by the extension</strong> (<code>.sql</code>
+  plain, anything else custom), and the password travels in <code>PGPASSWORD</code> — never in
+  <code>argv</code>, which any process on the machine can read. SQLite uses <strong><code>VACUUM INTO</code></strong>, not a
+  file copy: with WAL on, the <code>.db</code> file alone is not the whole database, and
+  <code>VACUUM INTO</code> is consistent even while another connection writes. The driver suffix
+  (<code>postgresql+asyncpg</code>) is stripped before the tool is invoked, and a missing tool
+  becomes <code>BackupToolMissing</code>. Both commands are dispatched <strong>before</strong> the migration
+  config is loaded — a database that cannot be migrated yet is exactly the one needing a
+  dump (#44).</p>
+</li>
+<li>
+<p><strong>Append-only audit trail</strong> — <code>auditLogModel(table)</code> for the schema and
+  <code>enableAudit(Model, { log, actor, exclude })</code> to turn it on. One entry per
+  create/update/delete, with <code>rowKey</code> (a composite key in full), the action, an actor
+  resolved <strong>at write time</strong>, and a <code>{ column: [before, after] }</code> diff carrying <strong>only
+  what changed</strong> — an update with no delta writes nothing. Built on the signals (#36), so
+  the entry is written on the same session and therefore in the change's own transaction:
+  a rollback takes the entry with it, because a trail recording an uncommitted change is
+  worse than no trail (#43).</p>
+</li>
+<li>
+<p><strong><code>TenantScopedRepository</code></strong> — a repository bound to one tenant: the predicate joins
+  <strong>every</strong> read and the column is stamped on <strong>every</strong> write, because <code>BaseRepository</code>'s
+  methods now pass through a single scoping point (<code>scopeFilters</code> / <code>scopeWrite</code>,
+  protected and overridable) instead of each one remembering the <code>WHERE</code>. Another
+  tenant's row is "not found", not "forbidden" — telling them apart would already leak —
+  and writing while naming another tenant <strong>throws</strong> rather than being silently
+  overwritten. A model without the column makes the constructor throw (#42).</p>
+</li>
+<li>
+<p><strong><code>engine.explain(fn)</code></strong> — captures the plan of <strong>every</strong> statement a block runs, with
+  the parameters the code actually used (the block gets a recording session).
+  <code>EXPLAIN (FORMAT JSON)</code> on PostgreSQL, <code>EXPLAIN QUERY PLAN</code> on SQLite, plus a readable
+  <code>summary()</code> per plan. <code>analyze: true</code> <strong>executes</strong> the statement to measure it, so it is
+  refused for writes — analyzing an <code>UPDATE</code> would apply it twice — and SQLite throws,
+  since <code>EXPLAIN ANALYZE</code> does not exist there (#41).</p>
+</li>
+<li>
+<p><strong>Transactional outbox</strong> — <code>outboxModel(table)</code> for the schema and <code>OutboxRepository</code>
+  for the relay: <code>publish</code>, <code>pending</code>, <code>claim</code>, <code>markSent</code>, <code>markFailed</code> with backoff and
+  permanent give-up. <code>claim</code> uses <code>FOR UPDATE SKIP LOCKED</code> over a subquery, so two
+  concurrent relays take <strong>disjoint</strong> batches, and it increments <code>attempts</code> on the claim
+  itself, which gives a dead-letter policy for free. <code>publish()</code> deliberately does <strong>not</strong>
+  open its own transaction: atomicity comes from the re-entrant <code>transaction()</code>, with the
+  business row and the event on the same session — a <code>saveWithOutbox</code> would be a second
+  way to do the same thing (#40).</p>
+</li>
+<li>
+<p><strong>Set operations: <code>union</code>, <code>unionAll</code>, <code>intersect</code> and <code>except</code></strong> — they combine two or
+  more SELECTs into a builder executable like any other, with <strong>branch shapes checked at
+  compile time</strong> (the mistake the database only reports at runtime).
+  <code>orderBy</code>/<code>limit</code>/<code>offset</code> apply to the set; a branch carrying its own ordering or limit
+  is <strong>parenthesized</strong>, since otherwise those clauses would bind to the combined query —
+  a different query. <code>INTERSECT</code>/<code>EXCEPT</code> throw on MySQL, by scope (#39).</p>
+</li>
+<li>
+<p><strong><code>exists</code> / <code>notExists</code> and <code>scalar</code></strong> — correlated <code>EXISTS (...)</code>, the right shape
+  when only existence matters (the database can stop at the first match, which an <code>IN</code>
+  over a materialized set cannot), plus scalar subqueries as values. <code>scalar()</code> takes the
+  result of <code>.asSubquery(column)</code>, so a two-column scalar subquery is a <strong>compile</strong> error
+  instead of a runtime error in the database (#38).</p>
+</li>
+<li>
+<p><strong><code>where</code> accepts an expression in the object form</strong> — <code>{ userId: col("users.id") }</code>
+  compares two columns, and so does <code>{ total: { gt: col("paid") } }</code>. An expression in
+  that position used to be <strong>bound as a parameter</strong>: the comparison silently became the
+  column against the string <code>"users.id"</code>. A qualified reference (<code>table.column</code>) now
+  resolves to <code>"table"."column"</code> instead of becoming one identifier (#38).</p>
+</li>
+<li>
+<p><strong><code>BaseRepository</code>: <code>existsExcluding</code>, <code>bulkUpsert</code>, <code>softDelete</code>/<code>restore</code>,
+  <code>deleteBatch</code> and <code>changesSince</code></strong> — the operations every service rewrote on top of the
+  builder. <code>changesSince</code> is the delta-sync read: a <strong>strict</strong> <code>updatedAt</code> filter, oldest
+  first, tie-broken by primary key, and a <code>serverTime</code> read <strong>before</strong> the query as the
+  watermark (using the newest <code>updatedAt</code> received would let a row committed mid-page
+  fall into the gap between two pulls). A soft-deleted row comes back as a tombstone,
+  which is what makes the client drop its local copy. <code>softDelete</code>/<code>restore</code>/<code>changesSince</code>
+  throw naming the mixin when the model lacks the column (#37).</p>
+</li>
+<li>
+<p><strong><code>sql.excluded(column)</code></strong> — references the incoming row of an upsert
+  (<code>excluded."col"</code> on PostgreSQL/SQLite, <code>VALUES(col)</code> on MySQL). Without it an N-row
+  upsert has no way to write the new value, since each row has its own (#37).</p>
+</li>
+<li>
+<p><strong>Repository signals</strong> — <code>preSave</code>, <code>postSave</code>, <code>preDelete</code> and <code>postDelete</code> around
+  <code>create</code>/<code>createMany</code>/<code>update</code>/<code>delete</code>, per row. A handler that throws on a <code>pre*</code>
+  <strong>vetoes</strong> the write; the payload carries the <strong>same session</strong>, so a handler that
+  writes commits (or rolls back) with the write it observed. <code>update</code>/<code>delete</code> take a
+  filter rather than a row, so the extra read that hands the row to a handler only
+  happens when one is registered (<code>hasHandlers</code>) — no usage, no cost. <code>clearSignals</code> for
+  tests (#36).</p>
+</li>
+<li>
+<p><strong>Text search: <code>contains</code>, the <code>iContains</code> operator, <code>escapeLike</code>, <code>fullText</code> and
+  <code>fullTextRank</code></strong> — the portable layer tokenizes the term and <strong>escapes</strong> every token,
+  always emitting the <code>ESCAPE</code> clause (PostgreSQL assumes <code>\\</code> by default, <strong>SQLite has
+  no escape character at all</strong> until one is declared). Before this, the <code>like</code>/<code>ilike</code>
+  operand went through raw: searching for <code>100%</code> matched the whole table. The PostgreSQL
+  layer uses <code>to_tsvector</code>/<code>websearch_to_tsquery</code>/<code>ts_rank</code> and, elsewhere, <strong>compiles as
+  <code>contains</code></strong> — the right rows without stemming, a documented degradation rather than
+  an error. <code>escapeLike</code> existed only in <code>ilike</code>'s docstring; now it exists (#35).</p>
+</li>
+<li>
+<p><strong><code>orderBy</code> accepts an expression</strong> as well as a column name — without it there is no
+  way to order by relevance (#35).</p>
+</li>
+<li>
+<p><strong><code>parseIntegrityError</code></strong> — reads the driver's error back into the constraint that
+  refused the write: <code>{ violation, constraint, table, columns, detail }</code>, or <code>null</code> when
+  it is not an integrity violation. It is what separates <code>409 EMAIL_TAKEN</code> from a
+  generic conflict without every service writing its own regex. It follows the <code>cause</code>
+  chain (so <code>QueryExecutionError</code> is no obstacle), understands <strong>both</strong> ways SQLite
+  reports a code (<code>node:sqlite</code> numeric, <code>better-sqlite3</code> named) and PostgreSQL's
+  SQLSTATE plus <code>DETAIL:</code> line — where <strong>all</strong> the columns of a composite constraint
+  come from. Pass the model and the names come back as properties instead of columns.
+  MySQL returns <code>null</code>, by scope (#34).</p>
+</li>
+<li>
+<p><strong><code>pool.prePing</code> and <code>pool.recycleMs</code></strong> — what was missing for a connection that dies
+  without saying so (a failover, a pgbouncer restart, a firewall dropping an idle
+  socket). <code>prePing</code> validates the connection with <code>SELECT 1</code> <strong>before pinning it for a
+  transaction</strong>, which is where the damage is worst: <code>BEGIN</code> succeeds and the block dies
+  halfway. <code>recycleMs</code> becomes postgres.js's <code>max_lifetime</code>. Both are PostgreSQL-only:
+  on MySQL they <strong>throw</strong>, since mysql2 has no equivalent knob, and on SQLite the <code>pool</code>
+  block does not apply (#33).</p>
+</li>
+<li>
+<p><strong>Per-transaction isolation level and read-only blocks</strong> —
+  <code>transaction(fn, { isolation, readOnly })</code>. PostgreSQL puts everything on the <code>BEGIN</code>
+  itself; MySQL needs a <code>SET TRANSACTION</code> first and spells read-only on
+  <code>START TRANSACTION</code>; SQLite implements only <code>serializable</code> and <strong>throws</strong> for any
+  other level or for <code>readOnly</code>, rather than silently accepting a guarantee it cannot
+  give. Requesting a characteristic on a nested block throws too: isolation is fixed
+  when the transaction opens (#32).</p>
+</li>
+<li>
+<p><strong><code>caseWhen</code> and <code>cast</code></strong> — <code>CASE WHEN ... THEN ... ELSE ... END</code> and
+  <code>CAST(x AS type)</code> as first-class expressions. The <code>CASE</code> branches use the same <code>where</code>
+  language, with no new grammar, and the <code>CAST</code> target is a portable vocabulary each
+  dialect renders with the name it accepts (<code>integer</code> is <code>INTEGER</code> on PostgreSQL and
+  SQLite, <code>SIGNED</code> on MySQL). Both used to require <code>sql.raw</code>, which loses the type
+  (#31).</p>
+</li>
+<li>
+<p><strong>Aggregation over an expression</strong> — <code>sum</code>/<code>avg</code>/<code>min</code>/<code>max</code> now take an expression as
+  well as a column name, which is what makes conditional aggregation
+  (<code>SUM(CASE WHEN status = 'paid' THEN total ELSE 0 END)</code>) expressible: one pass over
+  the table instead of a query per bucket (#31).</p>
+</li>
+<li>
+<p><strong>Re-entrant <code>transaction()</code></strong> — a nested block on the same session joins the outer
+  one: one <code>BEGIN</code>, one <code>COMMIT</code>, and an inner failure rolls the whole thing back. It is
+  what makes a service orchestrating several repositories work, since they all hold the
+  same session. <code>session.transactionDepth</code> and <code>session.inTransaction</code> expose the state
+  (#30).</p>
+</li>
+<li>
+<p><strong><code>AsyncSession.beginNested</code></strong> — savepoints on the <strong>async</strong> path, which only existed
+  on <code>SyncSession</code> even though the API reference documented <code>session.beginNested(fn)</code>
+  unqualified. The async path is PostgreSQL's default, which is exactly where savepoints
+  matter: recovering from a partial failure without dropping the whole transaction was
+  impossible (#30).</p>
+</li>
+<li>
+<p><strong><code>onQueryEnd</code> and <code>slowQueryMs</code> in <code>EngineOptions</code></strong> — the other half of <code>onQuery</code>,
+  which fires <strong>before</strong> the statement and therefore cannot time anything. The new hook
+  fires afterwards with <code>durationMs</code>, <code>rowCount</code> and — on the failure path — the
+  driver's <code>error</code>: a slow statement that also fails is the interesting one.
+  <code>slowQueryMs</code> filters by threshold, which gives a slow-query log with no APM agent.
+  For <code>stream()</code>, the time spans until the iteration ends. An error thrown by the hook
+  is swallowed, like the others (#29).</p>
+</li>
+<li>
+<p><strong><code>BaseRepository.cursorPaginate</code></strong> — cursor pagination: <code>{ items, nextCursor }</code>,
+  with no <code>COUNT(*)</code> and a boundary that stays stable under concurrent inserts, which
+  is what offset paging cannot give on a large table. The <strong>primary key is always
+  appended as a tie-break</strong> (a composite key in full), so a tie on <code>orderBy</code> cannot
+  make a row fall between pages. The cursor is opaque and validated: corrupted, from
+  another version, or produced under a different <code>orderBy</code> throws <code>InvalidCursor</code>
+  instead of building the wrong <code>WHERE</code>. The comparison is written in expanded form
+  (<code>a &gt; v OR (a = v AND b &gt; w)</code>) rather than as a row value, because tuple-comparison
+  support varies across the databases (#27).</p>
+</li>
+<li>
+<p><strong><code>encodeColumnValue</code> / <code>decodeColumnValue</code></strong> — the per-column codecs serialization
+  already used, now exported: they are what lets a column value be stored outside the
+  database (in a cursor, in a cache) and read back with the right type.</p>
+</li>
+<li>
+<p><strong>Model mixins</strong> — <code>withTimestamps</code> (<code>createdAt</code>/<code>updatedAt</code>), <code>withSoftDelete</code>
+  (<code>deletedAt</code>, plus <code>notDeleted()</code>/<code>onlyDeleted()</code> for <code>where</code>) and <code>withAudit</code>
+  (<code>createdBy</code>/<code>updatedBy</code>, actor type configurable through a factory). They are
+  functions taking the base class and returning the subclass, so they compose
+  (<code>withAudit(withSoftDelete(withTimestamps(Model)))</code>) and contribute real columns: they
+  appear in <code>InferModel</code>, in <code>InferInsert</code>, in the migration IR and in the DDL (#26).</p>
+</li>
+<li>
+<p><strong><code>defaultAsWriteValue</code></strong> — converts a column's stored default (<code>DefaultValue</code>) into
+  what the write path renders. It was the missing piece between the IR's shape and
+  <code>set()</code>/<code>values()</code>.</p>
+</li>
+<li>
+<p><strong><code>EngineOptions.sqlite</code></strong> — per-connection pragmas applied at open time:
+  <code>foreignKeys</code> (defaults to <code>true</code>), <code>journalMode</code>, <code>busyTimeoutMs</code>, <code>synchronous</code>.
+  Each one is <strong>read back after it is written</strong>, because SQLite answers a pragma it
+  cannot honor by keeping the old value and saying nothing: <code>journalMode: "wal"</code> on a
+  <code>:memory:</code> database now throws instead of pretending. Passing <code>sqlite</code> to a
+  PostgreSQL/MySQL engine throws (#28).</p>
+</li>
+</ul>
+<h3 id="fixed_2">Fixed<a class="headerlink" href="#fixed_2" title="Permanent link">&para;</a></h3>
+<ul>
+<li>
+<p><strong>Whether a statement returns rows was decided by an incomplete regex.</strong> The
+  <code>node:sqlite</code> path picks <code>all()</code> or <code>run()</code> before executing, and the test only covered
+  <code>SELECT</code>/<code>PRAGMA</code> — so <code>EXPLAIN</code>, <code>WITH ... SELECT</code>, <code>VALUES</code> and <code>TABLE</code> were run as
+  non-returning and reported <strong>zero rows</strong>, silently, instead of failing. better-sqlite3
+  was unaffected (it asks the statement), which left the two drivers disagreeing (#41).</p>
+</li>
+<li>
+<p><strong><code>sql.now()</code> wrote a format on SQLite that this package could not read back.</strong>
+  <code>CURRENT_TIMESTAMP</code> produces <code>"YYYY-MM-DD HH:MM:SS"</code> — no <code>T</code>, no milliseconds, no zone
+  — and JS parses that as <strong>local</strong> time: a row written at 21:00Z read back as 00:00Z on
+  a UTC-3 machine. Worse, comparing the column against a bound <code>Date</code> (ISO) compared
+  <code>" "</code> against <code>"T"</code> and silently matched nothing. SQLite now renders
+  <code>strftime('%Y-%m-%dT%H:%M:%fZ','now')</code>, exactly the format this package binds and
+  parses. It affects the DDL default and the <code>onUpdate</code> value; a database already written
+  with the old format needs a conversion <code>UPDATE</code> (#37).</p>
+</li>
+<li>
+<p><strong><code>Column.onUpdate()</code> is now applied.</strong> The value was stored on the column and
+  <strong>never consumed</strong> — not by the DDL, not by the builder — so <code>.onUpdate(sql.now())</code>
+  did nothing, even though the <code>created_at / updated_at</code> recipe documented that "the
+  value is re-applied on every UPDATE". <code>UpdateBuilder</code> now injects the value of every
+  <code>onUpdate</code> column the <code>set()</code> does not mention. Applied on the write path, not in the
+  schema: only MySQL has a column-level <code>ON UPDATE</code>, and rendering it into the DDL would
+  make the same model diverge per database. An explicit value in <code>set()</code> still wins
+  (#26).</p>
+</li>
+<li>
+<p><strong>A composite primary key is now honored in full</strong> by <code>BaseRepository</code> and
+  <code>activeRecord</code>. Both layers carried a copy of <code>primaryKeyOf</code> that returned the
+  <strong>first</strong> <code>primaryKey()</code> column and moved on: <code>getById</code>, <code>update</code>, <code>delete</code>, <code>reload</code>
+  and <code>save()</code>'s <code>ON CONFLICT</code> filtered on half the key and could read or write the
+  wrong row. Resolution now lives in one place — <code>primaryKeysOf</code> and
+  <code>primaryKeyFilter</code>, both exported — <code>getById</code> accepts <code>{ orderId, lineNumber }</code>, and a
+  scalar for a composite key <strong>throws</strong> instead of matching half of it. A
+  single-column key still takes the bare value (#25).</p>
+</li>
+</ul>
+<h2 id="080-2026-09-05">[0.8.0] — 2026-09-05<a class="headerlink" href="#080-2026-09-05" title="Permanent link">&para;</a></h2>
+<p><code>better-sqlite3</code> stopped being a promise: <code>EngineOptions.driver</code> and the
+<code>sqlite+better-sqlite3</code> suffix now really select a driver.</p>
+<h3 id="added_2">Added<a class="headerlink" href="#added_2" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong><code>BetterSqliteDriver</code></strong> — a SQLite driver over the optional <code>better-sqlite3</code>
+  peer dependency, exported from the public index, with the same prepared-statement
+  cache as <code>NodeSqliteDriver</code>. Rows, coercion (<code>bigint</code>, <code>Date</code>, <code>boolean</code>, JSON),
+  <code>RETURNING</code> and <code>stream()</code> are identical across both — swapping drivers does not
+  change consumer code. The package is loaded <strong>lazily</strong>, like <code>postgres</code> and
+  <code>mysql2</code>, and a missing install throws an error naming the <code>npm install</code>.</li>
+<li><strong>Real driver selection</strong> — <code>{ driver: "better-sqlite3" }</code> and
+  <code>sqlite+better-sqlite3:///app.db</code> open better-sqlite3; the option wins over the
+  suffix when both appear. <code>node:sqlite</code> stays the default, with nothing to
+  install. New recipe: <em>Choosing the SQLite driver</em>.</li>
+</ul>
+<h3 id="breaking_1">⚠️ Breaking<a class="headerlink" href="#breaking_1" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong><code>EngineOptions.driver</code> now throws on an unknown name.</strong> The field used to be
+  silently ignored for any value, on any dialect — passing
+  <code>{ driver: "better-sqlite3" }</code> ran on <code>node:sqlite</code> with no warning. Now
+  <code>"sqlite3"</code> on SQLite, <code>"asyncpg"</code> on PostgreSQL and <code>"mysql3"</code> on MySQL fail
+  when the engine is created. It is a runtime break only for code that was already
+  being ignored, which is exactly the trap issue #22 recorded.</li>
+<li>The <strong>URL suffix</strong> stays forgiving on purpose: <code>sqlite+aiosqlite</code>,
+  <code>postgresql+asyncpg</code> and friends are ignored, not rejected, so a URL copied from
+  a Python service keeps connecting.</li>
+</ul>
+<h3 id="fixed_3">Fixed<a class="headerlink" href="#fixed_3" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong><code>EngineOptions.driver</code>, the <code>+better-sqlite3</code> suffix and the optional peer
+  dependency were documented and ignored</strong> (#22). <code>openSqliteDriver</code> never read
+  <code>options.driver</code> or <code>parsed.driver</code>, and no line in <code>src/</code> ever loaded
+  <code>better-sqlite3</code>. Anyone choosing the driver — for WAL, <code>pragma()</code>, a loadable
+  extension, or because the rest of the service already used it — silently ran on
+  another one.</li>
+</ul>
+<h2 id="070-2026-08-30">[0.7.0] — 2026-08-30<a class="headerlink" href="#070-2026-08-30" title="Permanent link">&para;</a></h2>
+<p>Two fixes from the same real consumer (<code>zap-api</code>): the noise <code>InferInsert</code> forced
+into every insert, and PostgreSQL <code>NOTICE</code> output polluting the service's stdout.</p>
+<h3 id="breaking_2">⚠️ Breaking<a class="headerlink" href="#breaking_2" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>Nullable columns are now optional in <code>InferInsert</code>.</strong> This loosens a type, so
+  nothing that compiled stops compiling — but anyone deriving types from
+  <code>InferInsert</code> and expecting nullables to be required will see the shape change
+  (<code>nickname: string | null</code> → <code>nickname?: string | null</code>).</li>
+<li><strong>PostgreSQL <code>NOTICE</code> is no longer printed.</strong> Without <code>onNotice</code> it is dropped;
+  postgres.js used to print it through <code>console.log</code>. Anyone relying on that
+  print needs to pass <code>onNotice</code>.</li>
+</ul>
+<h3 id="added_3">Added<a class="headerlink" href="#added_3" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong><code>onNotice</code> in <code>EngineOptions</code></strong> — receives server-side notices
+  (<code>CREATE TABLE IF NOT EXISTS</code> on an existing table, <code>DROP ... IF EXISTS</code>), in
+  the same spirit as <code>onQuery</code>, with a throwing logger swallowed. <strong>The default is
+  silence:</strong> writing to the host process's stdout is the application's decision,
+  not a library's — and the previous default broke the structured log of anything
+  consuming stdout (Docker, Loki, CloudWatch) on every boot, since a migration
+  runner is usually the first thing to run.</li>
+<li><strong><code>driverOptions</code> in <code>EngineOptions</code></strong> — passed straight to the driver, applied
+  <strong>last</strong> (winning over <code>pool</code> and <code>onNotice</code>), for what the typed surface does
+  not model: postgres.js's <code>connection</code>/<code>types</code>/<code>transform</code>/<code>ssl</code>, mysql2's own
+  settings, <code>node:sqlite</code>'s <code>readOnly</code>. Keeps every gap from becoming a feature
+  request.</li>
+</ul>
+<h3 id="fixed_4">Fixed<a class="headerlink" href="#fixed_4" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>A nullable column without a default required <code>field: null</code> in every insert.</strong>
+  Omitting a column that accepts <code>NULL</code> and declares no <code>DEFAULT</code> writes <code>NULL</code> —
+  the same thing passing <code>null</code> does. Requiring the hand-written <code>null</code> only added
+  noise that <strong>reads like a deliberate decision to blank the column</strong>, and made
+  every new column added by a migration break compilation at every insert call
+  site. Now <code>notNull</code> without a default is the only thing required; an explicit
+  <code>null</code> is still accepted.</li>
+<li><strong>A multi-row insert dropped keys absent from the first row.</strong> The column list
+  came from <code>values[0]</code>, so in <code>values([{ a }, { a, note: "x" }])</code> the <code>note</code>
+  column was never named and the value vanished with no error. The list is now the
+  <strong>union</strong> of every row's keys. It was unreachable while every row had to carry
+  every key — and became reachable the moment nullable columns turned optional.</li>
+<li><strong>Rows that disagree about a defaulted column</strong> now raise <code>ValidationError</code>. One
+  <code>INSERT</code> has one column list, so the omitting row would get <code>NULL</code> instead of
+  its default; SQLite has no <code>DEFAULT</code> keyword inside <code>VALUES</code>, so there is no
+  portable per-row escape — failing loudly is the honest option.</li>
+</ul>
+<h3 id="known-limitations">Known limitations<a class="headerlink" href="#known-limitations" title="Permanent link">&para;</a></h3>
+<ul>
+<li><code>EngineOptions.driver</code> (<code>"better-sqlite3"</code>) remains <strong>documented and
+  unimplemented</strong>: <code>openSqliteDriver</code> always uses <code>node:sqlite</code>. <code>driverOptions</code>
+  covers driver options, not swapping the driver.</li>
+</ul>
+<h2 id="060-2026-08-30">[0.6.0] — 2026-08-30<a class="headerlink" href="#060-2026-08-30" title="Permanent link">&para;</a></h2>
+<p>Closes the five gaps left over from the previous cycle (#13–#17): the advanced
+query API, MySQL for real, and the migration CLI beyond SQLite.</p>
+<h3 id="breaking_3">⚠️ Breaking<a class="headerlink" href="#breaking_3" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong><code>runMigrationCli</code> is now <code>async</code></strong> and returns <code>Promise&lt;CliResult&gt;</code>.
+  <code>CliConfig.driver</code> accepts <code>SyncDriver | AsyncDriver</code>. Callers of the function
+  need <code>await</code>; the <code>tempest-db</code> binary is already updated.</li>
+</ul>
+<div class="language-diff highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="gd">- const result = runMigrationCli([&quot;upgrade&quot;], config);</span>
+</span><span id="__span-0-2"><a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a><span class="gi">+ const result = await runMigrationCli([&quot;upgrade&quot;], config);</span>
+</span></code></pre></div>
+<ul>
+<li><strong><code>SelectBuilder</code> gained a third type parameter</strong> (<code>Grouped</code>, defaulting to
+  <code>false</code>), which is what makes <code>.having()</code> unreachable before <code>.aggregate()</code>. An
+  annotation of <code>SelectBuilder&lt;Row, Proj&gt;</code> now means "not grouped"; to accept
+  both, write <code>SelectBuilder&lt;Row, Proj, boolean&gt;</code>.</li>
+</ul>
+<h3 id="added_4">Added<a class="headerlink" href="#added_4" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>Subqueries in <code>IN</code>/<code>NOT IN</code></strong> — <code>.asSubquery(column)</code> projects one column and
+  marks the <code>SELECT</code> as an operand, so the queue's batch claim fits in a single
+  query (<code>UPDATE ... WHERE id IN (SELECT ... FOR UPDATE SKIP LOCKED LIMIT n)</code>).
+  The subquery carries its own name map and binds its parameters at the position
+  it appears. MySQL rejects <code>LIMIT</code> in a subquery — an explicit compile-time
+  error.</li>
+<li><strong><code>HAVING</code></strong> — <code>.having(input)</code> after <code>.aggregate()</code>, with keys typed against
+  the aliases + grouped columns. The compiler re-emits the <strong>expression</strong>
+  (<code>COUNT(*) &gt; $1</code>) because PostgreSQL does not accept an alias in <code>HAVING</code>;
+  <code>.orderBy()</code> now accepts an aggregate alias, which every dialect does accept.</li>
+<li><strong>Expressions in <code>where</code></strong> — <code>col&lt;Row&gt;("column")</code>, <code>val(x)</code> and <code>fn.*</code>
+  (<code>lower</code>/<code>upper</code>/<code>trim</code>/<code>length</code>/<code>abs</code>/<code>coalesce</code> portable, <code>fn.call</code> for the
+  rest) make <strong>column vs column</strong> comparison and functional-index lookups
+  expressible. A column reference goes through the name map and join
+  qualification; an operand that is not an expression is still bound as a
+  parameter.</li>
+<li><strong><code>RETURNING</code> on MySQL</strong> — <code>.returning()</code> works on a <strong>single-row</strong> insert: the
+  session inserts and reads the row back by <code>LAST_INSERT_ID()</code> (or by the supplied
+  PK) on the <strong>same connection</strong>, reserving one outside a transaction. That is
+  what makes <code>BaseRepository.create()</code> and <code>activeRecord.save()</code> work on MySQL. A
+  multi-row insert with <code>.returning()</code> throws, because <code>LAST_INSERT_ID()</code>
+  identifies only the first row.</li>
+<li><strong>Async migration CLI</strong> — <code>runMigrationCli</code> runs on <code>AsyncMigrationRunner</code> for
+  every dialect, adapting the driver with <code>toAsyncDriver</code>. <code>check</code> routes by
+  dialect through <code>checkDriftAsync</code> (new <code>introspectSqliteAsync</code>; PostgreSQL via
+  <code>information_schema</code>; MySQL returns an explicit not-implemented message).
+  <strong>Migrating PostgreSQL through the CLI is unblocked.</strong></li>
+<li><strong>CI</strong> — a <code>mysql</code> job with a real MySQL 8 service; the <code>postgres</code> job also runs
+  the end-to-end CLI test. <code>mysql2</code> is declared as an optional peer dependency
+  (the code already imported it dynamically, without declaring it).</li>
+<li><strong>Docs</strong> — new bilingual recipes "Expressions in <code>where</code>" and "MySQL: what
+  changes"; "A durable queue" gained the single-query version; "Aggregations"
+  gained <code>HAVING</code>; "Migrations" gained the async/PostgreSQL flow.</li>
+</ul>
+<h3 id="fixed_5">Fixed<a class="headerlink" href="#fixed_5" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong><code>introspectSqlite</code> and the drift comparison</strong> were factored so the sync and
+  async paths share one implementation — a second copy would diverge from the
+  first the next time a rule changes.</li>
+<li><strong>An <code>Expression</code> inside <code>in</code>/<code>between</code></strong> was serialized as a parameter instead
+  of becoming SQL; it now raises while the query is built, on the same principle
+  as the <code>set()</code> guard.</li>
+</ul>
+<h3 id="known-limitations_1">Known limitations<a class="headerlink" href="#known-limitations_1" title="Permanent link">&para;</a></h3>
+<ul>
+<li>Subqueries only in <code>IN</code>/<code>NOT IN</code>; <code>EXISTS</code> and scalar subqueries are still out.</li>
+<li>MySQL introspection (<code>information_schema</code>) does not exist, so <code>check</code> cannot
+  detect drift there.</li>
+<li><code>col()</code>/<code>fn.*</code> check the column <strong>name</strong>, not the operand's type — comparing a
+  text column against a numeric one compiles.</li>
+</ul>
+<h2 id="050-2026-08-30">[0.5.0] — 2026-08-30<a class="headerlink" href="#050-2026-08-30" title="Permanent link">&para;</a></h2>
+<p>A cycle focused on the gaps the first real service migration (<code>zap-api</code>, a WhatsApp
+gateway) ran into — the outbox/queue pattern on PostgreSQL, end to end.</p>
+<h3 id="added_5">Added<a class="headerlink" href="#added_5" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>Row locking</strong> — <code>.forUpdate({ skipLocked, noWait, of })</code> and <code>.forShare(...)</code>
+  on <code>SelectBuilder</code> (mirrors SQLAlchemy's <code>with_for_update()</code>). Renders
+  <code>FOR UPDATE [OF ...] [SKIP LOCKED | NOWAIT]</code> on PostgreSQL and MySQL 8.0+;
+  SQLite <strong>throws an explicit error</strong> instead of emitting an unlocked <code>SELECT</code>. A
+  lock combined with <code>DISTINCT</code>/an aggregate throws too. Unblocks the job-queue
+  pattern with competing workers.</li>
+<li><strong>SQL expressions as write values</strong> — <code>sql.raw("attempts + 1")</code>,
+  <code>sql.expr`balance - ${amount}`</code> (a tagged template where every <code>${}</code> becomes a
+  bound parameter) and the portable tokens (<code>sql.now()</code>, <code>sql.uuidv4()</code>, …) now work
+  in <code>.set()</code> and <code>.values()</code>, not only in <code>.default()</code>. The counter is incremented
+  in the database, with no read-modify-write and no race. Every expression carries a
+  brand (<code>isSqlExpression</code>) the dialect recognizes.</li>
+<li><strong>A predicate on the conflict target</strong> — <code>onConflictDoNothing(target, { where })</code>
+  and <code>onConflictDoUpdate(target, set, { indexWhere, updateWhere })</code> emit
+  <code>ON CONFLICT (...) WHERE &lt;predicate&gt;</code>, which PostgreSQL requires for a <strong>partial
+  unique index</strong> to match as a conflict target. Portable to SQLite; MySQL throws an
+  explicit error.</li>
+<li><strong><code>session.raw(sql, params, { as })</code></strong> — a runtime raw-SQL escape hatch, the
+  counterpart of migrations' <code>Op.execute</code>, on both async and sync sessions. Always
+  parameterized, integrated with <code>onQuery</code>, <code>QueryExecutionError</code> and the
+  transaction's reserved connection; <code>{ as: Model }</code> coerces rows through the
+  model's types.</li>
+<li><strong>Explicit column names and a naming strategy</strong> — <code>.name("consumer_name")</code> per
+  column (<code>mapped_column("...")</code> style) and <code>static naming = "snake_case"</code> per
+  table. The mapping applies across select/insert/update/delete, <code>where</code>,
+  <code>orderBy</code>, <code>groupBy</code>, aggregates, <code>returning</code>, conflict targets, joins,
+  <code>BaseRepository</code>, active-record <strong>and the migration IR</strong> — so it produces no false
+  drift. The returned row stays in property-name space. A name collision fails
+  loudly.</li>
+<li><strong><code>column.array(element)</code></strong> — PostgreSQL <code>text[]</code>/<code>integer[]</code> columns, with <code>T[]</code>
+  inferred, <code>DEFAULT ARRAY[...]::type[]</code>, and introspection (<code>data_type = ARRAY</code> +
+  <code>udt_name</code>) and drift aware of the element type. SQLite and MySQL throw an
+  explicit error instead of silently falling back to JSON.</li>
+<li><strong>New operators</strong> — <code>ieq</code> (case-insensitive equality → <code>lower(col) = lower($1)</code>,
+  portable across all three dialects and matching a functional index) and the array
+  operators <code>contains</code> (<code>@&gt;</code>), <code>containedBy</code> (<code>&lt;@</code>) and <code>overlaps</code> (<code>&amp;&amp;</code>),
+  PostgreSQL-only.</li>
+<li><strong>Docs</strong> — five new bilingual recipes: A durable queue on PostgreSQL, Column
+  names, PostgreSQL array columns, Case-insensitive comparison and Raw SQL at
+  runtime. An integration suite against a real PostgreSQL covering concurrent
+  locking, the partial index, arrays and the atomic counter.</li>
+</ul>
+<h3 id="fixed_6">Fixed<a class="headerlink" href="#fixed_6" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong><code>set()</code>/<code>values()</code> silently wrote garbage.</strong> A non-scalar value —
+  <code>{ raw: "attempts + 1" }</code>, an array on a scalar column, a function — was <strong>bound
+  as a parameter</strong>, and the driver serialized it (or stored <code>null</code>) with no error at
+  all: an <code>INTEGER NOT NULL</code> column became <code>null</code>. Now any value that is neither a
+  scalar nor a branded expression raises <code>ValidationError</code> while the query is built,
+  naming the column and the expected type. A key that is not a column of the model
+  is rejected too.</li>
+<li><strong>The INSERT template cache</strong> must not serve statements carrying a conflict
+  predicate or an expression among the values, whose SQL depends on the values.
+  Those take an uncached path that renders the clauses in statement order, keeping
+  placeholder positions correct.</li>
+<li><strong>PostgreSQL introspection</strong> read every array column as <code>text</code>, which made
+  <code>checkDriftPostgres</code> report drift forever on a correct schema.</li>
+</ul>
+<h3 id="documented">Documented<a class="headerlink" href="#documented" title="Permanent link">&para;</a></h3>
+<ul>
+<li><code>ilike</code> is <strong>pattern matching</strong>, not equality: <code>%</code> and <code>_</code> are wildcards, and
+  <code>{ ilike: "%" }</code> matches every row. Used as a "case-insensitive eq" in an
+  authentication lookup, it is a login bypass. The operator's documentation now says
+  so, and <code>ieq</code> exists precisely to remove the temptation.</li>
+</ul>
+<h3 id="known-limitations_2">Known limitations<a class="headerlink" href="#known-limitations_2" title="Permanent link">&para;</a></h3>
+<ul>
+<li><code>FOR UPDATE</code>/<code>FOR SHARE</code>, the <code>ON CONFLICT</code> predicate and <code>column.array()</code> have no
+  equivalent on every dialect; each throws an explicit error where it is
+  unsupported, rather than degrading silently.</li>
+<li>Subqueries in <code>WHERE ... IN (...)</code> are still outside the builder — the queue
+  pattern is written as <code>SELECT ... FOR UPDATE SKIP LOCKED</code> followed by
+  <code>UPDATE ... WHERE id IN (ids)</code> in the same transaction, or via <code>session.raw</code>.</li>
+</ul>
+<h2 id="040-2026-07-09">[0.4.0] — 2026-07-09<a class="headerlink" href="#040-2026-07-09" title="Permanent link">&para;</a></h2>
+<h3 id="added_6">Added<a class="headerlink" href="#added_6" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>Foreign keys, UNIQUE and table constraints</strong> — column-level <code>.references(...)</code>
+  and <code>.unique()</code> (SQLAlchemy <code>mapped_column(ForeignKey(...), unique=True)</code> style)
+  plus <code>static tableArgs = () =&gt; [unique(...), foreignKey(...)]</code> for composite/named
+  (<code>__table_args__</code> style). Rendered across all three dialects, with reversible
+  <code>add_constraint</code>/<code>drop_constraint</code> operations, diff, replay and drift detection.
+  See the <a href="../recipes/constraints/">Foreign keys &amp; UNIQUE</a> recipe.</li>
+</ul>
+<h2 id="010-2026-06-29">[0.1.0] — 2026-06-29<a class="headerlink" href="#010-2026-06-29" title="Permanent link">&para;</a></h2>
+<p>First public release, published on <a href="https://www.npmjs.com/package/tempest-db-js">npm</a>.</p>
+<h3 id="added_7">Added<a class="headerlink" href="#added_7" title="Permanent link">&para;</a></h3>
+<ul>
+<li><strong>Phase 1 — class-based declarative schema.</strong> The <code>Model</code> base class + the
+  <code>column</code> factory with a rich type catalog mirroring SQLAlchemy (<code>smallInteger</code>,
+  <code>integer</code>, <code>bigInteger</code>→<code>bigint</code>, <code>numeric</code>/<code>decimal</code>→<code>string</code>, <code>real</code>, <code>double</code>,
+  <code>varchar</code>/<code>string</code>, <code>char</code>, <code>text</code>, <code>boolean</code>, <code>date</code>, <code>time</code>, <code>datetime</code>,
+  <code>timestamp</code>, <code>blob</code>→<code>Uint8Array</code>, <code>json&lt;T&gt;</code>/<code>jsonb&lt;T&gt;</code>, <code>uuid</code>, <code>enum</code>→literal
+  union). Modifiers <code>.primaryKey()</code>, <code>.notNull()</code>, <code>.default()</code>, <code>.onUpdate()</code>.
+  Types inferred by <code>InferModel</code> (SELECT) and <code>InferInsert</code> (insert).</li>
+<li><strong>Portable defaults</strong> (<code>sql.now()</code>, <code>sql.uuidv4()</code>, etc.), stored on the column for
+  the migration IR.</li>
+<li><strong><code>parseDatabaseUrl</code>/<code>detectDialect</code></strong> — database identified via URL (à la
+  <code>make_url</code>).</li>
+<li><strong>Serialization</strong> (<code>toDict</code>/<code>toJSON</code>/<code>stringify</code>/<code>fromDict</code>/<code>parse</code>) with
+  per-column-type coercion.</li>
+<li><strong>Phase 3 — operators typed per column type</strong> (<code>OperatorsFor&lt;T&gt;</code>): <code>string</code>→
+  <code>like</code>/<code>ilike</code>/<code>in</code>; <code>number</code>/<code>bigint</code>/<code>Date</code>→ordered+<code>between</code>; <code>boolean</code>→
+  eq/<code>isNull</code>. An invalid combination = compile error.</li>
+<li><strong>Phase 4a — per-dialect SQL compilation</strong>: <code>getDialect(...).compile(node)</code> →
+  parameterized <code>{ sql, params }</code> (<code>?</code>/<code>$1</code>), SELECT/INSERT/UPDATE/DELETE +
+  <code>RETURNING</code>; native <code>ilike</code> in Postgres.</li>
+<li><strong>Phase 4b — real execution</strong>: <code>createEngine</code> (async) / <code>createSyncEngine</code> (SQLite
+  sync), <code>Session.execute</code> with typed terminals, <code>engine.transaction</code> + savepoints,
+  row coercion. SQLite via <code>node:sqlite</code>; PostgreSQL via <code>postgres.js</code>.</li>
+<li><strong>Phase 5 — typed joins</strong>: <code>join(Model, alias).innerJoin/leftJoin(...)</code> →
+  composite type <code>{ [alias]: Row }</code>, <code>leftJoin</code> nullable; typed <code>alias.column</code> refs.</li>
+<li><strong>Phase 6 — migrations</strong> (<code>tempest-db-js/migrations</code>, Alembic-style): <code>reflectSchema</code>,
+  <code>diffSchema</code>, typed operations + <code>invert</code>, <code>renderOperation</code> (per-dialect DDL),
+  <code>generateMigration</code>, DAG graph (<code>topoOrder</code>/<code>heads</code>), <code>MigrationRunner</code>
+  (real <code>upgrade</code>/<code>downgrade</code>). SQL only in the renderer.</li>
+<li><strong>Phase 7 — repository</strong>: <code>BaseRepository&lt;Model&gt;</code> (typed CRUD + pagination) over
+  <code>AsyncSession</code>, 404 convention (<code>RecordNotFound</code>/<code>[]</code>), <code>PaginationFilter</code>/
+  <code>PaginationResult</code> aligned with <code>tempest-fastapi-sdk</code>.</li>
+<li><strong>Refinements</strong>: <code>and</code>/<code>or</code>/<code>not</code> combinators in <code>where</code> (select/update/delete/
+  join); SQLite batch-mode (<code>recreate_table</code>) for column changes preserving the data;
+  SQLite introspection + <code>checkDrift</code> (compares the live DB with the models).</li>
+<li><strong>More refinements</strong>: <code>session.stream(query)</code> (lazy sync/async iteration);
+  <code>hasMany</code>/<code>belongsTo</code> relations + <code>loadRelations</code> (typed eager-loading, no N+1);
+  migration CLI <code>runMigrationCli</code> (<code>upgrade</code>/<code>downgrade</code>/<code>check</code>/<code>revision
+  --autogenerate</code>); structural PostgreSQL (introspection, named enum, <code>PoolOptions</code>).</li>
+<li><strong>Phase 2 — typed query builder (pure AST, no execution).</strong><ul>
+<li><code>select(Model)</code> / <code>select(Model, [cols])</code> → full-row or <code>Pick</code> inference,
+  with <code>.where()</code>, <code>.orderBy()</code>, <code>.limit()</code>, <code>.offset()</code>.</li>
+<li><code>insert(Model).values(...)</code> typed by <code>InferInsert</code>, with <code>.returning()</code>.</li>
+<li><code>update(Model)</code> / <code>del(Model)</code> with a <strong>typed state guard</strong>: the query only
+  becomes executable after an explicit <code>.where(...)</code> or <code>.unguarded()</code> — an
+  accidental full-table UPDATE/DELETE becomes a compile error.</li>
+<li><code>.returning(cols)</code> inferring a <code>Pick</code> projection on every mutation.</li>
+</ul>
+</li>
+<li>Bilingual documentation (PT-BR + EN-US) in MkDocs Material, published on GitHub
+  Pages.</li>
+</ul>
+<h3 id="notes">Notes<a class="headerlink" href="#notes" title="Permanent link">&para;</a></h3>
+<ul>
+<li>Alpha (<code>v0.1.0</code>). The public surface may still change before <code>v1.0</code>.</li>
+<li>SQLite execution is real and tested (<code>node:sqlite</code>); PostgreSQL via <code>postgres.js</code>.</li>
+</ul>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+  <script>var tabs=__md_get("__tabs");if(Array.isArray(tabs))e:for(var set of document.querySelectorAll(".tabbed-set")){var labels=set.querySelector(".tabbed-labels");for(var tab of tabs)for(var label of labels.getElementsByTagName("label"))if(label.innerText.trim()===tab){var input=document.getElementById(label.htmlFor);input.checked=!0;continue e}}</script>
+
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+    <div class="md-copyright__highlight">
+      Copyright &copy; 2026 Mauricio Benjamin — MIT License
+    </div>
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+        
+<div class="md-social">
+  
+    
+    
+    
+    
+      
+      
+    
+    <a href="https://github.com/mauriciobenjamin700/tempest-db-js" target="_blank" rel="noopener" title="github.com" class="md-social__link">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M173.9 397.4c0 2-2.3 3.6-5.2 3.6-3.3.3-5.6-1.3-5.6-3.6 0-2 2.3-3.6 5.2-3.6 3-.3 5.6 1.3 5.6 3.6m-31.1-4.5c-.7 2 1.3 4.3 4.3 4.9 2.6 1 5.6 0 6.2-2s-1.3-4.3-4.3-5.2c-2.6-.7-5.5.3-6.2 2.3m44.2-1.7c-2.9.7-4.9 2.6-4.6 4.9.3 2 2.9 3.3 5.9 2.6 2.9-.7 4.9-2.6 4.6-4.6-.3-1.9-3-3.2-5.9-2.9M252.8 8C114.1 8 8 113.3 8 252c0 110.9 69.8 205.8 169.5 239.2 12.8 2.3 17.3-5.6 17.3-12.1 0-6.2-.3-40.4-.3-61.4 0 0-70 15-84.7-29.8 0 0-11.4-29.1-27.8-36.6 0 0-22.9-15.7 1.6-15.4 0 0 24.9 2 38.6 25.8 21.9 38.6 58.6 27.5 72.9 20.9 2.3-16 8.8-27.1 16-33.7-55.9-6.2-112.3-14.3-112.3-110.5 0-27.5 7.6-41.3 23.6-58.9-2.6-6.5-11.1-33.3 2.6-67.9 20.9-6.5 69 27 69 27 20-5.6 41.5-8.5 62.8-8.5s42.8 2.9 62.8 8.5c0 0 48.1-33.6 69-27 13.7 34.7 5.2 61.4 2.6 67.9 16 17.7 25.8 31.5 25.8 58.9 0 96.5-58.9 104.2-114.8 110.5 9.2 7.9 17 22.9 17 46.4 0 33.7-.3 75.4-.3 83.6 0 6.5 4.6 14.4 17.3 12.1C436.2 457.8 504 362.9 504 252 504 113.3 391.5 8 252.8 8M105.2 352.9c-1.3 1-1 3.3.7 5.2 1.6 1.6 3.9 2.3 5.2 1 1.3-1 1-3.3-.7-5.2-1.6-1.6-3.9-2.3-5.2-1m-10.8-8.1c-.7 1.3.3 2.9 2.3 3.9 1.6 1 3.6.7 4.3-.7.7-1.3-.3-2.9-2.3-3.9-2-.6-3.6-.3-4.3.7m32.4 35.6c-1.6 1.3-1 4.3 1.3 6.2 2.3 2.3 5.2 2.6 6.5 1 1.3-1.3.7-4.3-1.3-6.2-2.2-2.3-5.2-2.6-6.5-1m-11.4-14.7c-1.6 1-1.6 3.6 0 5.9s4.3 3.3 5.6 2.3c1.6-1.3 1.6-3.9 0-6.2-1.4-2.3-4-3.3-5.6-2"/></svg>
+    </a>
+  
+    
+    
+    
+    
+      
+      
+    
+    <a href="https://www.npmjs.com/package/tempest-db-js" target="_blank" rel="noopener" title="www.npmjs.com" class="md-social__link">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 576 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M288 288h-32v-64h32zm288-128v192H288v32H160v-32H0V160zm-416 32H32v128h64v-96h32v96h32zm160 0H192v160h64v-32h64zm224 0H352v128h64v-96h32v96h32v-96h32v96h32z"/></svg>
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "../..", "features": ["content.action.edit", "content.code.annotate", "content.code.copy", "content.tabs.link", "content.tooltips", "navigation.indexes", "navigation.sections", "navigation.tabs", "navigation.tabs.sticky", "navigation.top", "navigation.tracking", "search.highlight", "search.suggest", "toc.follow"], "search": "../../assets/javascripts/workers/search.2c215733.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../../assets/javascripts/bundle.79ae519e.min.js"></script>
+      
+    
+  </body>
+</html>

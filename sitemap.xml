@@ -1,0 +1,759 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/"/>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/architecture/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/architecture/"/>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/architecture/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/changelog/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/changelog/"/>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/changelog/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/contributing/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/contributing/"/>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/contributing/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/installation/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/installation/"/>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/installation/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/migrations/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/migrations/"/>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/migrations/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/reference/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/reference/"/>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/reference/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/repository/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/repository/"/>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/repository/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/roadmap/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/roadmap/"/>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/roadmap/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/examples/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/examples/"/>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/examples/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/examples/blog/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/examples/blog/"/>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/examples/blog/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/examples/express-api/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/examples/express-api/"/>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/examples/express-api/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/examples/fastify-api/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/examples/fastify-api/"/>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/examples/fastify-api/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/examples/migrations-workflow/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/examples/migrations-workflow/"/>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/examples/migrations-workflow/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/examples/rest-api/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/examples/rest-api/"/>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/examples/rest-api/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/examples/todo-cli/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/examples/todo-cli/"/>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/examples/todo-cli/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/guide/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/guide/"/>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/guide/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/recipes/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/recipes/"/>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/recipes/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/recipes/active-record/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/recipes/active-record/"/>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/recipes/active-record/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/recipes/aggregations/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/recipes/aggregations/"/>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/recipes/aggregations/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/recipes/arrays/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/recipes/arrays/"/>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/recipes/arrays/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/recipes/audit/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/recipes/audit/"/>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/recipes/audit/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/recipes/case-insensitive/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/recipes/case-insensitive/"/>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/recipes/case-insensitive/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/recipes/constraints/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/recipes/constraints/"/>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/recipes/constraints/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/recipes/cte/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/recipes/cte/"/>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/recipes/cte/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/recipes/custom-types/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/recipes/custom-types/"/>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/recipes/custom-types/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/recipes/expressions/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/recipes/expressions/"/>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/recipes/expressions/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/recipes/integrity-errors/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/recipes/integrity-errors/"/>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/recipes/integrity-errors/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/recipes/json-enum/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/recipes/json-enum/"/>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/recipes/json-enum/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/recipes/logging/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/recipes/logging/"/>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/recipes/logging/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/recipes/mixins/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/recipes/mixins/"/>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/recipes/mixins/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/recipes/mysql/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/recipes/mysql/"/>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/recipes/mysql/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/recipes/naming/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/recipes/naming/"/>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/recipes/naming/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/recipes/outbox/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/recipes/outbox/"/>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/recipes/outbox/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/recipes/pagination/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/recipes/pagination/"/>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/recipes/pagination/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/recipes/postgres/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/recipes/postgres/"/>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/recipes/postgres/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/recipes/queue/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/recipes/queue/"/>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/recipes/queue/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/recipes/raw-sql/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/recipes/raw-sql/"/>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/recipes/raw-sql/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/recipes/serialization/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/recipes/serialization/"/>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/recipes/serialization/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/recipes/set-operations/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/recipes/set-operations/"/>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/recipes/set-operations/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/recipes/signals/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/recipes/signals/"/>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/recipes/signals/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/recipes/sqlite-drivers/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/recipes/sqlite-drivers/"/>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/recipes/sqlite-drivers/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/recipes/text-search/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/recipes/text-search/"/>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/recipes/text-search/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/recipes/timestamps/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/recipes/timestamps/"/>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/recipes/timestamps/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/recipes/transactions/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/recipes/transactions/"/>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/recipes/transactions/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/recipes/unit-of-work/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/recipes/unit-of-work/"/>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/recipes/unit-of-work/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/recipes/upsert/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/recipes/upsert/"/>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/recipes/upsert/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/recipes/window-functions/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/recipes/window-functions/"/>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/recipes/window-functions/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/tutorial/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/tutorial/"/>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/tutorial/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/tutorial/execution/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/tutorial/execution/"/>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/tutorial/execution/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/tutorial/joins/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/tutorial/joins/"/>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/tutorial/joins/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/tutorial/models/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/tutorial/models/"/>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/tutorial/models/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/tutorial/mutations/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/tutorial/mutations/"/>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/tutorial/mutations/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/tutorial/queries/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/tutorial/queries/"/>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/tutorial/queries/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/en/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/"/>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/en/architecture/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/architecture/"/>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/architecture/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/en/changelog/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/changelog/"/>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/changelog/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/en/contributing/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/contributing/"/>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/contributing/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/en/installation/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/installation/"/>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/installation/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/en/migrations/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/migrations/"/>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/migrations/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/en/reference/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/reference/"/>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/reference/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/en/repository/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/repository/"/>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/repository/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/en/roadmap/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/roadmap/"/>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/roadmap/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/en/examples/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/examples/"/>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/examples/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/en/examples/blog/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/examples/blog/"/>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/examples/blog/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/en/examples/express-api/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/examples/express-api/"/>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/examples/express-api/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/en/examples/fastify-api/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/examples/fastify-api/"/>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/examples/fastify-api/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/en/examples/migrations-workflow/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/examples/migrations-workflow/"/>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/examples/migrations-workflow/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/en/examples/rest-api/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/examples/rest-api/"/>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/examples/rest-api/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/en/examples/todo-cli/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/examples/todo-cli/"/>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/examples/todo-cli/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/en/guide/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/guide/"/>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/guide/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/en/recipes/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/recipes/"/>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/recipes/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/en/recipes/active-record/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/recipes/active-record/"/>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/recipes/active-record/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/en/recipes/aggregations/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/recipes/aggregations/"/>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/recipes/aggregations/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/en/recipes/arrays/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/recipes/arrays/"/>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/recipes/arrays/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/en/recipes/audit/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/recipes/audit/"/>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/recipes/audit/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/en/recipes/case-insensitive/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/recipes/case-insensitive/"/>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/recipes/case-insensitive/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/en/recipes/constraints/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/recipes/constraints/"/>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/recipes/constraints/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/en/recipes/cte/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/recipes/cte/"/>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/recipes/cte/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/en/recipes/custom-types/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/recipes/custom-types/"/>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/recipes/custom-types/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/en/recipes/expressions/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/recipes/expressions/"/>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/recipes/expressions/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/en/recipes/integrity-errors/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/recipes/integrity-errors/"/>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/recipes/integrity-errors/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/en/recipes/json-enum/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/recipes/json-enum/"/>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/recipes/json-enum/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/en/recipes/logging/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/recipes/logging/"/>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/recipes/logging/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/en/recipes/mixins/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/recipes/mixins/"/>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/recipes/mixins/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/en/recipes/mysql/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/recipes/mysql/"/>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/recipes/mysql/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/en/recipes/naming/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/recipes/naming/"/>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/recipes/naming/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/en/recipes/outbox/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/recipes/outbox/"/>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/recipes/outbox/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/en/recipes/pagination/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/recipes/pagination/"/>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/recipes/pagination/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/en/recipes/postgres/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/recipes/postgres/"/>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/recipes/postgres/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/en/recipes/queue/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/recipes/queue/"/>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/recipes/queue/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/en/recipes/raw-sql/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/recipes/raw-sql/"/>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/recipes/raw-sql/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/en/recipes/serialization/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/recipes/serialization/"/>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/recipes/serialization/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/en/recipes/set-operations/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/recipes/set-operations/"/>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/recipes/set-operations/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/en/recipes/signals/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/recipes/signals/"/>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/recipes/signals/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/en/recipes/sqlite-drivers/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/recipes/sqlite-drivers/"/>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/recipes/sqlite-drivers/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/en/recipes/text-search/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/recipes/text-search/"/>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/recipes/text-search/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/en/recipes/timestamps/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/recipes/timestamps/"/>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/recipes/timestamps/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/en/recipes/transactions/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/recipes/transactions/"/>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/recipes/transactions/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/en/recipes/unit-of-work/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/recipes/unit-of-work/"/>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/recipes/unit-of-work/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/en/recipes/upsert/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/recipes/upsert/"/>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/recipes/upsert/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/en/recipes/window-functions/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/recipes/window-functions/"/>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/recipes/window-functions/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/en/tutorial/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/tutorial/"/>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/tutorial/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/en/tutorial/execution/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/tutorial/execution/"/>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/tutorial/execution/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/en/tutorial/joins/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/tutorial/joins/"/>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/tutorial/joins/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/en/tutorial/models/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/tutorial/models/"/>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/tutorial/models/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/en/tutorial/mutations/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/tutorial/mutations/"/>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/tutorial/mutations/"/>
+    </url>
+    <url>
+        <loc>https://mauriciobenjamin700.github.io/tempest-db-js/en/tutorial/queries/</loc>
+        <lastmod>2026-12-24</lastmod>
+        <changefreq>daily</changefreq>
+        <xhtml:link rel="alternate" hreflang="en" href="https://mauriciobenjamin700.github.io/tempest-db-js/en/tutorial/queries/"/>
+        <xhtml:link rel="alternate" hreflang="pt" href="https://mauriciobenjamin700.github.io/tempest-db-js/tutorial/queries/"/>
+    </url>
+</urlset>
