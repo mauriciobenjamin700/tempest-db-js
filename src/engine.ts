@@ -111,6 +111,8 @@ function encodeSqliteParam(value: unknown): unknown {
 interface NodeStatement {
   // biome-ignore lint/suspicious/noExplicitAny: node:sqlite StatementSync has no shipped types here.
   readonly stmt: any;
+  /** Whether it returns rows, which decides between `all()` and `run()`. */
+  readonly reader: boolean;
   /** Whether integers come as `bigint`, to be narrowed here. */
   exact: boolean;
 }
@@ -163,10 +165,9 @@ export class NodeSqliteDriver implements SyncDriver {
   private prepare(sql: string): NodeStatement {
     const cached = this.statements.get(sql);
     if (cached) return cached;
-    const prepared: NodeStatement = {
-      stmt: this.db.prepare(sql),
-      exact: false,
-    };
+    const stmt = this.db.prepare(sql);
+    const reader: boolean = stmt.columns ? stmt.columns().length > 0 : returnsRows(sql);
+    const prepared: NodeStatement = { stmt, reader, exact: false };
     if (/\breturning\b/i.test(sql)) readExactly(prepared);
     this.statements.set(sql, prepared);
     return prepared;
@@ -175,7 +176,7 @@ export class NodeSqliteDriver implements SyncDriver {
   execute(sql: string, params: readonly unknown[]): DriverResult {
     const prepared = this.prepare(sql);
     const bound = params.map(encodeSqliteParam);
-    if (returnsRows(sql)) return { rows: this.read(prepared, bound), changes: 0 };
+    if (prepared.reader) return { rows: this.read(prepared, bound), changes: 0 };
     const info = prepared.stmt.run(...bound);
     return { rows: [], changes: Number(info.changes ?? 0) };
   }
@@ -350,18 +351,22 @@ export class BetterSqliteDriver implements SyncDriver {
   }
 }
 
+/** What may come before the first keyword of a statement. */
+const LEADING_COMMENTS = /^(?:\s+|--[^\n]*(?:\n|$)|\/\*[\s\S]*?\*\/)*/;
+
 /**
- * True when a statement yields rows.
+ * Tell by its text whether a statement returns rows.
  *
- * `node:sqlite` needs this decided up front (`all()` vs `run()`), and getting it
- * wrong is silent: a statement that returns rows, run through `run()`, reports
- * zero rows instead of failing. So the list covers every row-producing form —
- * `WITH` (a CTE query), `EXPLAIN`, `VALUES` and `TABLE`, not only `SELECT`.
+ * For a Node whose `node:sqlite` cannot say it (before 22.16). `all()` or `run()`
+ * has to be chosen up front, and getting it wrong is silent: a query sent through
+ * `run()` reports zero rows instead of failing. So the list covers every
+ * row-producing form, not only `SELECT`.
  */
 function returnsRows(sql: string): boolean {
   return (
-    /^\s*(select|with|values|table|pragma|explain)\b/i.test(sql) ||
-    /\breturning\b/i.test(sql)
+    /^(select|with|values|table|pragma|explain)\b/i.test(
+      sql.replace(LEADING_COMMENTS, ""),
+    ) || /\breturning\b/i.test(sql)
   );
 }
 

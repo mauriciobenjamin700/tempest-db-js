@@ -1,4 +1,5 @@
 import { mkdtempSync, rmSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
@@ -230,4 +231,49 @@ describe("BetterSqliteDriver — driverOptions", () => {
       ),
     ).toThrow(/readonly/i);
   });
+});
+
+/** A `node:sqlite` whose statements cannot describe their columns (before 22.16). */
+function withoutColumns(): NodeSqliteDriver {
+  const { DatabaseSync } = createRequire(import.meta.url)("node:sqlite");
+  const db = new DatabaseSync(":memory:");
+  return new NodeSqliteDriver({
+    prepare: (sql: string) => {
+      const stmt = db.prepare(sql);
+      return { all: stmt.all.bind(stmt), run: stmt.run.bind(stmt) };
+    },
+    close: () => db.close(),
+  });
+}
+
+describe.each([
+  ["node:sqlite", () => NodeSqliteDriver.open(":memory:")],
+  ["node:sqlite before 22.16", withoutColumns],
+  ["better-sqlite3", () => BetterSqliteDriver.open(":memory:")],
+])("telling a query from a write (%s)", (_name, open) => {
+  it.each([
+    "SELECT 1 AS a",
+    "-- who\n-- why\nSELECT 1 AS a",
+    "/* a\n * b */ SELECT 1 AS a",
+    "\n  WITH x AS (SELECT 1 AS a) SELECT a FROM x",
+  ])("returns the rows of %j", (sql) => {
+    const driver = open();
+    expect(driver.execute(sql, []).rows).toEqual([{ a: 1 }]);
+    driver.close();
+  });
+
+  it("counts the rows of a write that follows a comment", () => {
+    const driver = open();
+    driver.execute("CREATE TABLE t (a TEXT)", []);
+    const written = driver.execute("-- select\nINSERT INTO t VALUES ('a'), ('b')", []);
+    expect(written).toEqual({ rows: [], changes: 2 });
+    driver.close();
+  });
+});
+
+it("counts a write whose text mentions RETURNING on node:sqlite", () => {
+  const driver = NodeSqliteDriver.open(":memory:");
+  driver.execute("CREATE TABLE t (a TEXT)", []);
+  expect(driver.execute("INSERT INTO t VALUES ('returning')", []).changes).toBe(1);
+  driver.close();
 });
