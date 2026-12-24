@@ -12,6 +12,7 @@ import {
   type AsyncEngine,
   OutboxRepository,
   createEngine,
+  del,
   outboxModel,
 } from "../src/index.js";
 import { reflectTable, renderOperation } from "../src/migrations/index.js";
@@ -29,7 +30,7 @@ describe.skipIf(!url)("PostgreSQL — outbox relay", () => {
     engine = createEngine(url as string);
     driver = (engine as unknown as { driver: AsyncDriver }).driver;
     await driver.execute("DROP TABLE IF EXISTS relay_outbox CASCADE", []);
-    await driver.execute("DROP TYPE IF EXISTS relay_outbox_status", []);
+    await driver.execute("DROP TYPE IF EXISTS relay_outbox_status CASCADE", []);
     for (const stmt of renderOperation(
       { kind: "create_table", table: reflectTable(RelayEvent) },
       "postgresql",
@@ -41,12 +42,12 @@ describe.skipIf(!url)("PostgreSQL — outbox relay", () => {
 
   afterAll(async () => {
     await driver.execute("DROP TABLE IF EXISTS relay_outbox CASCADE", []);
-    await driver.execute("DROP TYPE IF EXISTS relay_outbox_status", []);
+    await driver.execute("DROP TYPE IF EXISTS relay_outbox_status CASCADE", []);
     await engine.close();
   });
 
   it("hands two concurrent relays disjoint batches", async () => {
-    await outbox.delete({ id: { gt: 0n } });
+    await engine.session().execute(del(RelayEvent).unguarded()).rowsAffected();
     await outbox.publish(
       Array.from({ length: 10 }, (_, i) => ({ topic: "t", payload: { i } })),
     );
@@ -72,7 +73,7 @@ describe.skipIf(!url)("PostgreSQL — outbox relay", () => {
   });
 
   it("increments attempts on claim and confirms with markSent", async () => {
-    await outbox.delete({ id: { gt: 0n } });
+    await engine.session().execute(del(RelayEvent).unguarded()).rowsAffected();
     const [event] = await outbox.publish({ topic: "t", payload: {} });
     const claimed = await engine
       .session()
@@ -87,7 +88,7 @@ describe.skipIf(!url)("PostgreSQL — outbox relay", () => {
   });
 
   it("does not claim an event that is backing off", async () => {
-    await outbox.delete({ id: { gt: 0n } });
+    await engine.session().execute(del(RelayEvent).unguarded()).rowsAffected();
     const [event] = await outbox.publish({ topic: "t", payload: {} });
     await outbox.markFailed(event?.id as bigint, new Error("broker down"), {
       retryInMs: 60_000,
@@ -99,7 +100,7 @@ describe.skipIf(!url)("PostgreSQL — outbox relay", () => {
   });
 
   it("hands an event out again once the relay that claimed it is presumed dead", async () => {
-    await outbox.delete({ id: { gt: 0n } });
+    await engine.session().execute(del(RelayEvent).unguarded()).rowsAffected();
     const [event] = await outbox.publish({ topic: "t", payload: {} });
     const now = Date.now();
     const [first] = await outbox.claim(5, { now, leaseMs: 60_000 });
@@ -111,7 +112,7 @@ describe.skipIf(!url)("PostgreSQL — outbox relay", () => {
   });
 
   it("gives a claim five minutes unless told otherwise", async () => {
-    await outbox.delete({ id: { gt: 0n } });
+    await engine.session().execute(del(RelayEvent).unguarded()).rowsAffected();
     await outbox.publish({ topic: "t", payload: {} });
     const now = Date.now();
     await outbox.claim(5, { now });
@@ -120,7 +121,7 @@ describe.skipIf(!url)("PostgreSQL — outbox relay", () => {
   });
 
   it("does not let a relay that lost its lease undo what another one sent", async () => {
-    await outbox.delete({ id: { gt: 0n } });
+    await engine.session().execute(del(RelayEvent).unguarded()).rowsAffected();
     await outbox.publish({ topic: "t", payload: {} });
     const now = Date.now();
     const [slow] = await outbox.claim(1, { now, leaseMs: 1_000 });
@@ -131,7 +132,7 @@ describe.skipIf(!url)("PostgreSQL — outbox relay", () => {
   });
 
   it("returns the claimed events oldest first, whatever plan the update takes", async () => {
-    await outbox.delete({ id: { gt: 0n } });
+    await engine.session().execute(del(RelayEvent).unguarded()).rowsAffected();
     await outbox.publish(
       Array.from({ length: 5000 }, (_, i) => ({ topic: "t", payload: { i } })),
     );
