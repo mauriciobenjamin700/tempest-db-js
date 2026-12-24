@@ -57,7 +57,8 @@ stringify(Event, row); // == JSON.stringify(toJSON(Event, row))
 ## Input: JSON/dict → validated row
 
 `fromDict` coerces each field back into its native type (string→`Date`/`bigint`/`Uint8Array`,
-`JSON.parse` on json columns) and **validates required ones**:
+the text of an object or an array to that object on json columns) and **validates required
+ones**:
 
 ```ts
 import { fromDict, parse, ValidationError } from "tempest-db-js";

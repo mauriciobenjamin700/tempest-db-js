@@ -7,9 +7,11 @@
  * the order is settled here, from the names, before any SQL exists.
  */
 
+import type { ExprNode } from "./conditions.js";
 import { type ModelClass, type NameMap, columnsOf } from "./index.js";
 import type { JoinNode } from "./join.js";
 import type { SelectNode } from "./query.js";
+import type { AliasShape } from "./serialize.js";
 import type { SetNode } from "./setops.js";
 
 /** A query that yields rows. */
@@ -84,6 +86,91 @@ export function outputNames(
     return name === undefined || name === key ? [] : [[key, name]];
   });
   return renamed.length > 0 ? Object.fromEntries(renamed) : undefined;
+}
+
+/** Functions that answer a number, whatever they are given. */
+const NUMBER_FUNCTIONS: ReadonlySet<string> = new Set([
+  "count",
+  "sum",
+  "avg",
+  "row_number",
+  "rank",
+  "dense_rank",
+  "percent_rank",
+]);
+
+/** Functions that answer one of the values of the column they are given. */
+const COLUMN_FUNCTIONS: ReadonlySet<string> = new Set([
+  "min",
+  "max",
+  "first",
+  "lag",
+  "lead",
+  "first_value",
+  "last_value",
+]);
+
+/** Whether an expression is a number written in the query, or a choice among some. */
+function isNumber(node: ExprNode): boolean {
+  if (node.kind === "value") return typeof node.value === "number";
+  if (node.kind !== "case") return false;
+  const results = node.branches.map((branch) => branch.result);
+  return [...results, ...(node.fallback ? [node.fallback] : [])].every(isNumber);
+}
+
+/** Say how the value of a function call is read, given the column it is over. */
+function functionShape(alias: string, name: string, over: unknown): AliasShape {
+  if (NUMBER_FUNCTIONS.has(name)) return { alias, column: null };
+  const known = COLUMN_FUNCTIONS.has(name) && typeof over === "string";
+  return { alias, column: known ? over : undefined };
+}
+
+/**
+ * Say how the value of a computed expression is read.
+ *
+ * @param alias Its alias.
+ * @param node The expression.
+ * @returns The shape, or `undefined` for an expression that does not settle it.
+ */
+function expressionShape(alias: string, node: ExprNode): AliasShape | undefined {
+  if (node.kind === "column") return { alias, column: node.name };
+  if (node.kind === "window" && node.fn.kind === "fn") {
+    const [first] = node.fn.args;
+    return functionShape(alias, node.fn.name, first?.kind === "column" && first.name);
+  }
+  return isNumber(node) ? { alias, column: null } : undefined;
+}
+
+/** The shapes of each query, which every one of its rows asks for. */
+const shapeCache = new WeakMap<RowQuery, readonly AliasShape[]>();
+
+/**
+ * How the values under a query's aliases are read.
+ *
+ * A row arrives with the types the driver chose, and an alias has no column to say
+ * what they should be. The expression behind it often does: `count()` is a number,
+ * and `max("createdAt")` is a `createdAt`.
+ *
+ * @param node The query. A set operation reads like its first branch.
+ * @returns One shape for each aggregate, and for each computed expression that
+ *   settles its own.
+ */
+export function aliasShapes(node: RowQuery): readonly AliasShape[] {
+  if (node.kind === "set_op") {
+    return aliasShapes(node.branches[0] as SelectNode | JoinNode);
+  }
+  if (node.kind === "join_select") return [];
+  let shapes = shapeCache.get(node);
+  if (!shapes) {
+    shapes = [
+      ...node.aggregates.map(({ alias, fn, column }) => functionShape(alias, fn, column)),
+      ...Object.entries(node.computed ?? {}).flatMap(
+        ([alias, expr]) => expressionShape(alias, expr) ?? [],
+      ),
+    ];
+    shapeCache.set(node, shapes);
+  }
+  return shapes;
 }
 
 /** The same query, projecting `keys` in that order. */

@@ -32,6 +32,7 @@ import type { TransactionOptions } from "./engine.js";
 import { renderExcluded, renderPortableToken } from "./expressions.js";
 import { type NameMap, type SqlExpression, isSqlExpression } from "./index.js";
 import type { JoinNode } from "./join.js";
+import { JsonValue } from "./json-value.js";
 import type { DeleteNode, ExtraSource, InsertNode, UpdateNode } from "./mutations.js";
 import type { RowQuery } from "./projection.js";
 import {
@@ -1696,7 +1697,7 @@ export abstract class BaseDialect {
         );
     }
     const value = isRendered(operand) ? operand : storedOperand(left, operand);
-    const right = (): string => this.renderValue(value, params, scope);
+    const right = (): string => this.bindOperand(value, params, scope);
     switch (op) {
       case "eq":
         return value === null
@@ -1739,7 +1740,23 @@ export abstract class BaseDialect {
     scope: ColumnScope,
   ): string {
     const value = isSqlExpression(operand) ? operand : storedOperand(left, operand);
-    return this.renderValue(value, params, scope);
+    return this.bindOperand(value, params, scope);
+  }
+
+  /** Render an operand that is already converted for the left side. */
+  private bindOperand(value: unknown, params: Params, scope: ColumnScope): string {
+    const sql = this.renderValue(value, params, scope);
+    return value instanceof JsonValue ? this.jsonOperand(sql) : sql;
+  }
+
+  /**
+   * Make a bound JSON text comparable with a JSON column.
+   *
+   * @param placeholder The rendered parameter.
+   * @returns The parameter, as this dialect needs it.
+   */
+  protected jsonOperand(placeholder: string): string {
+    return placeholder;
   }
 
   /**
@@ -2043,6 +2060,11 @@ export class MysqlDialect extends BaseDialect {
 
   protected placeholder(): string {
     return "?";
+  }
+
+  /** MySQL compares a JSON column with a text as if the text were a JSON string. */
+  protected override jsonOperand(placeholder: string): string {
+    return `CAST(${placeholder} AS JSON)`;
   }
 
   /** MySQL's `LIKE` is case-insensitive under its default collations. */

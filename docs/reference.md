@@ -328,7 +328,7 @@ import { toDict, toJSON, stringify, fromDict, parse } from "tempest-db-js";
 toJSON(User, row);        // { ...JSON-safe: Date→ISO, bigint→string, blob→base64 }
 toDict(User, row);        // { ...nativos, só colunas conhecidas }
 stringify(User, row);     // string JSON
-fromDict(User, payload);  // linha validada (coage string→Date/bigint/Uint8Array; JSON.parse)
+fromDict(User, payload);  // linha validada (coage string→Date/bigint/Uint8Array)
 parse(User, jsonString);  // fromDict(JSON.parse(...))
 ```
 
@@ -337,7 +337,7 @@ parse(User, jsonString);  // fromDict(JSON.parse(...))
 | `toDict(Model, row)` | Dict de valores nativos, restrito às colunas. |
 | `toJSON(Model, row)` | Objeto JSON-safe (`Date`→ISO, `bigint`→string, `Uint8Array`→base64). |
 | `stringify(Model, row)` | `JSON.stringify(toJSON(...))`. |
-| `fromDict(Model, data)` | Linha validada a partir de um dict; coage tipos; valida obrigatórios. |
+| `fromDict(Model, data)` | Linha validada a partir de um dict; coage tipos; valida obrigatórios. Em coluna JSON, uma string é essa string, a menos que seja o texto de um objeto ou array. |
 | `parse(Model, json)` | `fromDict(Model, JSON.parse(json))`. |
 | `ValidationError` | Lançado quando uma coluna obrigatória falta. |
 

@@ -56,7 +56,7 @@ stringify(Event, row); // == JSON.stringify(toJSON(Event, row))
 ## Entrada: JSON/dict → linha validada
 
 `fromDict` coage cada campo de volta pro tipo nativo (string→`Date`/`bigint`/`Uint8Array`,
-`JSON.parse` em colunas json) e **valida obrigatórios**:
+texto de um objeto ou array para esse objeto em colunas json) e **valida obrigatórios**:
 
 ```ts
 import { fromDict, parse, ValidationError } from "tempest-db-js";

@@ -11,7 +11,7 @@ import type { CteNode } from "./cte.js";
 import type { ModelClass, NameMap } from "./index.js";
 import type { JoinNode } from "./join.js";
 import { alignProjection, outputNames, projectedKeys } from "./projection.js";
-import type { AggregateTerm, OrderTerm, SelectNode, SortDirection } from "./query.js";
+import type { OrderTerm, SelectNode, SortDirection } from "./query.js";
 
 /** Which set operation combines the branches. */
 export type SetOperator = "union" | "unionAll" | "intersect" | "except";
@@ -31,8 +31,6 @@ export interface SetNode {
   readonly offset: number | undefined;
   /** Property → column map of the result, which takes the first branch's names. */
   readonly names?: NameMap | undefined;
-  /** The first branch's aggregates, which say how the result's aliases are typed. */
-  readonly aggregates?: readonly AggregateTerm[] | undefined;
   /** `WITH` entries of the whole statement, in order. */
   readonly with?: readonly CteNode[] | undefined;
 }
@@ -177,7 +175,6 @@ function combine<Row>(
       limit: undefined,
       offset: undefined,
       names: outputNames(first.node, keys),
-      aggregates: first.node.kind === "select" ? first.node.aggregates : undefined,
       with: sharedEntries(
         op,
         branches.map((branch) => branch.node),

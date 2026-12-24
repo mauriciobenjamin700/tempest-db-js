@@ -17,6 +17,7 @@
 import {
   Column,
   type ColumnType,
+  type Dialect,
   type InferModel,
   type ModelClass,
   type NameMap,
@@ -89,6 +90,39 @@ export function encodeValue(column: Column<unknown>, value: unknown): unknown {
   }
 }
 
+/**
+ * Read a JSON text, giving back the text itself when it is not one.
+ *
+ * SQLite keeps JSON as text, and a string written there before strings were quoted
+ * is not JSON. It was meant as the string it is.
+ *
+ * @param text The stored text.
+ * @returns The value.
+ */
+function parseJsonText(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return text;
+  }
+}
+
+/**
+ * Read a JSON column of an input object.
+ *
+ * What comes in is a value already, as {@link toJSON} writes it, so a string is that
+ * string: `"123"` is not a number. The one text that is parsed is that of an object or
+ * an array, which a form or an API may send whole.
+ *
+ * @param value The input.
+ * @returns The value of the column.
+ */
+function decodeJson(value: unknown): unknown {
+  if (typeof value !== "string") return value;
+  const parsed = parseJsonText(value);
+  return typeof parsed === "object" && parsed !== null ? parsed : value;
+}
+
 /** Decode one dict value to its native row form, by column kind. */
 export function decodeValue(column: Column<unknown>, value: unknown): unknown {
   if (value === null || value === undefined) return null;
@@ -103,7 +137,7 @@ export function decodeValue(column: Column<unknown>, value: unknown): unknown {
     case "blob":
       return value instanceof Uint8Array ? value : fromBase64(value as string);
     case "json":
-      return typeof value === "string" ? JSON.parse(value) : value;
+      return decodeJson(value);
     case "array": {
       const element = column.type.meta.element;
       const items = typeof value === "string" ? JSON.parse(value) : value;
@@ -174,9 +208,10 @@ export function stringify<C extends ModelClass>(model: C, row: InferModel<C>): s
  * Build a validated row from an arbitrary dict/JSON object (e.g. an API body).
  *
  * Each known column is coerced from the input to its native type (strings back
- * to `Date`/`bigint`/`Uint8Array`, JSON strings parsed). A column that is
- * `notNull`, has no default, and is missing/null in the input is a validation
- * error. Unknown keys in the input are ignored.
+ * to `Date`/`bigint`/`Uint8Array`, and for a JSON column the text of an object or an
+ * array to that object or array). A column that is `notNull`, has no default, and is
+ * missing/null in the input is a validation error. Unknown keys in the input are
+ * ignored.
  *
  * @param model The model class.
  * @param data The input object (parsed JSON or a plain dict).
@@ -228,8 +263,12 @@ type Decoder = (value: unknown) => unknown;
  * no coercion (varchar/text/char/uuid/enum/time — plain string passthrough).
  * Dispatching on the kind once here (at build time) keeps the per-row path a
  * single indirect call instead of a switch.
+ *
+ * @param type The column type.
+ * @param jsonAsText Whether the driver hands JSON over as text. One that parses it
+ *   leaves nothing to do, and parsing again would read the string `"123"` as a number.
  */
-function decoderFor(type: ColumnType): Decoder | null {
+function decoderFor(type: ColumnType, jsonAsText: boolean): Decoder | null {
   switch (type.kind) {
     case "bigint":
       return (v) => (v == null ? null : typeof v === "bigint" ? v : BigInt(v as string));
@@ -241,10 +280,11 @@ function decoderFor(type: ColumnType): Decoder | null {
       return (v) =>
         v == null ? null : v instanceof Uint8Array ? v : fromBase64(v as string);
     case "json":
-      return (v) => (v == null ? null : typeof v === "string" ? JSON.parse(v) : v);
+      if (!jsonAsText) return null;
+      return (v) => (v == null ? null : typeof v === "string" ? parseJsonText(v) : v);
     case "array": {
       const element = type.meta.element;
-      const inner = element ? decoderFor(element) : null;
+      const inner = element ? decoderFor(element, jsonAsText) : null;
       if (!inner) return null;
       return (v) => (v == null ? null : Array.isArray(v) ? v.map(inner) : v);
     }
@@ -274,16 +314,22 @@ interface RowMapper {
   readonly decoders: Map<string, Decoder>;
 }
 
-/** Memoized per-model row mappers. */
-const mapperCache = new WeakMap<ModelClass, RowMapper>();
+/** Memoized per-model row mappers, for drivers that parse JSON and for the others. */
+const parsedMappers = new WeakMap<ModelClass, RowMapper>();
+const textMappers = new WeakMap<ModelClass, RowMapper>();
 
 /**
  * The (memoized) row mapper for a model. Keyed by **database** column name,
  * because that is what the driver hands back — a model that renames its columns
  * still lands in property space after one lookup.
+ *
+ * postgres.js and mysql2 parse a JSON column; SQLite has no such type, and returns
+ * the text.
  */
-function mapperFor(model: ModelClass): RowMapper {
-  const cached = mapperCache.get(model);
+function mapperFor(model: ModelClass, dialect: Dialect): RowMapper {
+  const jsonAsText = dialect === "sqlite";
+  const cache = jsonAsText ? textMappers : parsedMappers;
+  const cached = cache.get(model);
   if (cached) return cached;
   const props = columnPropsOf(model);
   const names = props
@@ -291,7 +337,7 @@ function mapperFor(model: ModelClass): RowMapper {
     : null;
   const decoders = new Map<string, Decoder>();
   for (const [prop, col] of Object.entries(columnsOf(model))) {
-    const decoder = decoderFor(col.type);
+    const decoder = decoderFor(col.type, jsonAsText);
     const codec = col.codec;
     if (codec) {
       // The codec runs **after** the base decoding, so a custom type over
@@ -307,55 +353,56 @@ function mapperFor(model: ModelClass): RowMapper {
     if (decoder) decoders.set(names?.[prop] ?? prop, decoder);
   }
   const mapper: RowMapper = { props, decoders };
-  mapperCache.set(model, mapper);
+  cache.set(model, mapper);
   return mapper;
 }
 
-/** What an aggregate says about its own result, for {@link coerceAggregateRow}. */
-export interface AggregateShape {
-  readonly fn: string;
-  readonly column: unknown;
+/** How the value under an output alias is read. */
+export interface AliasShape {
   readonly alias: string;
+  /** The column it is a value of, `null` for a number, `undefined` when unknown. */
+  readonly column: string | null | undefined;
 }
 
 /**
- * Coerce a row of an aggregate query.
+ * Coerce a row that has aggregates or computed expressions in it.
  *
  * An alias is not a column, so {@link coerceRow} would leave it as the driver sent
- * it — and drivers disagree: PostgreSQL answers `COUNT(*)`, `SUM` and `AVG` with a
- * string (they are `bigint` and `numeric` there), SQLite with a number. Both are
- * brought to the type the builder declares: `count`/`sum`/`avg` to `number`, and
- * `min`/`max`/`firstOf` over a column to that column's type.
+ * it — and drivers disagree: PostgreSQL answers `COUNT(*)`, `SUM`, `AVG` and
+ * `ROW_NUMBER()` with a string (they are `bigint` and `numeric` there), SQLite with a
+ * number. Both are brought to the type the builder declares: a number, or the type of
+ * the column the value came from.
  *
  * @param model The source model.
- * @param aggregates The aggregates the query projects.
+ * @param aliases The aliases to read by themselves, and not as a column of the
+ *   model that happens to have the same name.
  * @param raw The raw row returned by the driver.
+ * @param dialect The dialect of the driver.
  * @returns The row with native-typed values.
  */
-export function coerceAggregateRow(
+export function coerceAliasedRow(
   model: ModelClass,
-  aggregates: readonly AggregateShape[],
+  aliases: readonly AliasShape[],
   raw: Record<string, unknown>,
+  dialect: Dialect,
 ): Record<string, unknown> {
-  const { decoders } = mapperFor(model);
+  const { decoders } = mapperFor(model, dialect);
   const names = columnNamesOf(model);
-  const grouped: Record<string, unknown> = { ...raw };
-  const computed: Record<string, unknown> = {};
-  for (const { fn, column, alias } of aggregates) {
+  const columns: Record<string, unknown> = { ...raw };
+  const aliased: Record<string, unknown> = {};
+  for (const { alias, column } of aliases) {
     const value = raw[alias];
-    delete grouped[alias];
+    delete columns[alias];
     if (value === null || value === undefined) {
-      computed[alias] = null;
-    } else if (fn === "count" || fn === "sum" || fn === "avg") {
-      computed[alias] = Number(value);
-    } else if (typeof column === "string") {
-      const decode = decoders.get(names?.[column] ?? column);
-      computed[alias] = decode ? decode(value) : value;
+      aliased[alias] = null;
+    } else if (column === null) {
+      aliased[alias] = Number(value);
     } else {
-      computed[alias] = value;
+      const decode = column && decoders.get(names?.[column] ?? column);
+      aliased[alias] = decode ? decode(value) : value;
     }
   }
-  return { ...coerceRow(model, grouped), ...computed };
+  return { ...coerceRow(model, columns, dialect), ...aliased };
 }
 
 /**
@@ -372,13 +419,15 @@ export function coerceAggregateRow(
  *
  * @param model The model class.
  * @param raw The raw row returned by the driver.
+ * @param dialect The dialect of the driver, which says whether JSON is still text.
  * @returns The row with native-typed values.
  */
 export function coerceRow<C extends ModelClass>(
   model: C,
   raw: Record<string, unknown>,
+  dialect: Dialect = "sqlite",
 ): InferModel<C> {
-  const { props, decoders } = mapperFor(model);
+  const { props, decoders } = mapperFor(model, dialect);
   const out: Record<string, unknown> = {};
   for (const name of Object.keys(raw)) {
     const decode = decoders.get(name);

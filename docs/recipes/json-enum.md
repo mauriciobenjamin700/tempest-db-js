@@ -51,6 +51,52 @@ user.prefs.theme;          // "light" | "dark" — autocomplete funciona
     Use `column.jsonb<T>()` pra renderizar `JSONB` (binário, indexável) no PostgreSQL.
     A API e a inferência são idênticas — muda só o tipo SQL gerado.
 
+## Qualquer valor JSON, não só objetos
+
+Uma coluna JSON guarda uma string, um número, um booleano ou um array do mesmo jeito, e
+devolve o valor que foi escrito — `"123"` continua string:
+
+```ts
+class Setting extends Model {
+  static tablename = "settings";
+  key = column.text().primaryKey();
+  value = column.json<unknown>();
+}
+
+await session.execute(insert(Setting).values([
+  { key: "greeting", value: "hello" },   // guardado como "hello", com as aspas
+  { key: "code", value: "123" },         // lido de volta como "123", não como 123
+  { key: "active", value: true },
+])).rowsAffected();
+
+select(Setting).where({ value: { eq: "hello" } });
+```
+
+Um operando é convertido do mesmo jeito, em `eq` e em `in`. Para comparar com um objeto,
+passe-o ao `eq`, porque sozinho ele é lido como operadores.
+
+!!! danger "Passe o valor, não o texto dele"
+
+    `values({ value: JSON.stringify(settings) })` guarda uma **string** JSON com JSON
+    dentro, e é essa string que volta na leitura. Entregue o objeto: quem escreve o texto é
+    a biblioteca.
+
+!!! note "`null` é a ausência de valor"
+
+    `null` na própria coluna é o `NULL` do SQL, que o `isNull` encontra. Um `null` JSON vive
+    dentro de um valor (`[null]`, `{ a: null }`).
+
+??? info "Textos que uma versão antiga guardou no SQLite"
+
+    Até a 0.11.3, uma string entrava numa coluna JSON do SQLite sem aspas. Um texto que não é
+    JSON ainda é lido como essa string, mas um `123` ou `true` guardado não se distingue de
+    um número ou booleano, e `where({ value: { eq: "hello" } })` procura a forma com aspas.
+    Para converter os que não são JSON:
+
+    ```sql
+    UPDATE settings SET value = json_quote(value) WHERE NOT json_valid(value);
+    ```
+
 ## Enum: união literal
 
 `column.enum(...)` aceita os valores como argumentos `const` e infere a união:
@@ -90,5 +136,6 @@ validado como string. Veja a [Referência](../reference.md#serializacao).
 ## Recap
 
 - `column.json<T>()` (ou `jsonb<T>()`) carrega o tipo do conteúdo — leitura e escrita tipadas.
+- String, número e booleano também são valores JSON, e voltam como entraram.
 - `column.enum("a", "b")` infere a união literal `"a" | "b"`; valor fora não compila.
 - Enum vira `CREATE TYPE` nomeado no PostgreSQL; `TEXT` checado no SQLite.

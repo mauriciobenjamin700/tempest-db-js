@@ -329,7 +329,7 @@ import { toDict, toJSON, stringify, fromDict, parse } from "tempest-db-js";
 toJSON(User, row);        // { ...JSON-safe: Date→ISO, bigint→string, blob→base64 }
 toDict(User, row);        // { ...native, known columns only }
 stringify(User, row);     // JSON string
-fromDict(User, payload);  // validated row (coerces string→Date/bigint/Uint8Array; JSON.parse)
+fromDict(User, payload);  // validated row (coerces string→Date/bigint/Uint8Array)
 parse(User, jsonString);  // fromDict(JSON.parse(...))
 ```
 
@@ -338,7 +338,7 @@ parse(User, jsonString);  // fromDict(JSON.parse(...))
 | `toDict(Model, row)` | Dict of native values, restricted to the columns. |
 | `toJSON(Model, row)` | JSON-safe object (`Date`→ISO, `bigint`→string, `Uint8Array`→base64). |
 | `stringify(Model, row)` | `JSON.stringify(toJSON(...))`. |
-| `fromDict(Model, data)` | Validated row from a dict; coerces types; validates required ones. |
+| `fromDict(Model, data)` | Validated row from a dict; coerces types; validates required ones. In a JSON column, a string is that string, unless it is the text of an object or an array. |
 | `parse(Model, json)` | `fromDict(Model, JSON.parse(json))`. |
 | `ValidationError` | Thrown when a required column is missing. |
 

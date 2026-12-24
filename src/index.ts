@@ -15,6 +15,7 @@ import {
   type ExprNode,
   toCondNode,
 } from "./conditions.js";
+import { toJsonValue } from "./json-value.js";
 
 /** Phantom marker carrying the static TS type a column maps to. */
 declare const TYPE: unique symbol;
@@ -572,24 +573,46 @@ export function customType<Domain, Stored>(spec: {
 /** The per-column codecs of a model, keyed by property name, or `null` if none. */
 const codecCache = new WeakMap<ModelClass, Record<string, ColumnCodec> | null>();
 
+/** Mark each element of an array of JSON values. */
+function toJsonArray(value: unknown): unknown {
+  return Array.isArray(value) ? value.map(toJsonValue) : value;
+}
+
 /**
- * What a `date` column does to a value on its way in, over the codec it declares.
+ * What a column's type does to a stored value, when the driver could not tell the
+ * type from the value: a day from a moment, a JSON string from a text.
  *
- * @param codec The column's own codec, if it has one.
- * @returns A codec that marks the stored value as a calendar day.
+ * @param type The column type.
+ * @returns The function that marks the value, or `null` when it needs no mark.
  */
-function dateCodec(codec: ColumnCodec | null): ColumnCodec {
+function markerFor(type: ColumnType): ((value: unknown) => unknown) | null {
+  if (type.kind === "date") return toCalendarDate;
+  if (type.kind === "json") return toJsonValue;
+  const isJsonArray = type.kind === "array" && type.meta.element?.kind === "json";
+  return isJsonArray ? toJsonArray : null;
+}
+
+/**
+ * Run a column type's marker over the codec the column declares.
+ *
+ * @param column The column.
+ * @returns The conversion of the column, or `null` when it has none.
+ */
+function storageCodec(column: Column<unknown>): ColumnCodec | null {
+  const { codec } = column;
+  const mark = markerFor(column.type);
+  if (!mark) return codec;
   return {
-    toDb: (value) => toCalendarDate(codec ? codec.toDb(value) : value),
+    toDb: (value) => mark(codec ? codec.toDb(value) : value),
     fromDb: codec ? codec.fromDb : (value) => value,
   };
 }
 
 /**
  * How each column of a model converts a value, by property name: the custom types,
- * and `date`, whose day has to survive the trip to the server.
+ * and the ones that reach the driver marked, `date` and JSON.
  *
- * `null` when the model has neither, which is the common case — the write path
+ * `null` when the model has none, which is the common case — the write path
  * skips the whole conversion step on that answer.
  *
  * @param model The model class.
@@ -601,7 +624,7 @@ export function codecsOf(model: ModelClass): Record<string, ColumnCodec> | null 
   const codecs: Record<string, ColumnCodec> = {};
   let found = false;
   for (const [prop, col] of Object.entries(columnsOf(model))) {
-    const codec = col.type.kind === "date" ? dateCodec(col.codec) : col.codec;
+    const codec = storageCodec(col);
     if (codec) {
       codecs[prop] = codec;
       found = true;
