@@ -8,7 +8,7 @@
  * This is a SPIKE, not the final API. It validates the type machinery only.
  */
 
-import { toCalendarDate } from "./calendar-date.js";
+import { CalendarDate, toCalendarDate } from "./calendar-date.js";
 import {
   type CondNode,
   type Condition,
@@ -360,11 +360,17 @@ class Column<T, F extends ColumnFlags = ColumnFlags> {
    * Turn a value written in the model into the one the database stores.
    *
    * It goes straight to the DDL or to an `UPDATE`, neither of which knows the
-   * column's custom type, so a domain value is converted here.
+   * column's custom type, so a domain value is converted here. A `date` loses its
+   * time of day for the same reason: SQLite would store it.
    */
   private declared(value: T | DefaultValue): DefaultValue {
     if (isDefaultValue(value)) return value;
-    return { kind: "literal", value: this.codec ? this.codec.toDb(value) : value };
+    const codec = this.type.kind === "date" ? dateCodec(this.codec) : this.codec;
+    const stored: unknown = codec ? codec.toDb(value) : value;
+    return {
+      kind: "literal",
+      value: stored instanceof CalendarDate ? new CalendarDate(stored.toDay()) : stored,
+    };
   }
 
   primaryKey(): Column<T, F & { primaryKey: true; hasDefault: true }> {

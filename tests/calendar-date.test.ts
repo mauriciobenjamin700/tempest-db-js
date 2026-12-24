@@ -12,6 +12,7 @@ import {
   join,
   select,
 } from "../src/index.js";
+import { reflectTable, renderOperation } from "../src/migrations/index.js";
 
 const DAY = new Date("2026-01-15T00:00:00.000Z");
 
@@ -115,6 +116,31 @@ describe("date columns", () => {
     const [stored] = await session.raw("SELECT day, text FROM holidays").all();
     expect(stored).toEqual({ day: DAY.toISOString(), text: DAY.toISOString() });
     expect(await repo.list({ day: DAY })).toHaveLength(1);
+    await engine.close();
+  });
+
+  it("store the day of a declared default, whoever fills it in", async () => {
+    const evening = new Date("2026-01-15T23:30:00.000Z");
+    class Shift extends Model {
+      static override tablename = "shifts";
+      id = column.integer().primaryKey();
+      day = column.date().default(evening);
+      changed = column.date().onUpdate(evening);
+    }
+    const engine = createEngine("sqlite://:memory:");
+    const session = engine.session();
+    const table = reflectTable(Shift);
+    for (const ddl of renderOperation({ kind: "create_table", table }, "sqlite")) {
+      await session.raw(ddl);
+    }
+    const shifts = new BaseRepository(Shift, session);
+    await shifts.create({ id: 1 });
+    await shifts.update({ id: 1 }, { id: 1 });
+    expect(await session.raw("SELECT day, changed FROM shifts").one()).toEqual({
+      day: DAY.toISOString(),
+      changed: DAY.toISOString(),
+    });
+    expect(await shifts.list({ day: evening })).toHaveLength(1);
     await engine.close();
   });
 });
