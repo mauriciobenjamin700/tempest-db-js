@@ -106,8 +106,12 @@ function encodeParams(params: readonly unknown[]): unknown[] {
 
 /** Shape a postgres.js result array into our `DriverResult`. */
 function toResult(rows: unknown): DriverResult {
-  const list = rows as Record<string, unknown>[] & { count?: number };
-  return { rows: Array.from(list), changes: list.count ?? list.length };
+  const list = rows as Record<string, unknown>[] & { count?: number; command?: string };
+  return {
+    rows: Array.from(list),
+    changes: list.count ?? list.length,
+    command: list.command,
+  };
 }
 
 /**

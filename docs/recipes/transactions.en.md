@@ -38,6 +38,11 @@ If the second line throws (insufficient balance, constraint violation, etc.), th
     succeeded and does a **commit**. Let the error bubble up (or re-throw it) when you
     want to abort.
 
+    On **PostgreSQL** there is nothing to commit: after the first statement that fails
+    the server refuses the rest, and answers `COMMIT` with a rollback. `transaction()`
+    then throws `TransactionError`, with that first error as its `cause`. To carry on
+    after a failure you expect, run the statement inside `beginNested`.
+
 ## Savepoints: partial rollback
 
 `beginNested` creates a **savepoint** — a sub-transaction that can roll back on its own
@@ -73,6 +78,9 @@ await engine.transaction(async (tx) => {
     });
     ```
 
+    Giving it an `async` function throws `TransactionError` and undoes the block: the
+    commit would happen at the first `await`, with half of the work still to do.
+
 ## Nested blocks: a single COMMIT
 
 `transaction()` is **re-entrant**. A block opened inside another one, on the same
@@ -99,6 +107,29 @@ session.transactionDepth;   // 0 outside, 1 in the block, 2 when nested
 session.inTransaction;      // boolean
 ```
 
+## Who takes part in the block
+
+The block belongs to **the code it calls**, not to the `session` object. Everything `fn`
+runs, however deep, uses the block's connection when it goes through the session the
+block was opened on: a repository, an outbox, the audit log, a signal handler.
+
+Two requests can share one session at the same time. Each opens its own block, and the
+rollback of one does not touch the work of the other.
+
+| Inside the block you use | What happens |
+| --- | --- |
+| `tx`, the session you received | runs in the block |
+| the session the block was opened on | runs in the block |
+| another session, on PostgreSQL or MySQL | runs **outside**, on another pooled connection |
+| another session, on SQLite | runs in the block: there is a single connection |
+
+!!! warning "`tx` only works inside the block"
+
+    Keeping `tx` and using it after the end throws `TransactionError`. The usual case is
+    a `Promise.all` where one part fails: the block rolls back right away, and the part
+    still running gets the error on its next statement instead of writing outside of the
+    transaction. Await everything the block starts.
+
 !!! danger "Nested is not recoverable — a savepoint is"
 
     A failure in a nested block **takes the whole block down**, including the outer
@@ -115,8 +146,8 @@ session.inTransaction;      // boolean
     });
     ```
 
-    `beginNested` needs an open block — PostgreSQL rejects a savepoint outside a
-    transaction.
+    `beginNested` needs an open block: outside of a transaction it throws
+    `TransactionError`, on every database.
 
 ## Isolation level
 
@@ -170,4 +201,6 @@ is per connection, not per transaction.
 - `engine.transaction(fn)` → `COMMIT` on success, `ROLLBACK` if `fn` throws.
 - Let the error **propagate** to abort — swallowing the error causes an unwanted commit.
 - `tx.beginNested(fn)` → savepoint; rolls back only the sub-transaction.
+- Repositories on the outer session take part in the block; another request does not.
+- Once the block ended, `tx` stops working.
 - Works for async (`createEngine`) and sync (`createSyncEngine`).

@@ -36,6 +36,11 @@ Se a segunda linha lançar (saldo insuficiente, violação de constraint, etc.),
     `try/catch` tudo lá dentro e engole o erro, o `transaction` acha que deu certo e
     faz **commit**. Deixe o erro subir (ou re-lance) quando quiser abortar.
 
+    No **PostgreSQL** não há o que commitar: depois da primeira instrução que falha o
+    servidor recusa o resto e responde ao `COMMIT` com um rollback. O `transaction()`
+    então lança `TransactionError`, com aquele primeiro erro em `cause`. Para seguir
+    depois de uma falha esperada, rode a instrução dentro de `beginNested`.
+
 ## Savepoints: rollback parcial
 
 `beginNested` cria um **savepoint** — uma sub-transação que pode reverter sozinha sem
@@ -70,6 +75,9 @@ await engine.transaction(async (tx) => {
     });
     ```
 
+    Passar uma função `async` a ele lança `TransactionError` e desfaz o bloco: o commit
+    aconteceria no primeiro `await`, com metade do trabalho por fazer.
+
 ## Blocos aninhados: um COMMIT só
 
 `transaction()` é **re-entrante**. Um bloco aberto dentro de outro, na mesma sessão,
@@ -95,6 +103,29 @@ session.transactionDepth;   // 0 fora, 1 no bloco, 2 no aninhado
 session.inTransaction;      // boolean
 ```
 
+## Quem participa do bloco
+
+O bloco pertence ao **código que ele chama**, não ao objeto `session`. Tudo o que `fn`
+executa, por mais fundo que esteja, roda na conexão do bloco ao usar a sessão onde ele
+foi aberto: repository, outbox, auditoria, handler de signal.
+
+Duas requisições podem dividir a mesma sessão ao mesmo tempo. Cada uma abre o próprio
+bloco, e o rollback de uma não toca no trabalho da outra.
+
+| Dentro do bloco você usa | O que acontece |
+| --- | --- |
+| `tx`, a sessão recebida | roda no bloco |
+| a sessão onde o bloco foi aberto | roda no bloco |
+| outra sessão, no PostgreSQL ou no MySQL | roda **fora**, em outra conexão do pool |
+| outra sessão, no SQLite | roda no bloco: a conexão é uma só |
+
+!!! warning "O `tx` só vale dentro do bloco"
+
+    Guardar o `tx` e usá-lo depois do fim lança `TransactionError`. O caso comum é um
+    `Promise.all` em que uma parte falha: o bloco faz rollback na hora, e a parte que
+    ainda estava rodando recebe o erro na próxima instrução, em vez de gravar fora da
+    transação. Espere tudo o que o bloco começa.
+
 !!! danger "Aninhado não é recuperável — savepoint é"
 
     Falha em bloco aninhado **derruba o bloco inteiro**, inclusive o trabalho de fora.
@@ -111,8 +142,8 @@ session.inTransaction;      // boolean
     });
     ```
 
-    `beginNested` precisa de um bloco aberto — o PostgreSQL recusa savepoint fora de
-    transação.
+    `beginNested` precisa de um bloco aberto: fora de uma transação ele lança
+    `TransactionError`, em qualquer banco.
 
 ## Nível de isolamento
 
@@ -166,4 +197,6 @@ não por transação.
 - `engine.transaction(fn)` → `COMMIT` no sucesso, `ROLLBACK` se `fn` lançar.
 - Deixe o erro **propagar** pra abortar — engolir o erro causa commit indevido.
 - `tx.beginNested(fn)` → savepoint; reverte só a sub-transação.
+- Repositories na sessão de fora participam do bloco; outra requisição, não.
+- Terminou o bloco, o `tx` deixa de funcionar.
 - Vale pra async (`createEngine`) e sync (`createSyncEngine`).

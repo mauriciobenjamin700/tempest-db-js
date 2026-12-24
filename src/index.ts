@@ -1492,3 +1492,4 @@ export {
   toAsyncDriver,
   type TransactionOptions,
 } from "./engine.js";
+export { TransactionError } from "./transaction-context.js";
