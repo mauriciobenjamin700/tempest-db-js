@@ -95,6 +95,16 @@ const withAuthor = await loadRelations(session, posts, {
 withAuthor[0].author; // UserRow | null
 ```
 
+!!! info "Como as chaves são comparadas"
+
+    Pelo valor gravado, não por `===`: um `integer` que aponta para um `bigInteger` casa,
+    e datas e bytes iguais também. Chave nula não tem relação: vem `[]` ou `null`, sem
+    query.
+
+As linhas precisam trazer a coluna do `localKey`. Se a sua projeção a deixou de fora,
+`loadRelations` lança dizendo qual falta. Acima de 32 000 chaves distintas, a leitura é
+dividida em mais de uma query, por causa do limite de parâmetros do driver.
+
 ## Chave primária composta
 
 Modelo com mais de uma coluna `primaryKey()` é identificado por **todas** elas.

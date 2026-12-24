@@ -95,6 +95,16 @@ const withAuthor = await loadRelations(session, posts, {
 withAuthor[0].author; // UserRow | null
 ```
 
+!!! info "How keys are compared"
+
+    By the stored value, not by `===`: an `integer` pointing at a `bigInteger` matches, and
+    so do equal dates and bytes. A null key has no relation: it gives `[]` or `null`, with
+    no query.
+
+The rows have to carry the `localKey` column. If your projection left it out,
+`loadRelations` throws, naming the one that is missing. Over 32 000 distinct keys the read
+is split into more than one query, because of the driver's parameter limit.
+
 ## Composite primary keys
 
 A model with more than one `primaryKey()` column is identified by **all** of them.
