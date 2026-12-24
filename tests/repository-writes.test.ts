@@ -252,6 +252,68 @@ describe.each(targets)("repository writes on $name", ({ url, dialect }) => {
     expect((await members.list()).map((row) => row.id)).toEqual([2]);
   });
 
+  describe("paginate", () => {
+    beforeEach(async () => {
+      await members.createMany(ids(300).map((id) => ({ id })));
+      statements.length = 0;
+    });
+
+    it.each([true, false, undefined])(
+      "shows each row of a tie once, ascending=%s",
+      async (ascending) => {
+        for (const pageSize of [10, 30]) {
+          const seen: number[] = [];
+          for (let page = 1; page <= 300 / pageSize; page++) {
+            const { items } = await members.paginate({
+              page,
+              pageSize,
+              orderBy: "status",
+              ...(ascending === undefined ? {} : { ascending }),
+            });
+            seen.push(...items.map((row) => row.id));
+          }
+          expect(seen).toEqual(ascending === false ? ids(300).reverse() : ids(300));
+        }
+      },
+    );
+
+    it("orders by the primary key when no column is given", async () => {
+      await members.update({ id: 1 }, { name: "moved" });
+      const { items } = await members.paginate({ pageSize: 2 });
+      expect(items.map((row) => row.id)).toEqual([1, 2]);
+    });
+
+    it("leaves the key out when the column is unique and not null", async () => {
+      await members.paginate({ orderBy: "id" });
+      expect(statements[0]).toMatch(/ORDER BY "id" ASC LIMIT/);
+      await members.paginate({ orderBy: "email" });
+      expect(statements.at(-2)).toMatch(/ORDER BY "email" ASC, "id" ASC LIMIT/);
+    });
+
+    it.each([
+      [{ page: Number.NaN, pageSize: Number.NaN }, 1, 20, 1],
+      [{ page: Number.POSITIVE_INFINITY, pageSize: Number.POSITIVE_INFINITY }, 1, 20, 1],
+      [{ page: 2.9, pageSize: 10.9 }, 2, 10, 11],
+      [{ page: 0, pageSize: 0.5 }, 1, 1, 1],
+      [{ page: -3, pageSize: -5 }, 1, 1, 1],
+    ])("reads %o as whole numbers", async (asked, page, pageSize, firstId) => {
+      const result = await members.paginate(asked);
+      expect([result.page, result.pageSize]).toEqual([page, pageSize]);
+      expect(result.items).toHaveLength(pageSize);
+      expect(result.items[0]?.id).toBe(firstId);
+    });
+
+    it("answers an empty page far past the end", async () => {
+      const result = await members.paginate({ page: 1e300, pageSize: 50 });
+      expect([result.items.length, result.total]).toEqual([0, 300]);
+    });
+
+    it("falls back to the default cursor limit", async () => {
+      const page = await members.cursorPaginate({ limit: Number.NaN });
+      expect(page.items).toHaveLength(20);
+    });
+  });
+
   it("reports a missing bigInteger key as RecordNotFound", async () => {
     const wides = new BaseRepository(Wide, session);
     await expect(wides.getById(9n)).rejects.toThrow(RecordNotFound);

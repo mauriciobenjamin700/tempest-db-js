@@ -150,6 +150,19 @@ export interface UpdatedRows<Row> {
 }
 
 /**
+ * Read a page number or size, which often arrives from a query string.
+ *
+ * @param value What was asked for.
+ * @param fallback The default, for a value that is absent or not a finite number.
+ * @returns A whole number the database can take, 1 at least.
+ */
+function wholeNumber(value: number | undefined, fallback: number): number {
+  const asked: number = Math.trunc(Number(value ?? fallback));
+  if (!Number.isFinite(asked)) return fallback;
+  return Math.min(Math.max(1, asked), Number.MAX_SAFE_INTEGER);
+}
+
+/**
  * What a conflicting row takes over from the incoming one.
  *
  * @param columns The columns the rows of this statement carry.
@@ -526,21 +539,31 @@ export class BaseRepository<C extends ModelClass> {
   /**
    * A page of rows plus metadata. `total` counts all matching rows.
    *
-   * @param filter Page, size, ordering and filters.
+   * The primary key completes the ordering, in the same direction: a database is
+   * free to return rows that tie in a different order for each page, which shows one
+   * of them twice and another never. It is left out when `orderBy` is a
+   * `unique().notNull()` column, which cannot tie.
+   *
+   * @param filter Page, size, ordering and filters. `page` and `pageSize` are read
+   *   as whole numbers from 1 up; one that is not a finite number takes its default.
    * @returns The page and pagination metadata.
    */
   async paginate(
     filter: PaginationFilter<InferModel<C>> = {},
   ): Promise<PaginationResult<InferModel<C>>> {
-    const page = Math.max(1, filter.page ?? 1);
-    const pageSize = Math.max(1, filter.pageSize ?? 20);
+    const page = wholeNumber(filter.page, 1);
+    const pageSize = wholeNumber(filter.pageSize, 20);
     const where = this.scopeFilters(filter.filters);
 
     let query = where ? select(this.model).where(where) : select(this.model);
-    if (filter.orderBy) {
-      query = query.orderBy(filter.orderBy, filter.ascending === false ? "desc" : "asc");
+    for (const key of this.orderKeys(filter.orderBy)) {
+      query = query.orderBy(
+        key as keyof InferModel<C> & string,
+        filter.ascending === false ? "desc" : "asc",
+      );
     }
-    query = query.limit(pageSize).offset((page - 1) * pageSize);
+    const offset = Math.min((page - 1) * pageSize, Number.MAX_SAFE_INTEGER);
+    query = query.limit(pageSize).offset(offset);
 
     const items = await this.session.execute(query).all();
     const total = await this.count(where);
@@ -574,10 +597,10 @@ export class BaseRepository<C extends ModelClass> {
   async cursorPaginate(
     filter: CursorPaginationFilter<InferModel<C>> = {},
   ): Promise<CursorPage<InferModel<C>>> {
-    const limit = Math.max(1, Math.trunc(filter.limit ?? 20));
+    const limit = wholeNumber(filter.limit, 20);
     const ascending = filter.ascending === true;
     const columns = columnsOf(this.model);
-    const keys = this.cursorKeys(filter.orderBy);
+    const keys = this.orderKeys(filter.orderBy);
     const dialect = this.session.dialectName;
 
     const parts: WhereArg<InferModel<C>>[] = [];
@@ -620,14 +643,12 @@ export class BaseRepository<C extends ModelClass> {
   }
 
   /**
-   * The columns a cursor page is ordered by, tie-break included.
+   * The columns a page is ordered by, tie-break included.
    *
    * @param orderBy What the caller asked to sort by.
    * @returns The property names, most significant first.
    */
-  private cursorKeys(
-    orderBy: CursorPaginationFilter<InferModel<C>>["orderBy"],
-  ): string[] {
+  private orderKeys(orderBy: CursorPaginationFilter<InferModel<C>>["orderBy"]): string[] {
     const columns = columnsOf(this.model);
     const asked: readonly string[] =
       orderBy === undefined ? [] : typeof orderBy === "string" ? [orderBy] : orderBy;

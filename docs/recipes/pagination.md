@@ -61,9 +61,20 @@ const page = await products.paginate({
     Um erro de digitação no campo de ordenação vira erro de compilação, não um
     `500` em produção.
 
+!!! info "A chave primária desempata"
+
+    Ordenar por `price` com vários produtos do mesmo preço deixa o banco livre para
+    devolvê-los numa ordem diferente a cada página, e aí um aparece duas vezes e outro
+    nunca. Por isso a chave primária entra sempre no fim do `ORDER BY`, na mesma direção,
+    e é a ordem usada quando você não passa `orderBy`. Só fica de fora quando a coluna é
+    `unique().notNull()`, que não empata.
+
 ## Servindo numa rota HTTP
 
 Como o `PaginationResult` é JSON-safe na estrutura, dá pra devolver direto:
+
+`page` e `pageSize` podem vir direto da query string: `NaN` e infinito viram o default (1
+e 20), fração é truncada e o mínimo é 1.
 
 ```ts
 // pseudo-rota (veja o exemplo REST API pra um app completo)
@@ -172,6 +183,7 @@ da página, em vez de reler tudo que veio antes.
 
 - `repository.paginate({ page, pageSize, orderBy, ascending, filters })`.
 - `orderBy` é uma coluna tipada do modelo — typo = erro de compilação.
+- A chave primária completa a ordenação, então nenhuma linha se repete ou some entre páginas.
 - Resultado: `{ items, total, page, pageSize, pages }`.
 - Estrutura idêntica ao `BasePaginationSchema<T>` do `tempest-fastapi-sdk`.
 - `cursorPaginate` para tabela grande: sem `COUNT(*)`, fronteira estável, cursor opaco.
