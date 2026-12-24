@@ -22,8 +22,8 @@ The hook fires for **every** session statement: `execute`, `stream`, and the
 
 !!! warning "The logger never breaks a query"
 
-    If your `onQuery` throws, the error is **swallowed** — logging never brings
-    execution down. Don't rely on it for business logic.
+    If your `onQuery` throws, or is `async` and rejects, the error is **swallowed** —
+    logging never brings execution down. Don't rely on it for business logic.
 
 !!! tip "Tracing / metrics"
 
@@ -159,7 +159,8 @@ for (const plan of report.plans) {
 ```
 
 The block gets a **recording** session: the plans come from the statements and the
-parameters the code actually used.
+parameters the code actually used. `transaction()` in there works as usual; `BEGIN`,
+`COMMIT` and savepoints have no plan and are left out of the report.
 
 | | PostgreSQL | SQLite |
 | --- | --- | --- |

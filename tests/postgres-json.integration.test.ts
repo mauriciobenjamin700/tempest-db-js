@@ -135,14 +135,14 @@ describe.skipIf(!url)("PostgreSQL — JSON columns", () => {
       const updated = await session
         .execute(
           update(Doc)
-            .set({ theData: [value], plainData: value, parts: [value, [null], value] })
+            .set({ theData: [value], plainData: value, parts: [value, null, [null]] })
             .where({ id: index })
             .returning(),
         )
         .one();
       expect(updated.theData).toEqual([value]);
       expect(updated.plainData).toEqual(value);
-      expect(updated.parts).toEqual([value, [null], value]);
+      expect(updated.parts).toEqual([value, null, [null]]);
       const upserted = await session
         .execute(
           insert(Doc)

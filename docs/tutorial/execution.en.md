@@ -78,6 +78,24 @@ const sync   = createSyncEngine("sqlite://:memory:");               // sync, SQL
 The type already comes from the builder — `session.execute(select(User)).all()` is
 `UserRow[]` without any annotation.
 
+For a write whose result you do not need, a plain `await` is enough: it waits for the
+statement to finish and throws if it fails.
+
+```ts
+await session.execute(insert(User).values({ name: "Ana" }));
+```
+
+!!! tip "`await` gives you the fetched result"
+
+    `await session.execute(query)` is a `SyncResult`, with the same terminals and no
+    `Promise`. The query runs **once**, however many terminals you call:
+
+    ```ts
+    const result = await session.execute(select(User).limit(20));
+    result.all();   // UserRow[]
+    result.first(); // UserRow | null
+    ```
+
 ## Step 3 — The mutation guard at execution
 
 Remember the typed guard on `update`/`del`? It holds **at the execution edge**:
@@ -85,8 +103,8 @@ Remember the typed guard on `update`/`del`? It holds **at the execution edge**:
 `.unguarded()`):
 
 ```ts
-session.execute(update(User).set({ age: 31 }).where({ id: 1 })); // ✅
-// session.execute(update(User).set({ age: 0 }));  // ❌ compile error
+await session.execute(update(User).set({ age: 31 }).where({ id: 1 })); // ✅
+// await session.execute(update(User).set({ age: 0 }));  // ❌ compile error
 ```
 
 ## Step 4 — Transactions
@@ -139,6 +157,20 @@ for await (const user of engine.session().stream(select(User))) {
   await process(user);
 }
 ```
+
+On PostgreSQL the rows come from a cursor, 1000 at a time; on SQLite, one by one. On MySQL
+the whole result is still read before the first row.
+
+!!! info "On PostgreSQL, a `stream()` holds a connection until the loop ends"
+
+    The cursor lives in a transaction, which `stream()` opens and closes by itself. Finishing
+    the loop, leaving it with `break` or throwing gives the connection back to the pool, and
+    `engine.close()` waits for that. Inside `transaction()` it uses the transaction's own
+    connection.
+
+    What you run inside the loop uses another connection, so streams never take the last one
+    of the pool: from there on, and always in a pool of 1, the rows are read all at once. The
+    same goes for `RETURNING`, which has no cursor on PostgreSQL.
 
 !!! tip "Pool (PostgreSQL)"
 

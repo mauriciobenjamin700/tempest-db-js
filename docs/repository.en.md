@@ -95,6 +95,16 @@ const withAuthor = await loadRelations(session, posts, {
 withAuthor[0].author; // UserRow | null
 ```
 
+!!! info "How keys are compared"
+
+    By the stored value, not by `===`: an `integer` pointing at a `bigInteger` matches, and
+    so do equal dates and bytes. A null key has no relation: it gives `[]` or `null`, with
+    no query.
+
+The rows have to carry the `localKey` column. If your projection left it out,
+`loadRelations` throws, naming the one that is missing. Over 32 000 distinct keys the read
+is split into more than one query, because of the driver's parameter limit.
+
 ## Composite primary keys
 
 A model with more than one `primaryKey()` column is identified by **all** of them.
@@ -137,10 +147,10 @@ A single-column key still takes the bare value (`getById(7)`) **and** the object
 | Method | What for |
 | --- | --- |
 | `existsExcluding(filters, key)` | uniqueness **on an update**: "does another row already use this e-mail?" |
-| `bulkUpsert(rows, { conflictColumns, update? })` | batch `ON CONFLICT`, one statement |
+| `bulkUpsert(rows, { conflictColumns, update? })` | batch `ON CONFLICT`; each row overwrites only the columns it carries |
 | `bulkInsertIgnore(rows, { conflictColumns })` | batch insert that skips a repeated row, returning how many went in |
 | `softDelete(key)` / `restore(key)` | the `withSoftDelete` mixin's other half |
-| `deleteBatch(keys)` | `DELETE ... WHERE id IN (...)`, returning the count |
+| `deleteBatch(keys)` | `DELETE ... WHERE id IN (...)`, returning the count; a long list is split, in one transaction |
 | `changesSince({ since, cursor, limit })` | delta sync for an offline client |
 
 ### `existsExcluding`
@@ -161,8 +171,28 @@ await settings.bulkUpsert(rows, { conflictColumns: ["key"] });
 
 Writing N rows, the new value cannot be a literal — each row has its own. So the `SET`
 references the incoming row: `sql.excluded("col")`, which becomes `excluded."col"` on
-PostgreSQL and SQLite and `VALUES(col)` on MySQL. `update:` restricts which columns get
-overwritten.
+PostgreSQL and SQLite and `VALUES(col)` on MySQL.
+
+**Each row overwrites only the columns it carries.** The rows of a batch do not have to
+share one shape:
+
+```ts
+await users.bulkUpsert(
+  [
+    { id: 1, name: "Ana" },   // writes the name; the age stays as it is
+    { id: 2, age: 41 },       // writes the age; the name stays as it is
+  ],
+  { conflictColumns: ["id"] },
+);
+```
+
+Underneath, one statement goes out per set of columns, and more than one when the batch is
+over the driver's parameter limit. More than one statement runs inside a transaction: all
+of it is stored, or nothing. The result comes in the order you passed the rows.
+
+`update:` restricts which columns get overwritten, still within what each row carries.
+Naming a column there that **no** row of the batch carries resets it to its default. A row
+with nothing to overwrite comes back as it was stored.
 
 ### `bulkInsertIgnore`
 
@@ -212,10 +242,32 @@ do {
 
 !!! danger "The watermark is `serverTime`, not the newest `updatedAt`"
 
-    `serverTime` is read **before** the query runs. A row committed while the page was
-    being built carries a later timestamp, so it surfaces on the next pull. Using the
-    newest `updatedAt` you received would let that row fall into the gap between the two
-    syncs — and disappear for good.
+    `updatedAt` says when the row was **written**; you only see it after the **commit**. A
+    slow transaction commits rows with an old `updatedAt`, and using the newest value you
+    received as the watermark would leave them in the gap between the two syncs — for good.
+
+    `serverTime` is read **before** the first page and is the same on every page of the
+    pull (the cursor carries it). On PostgreSQL it goes no further than the start of the
+    oldest open transaction, so a row that one has yet to commit surfaces on the next pull.
+
+!!! warning "Apply the rows as an upsert"
+
+    A row can come in **more than one** pull; what does not happen is a row going missing.
+    A transaction forgotten open on PostgreSQL holds the watermark back, and everything
+    that changed since it started is sent again on every pull until it ends.
+
+!!! note "How far the guarantee goes"
+
+    - **PostgreSQL:** open transactions come from `pg_stat_activity`. An ordinary user only
+      sees those of its own role; if other roles write to the table, grant yours
+      `pg_read_all_stats`. A read replica does not show the primary's transactions: sync
+      from the primary. Call it outside a `repeatable read` transaction, whose view of the
+      data is older than the watermark.
+    - **SQLite and MySQL:** the watermark is your process's clock. A transaction of
+      **another** process that is open during the pull may commit rows older than it.
+    - **SQLite with `DEFAULT CURRENT_TIMESTAMP`:** that text only has whole seconds. Rows of
+      the same second as the watermark come back on the next pull, since there is no telling
+      whether they are new. `sql.now()`, which `withTimestamps` uses, stores milliseconds.
 
 !!! info "A deleted row comes back as a tombstone"
 

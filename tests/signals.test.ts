@@ -114,6 +114,55 @@ describe("repository signals", () => {
     expect(await repo.count()).toBe(0);
   });
 
+  it("fires postSave for rows the update itself took out of the filter", async () => {
+    await repo.createMany([
+      { id: 1, label: "open", qty: 1 },
+      { id: 2, label: "open", qty: 2 },
+      { id: 3, label: "closed", qty: 3 },
+    ]);
+    const seen: [number, string, string | undefined][] = [];
+    onSignal(Item, "postSave", ({ row, previous }) => {
+      seen.push([row.id, row.label, previous?.label]);
+    });
+    expect(await repo.update({ label: "open" }, { label: "closed" })).toBe(2);
+    expect(seen).toEqual([
+      [1, "closed", "open"],
+      [2, "closed", "open"],
+    ]);
+  });
+
+  it("hands preSave and postSave the row as it was, even when its key changes", async () => {
+    await repo.create({ id: 1, label: "a", qty: 1 });
+    const seen: unknown[] = [];
+    onSignal(Item, "preSave", ({ row, previous }) => {
+      seen.push(["pre", row.id, previous?.id]);
+    });
+    onSignal(Item, "postSave", ({ row, previous }) => {
+      seen.push(["post", row.id, previous?.id]);
+    });
+    expect(await repo.update({ id: 1 }, { id: 9 })).toBe(1);
+    await repo.create({ id: 2, label: "b", qty: 1 });
+    expect(seen).toEqual([
+      ["pre", 9, 1],
+      ["post", 9, 1],
+      ["pre", 2, undefined],
+      ["post", 2, undefined],
+    ]);
+  });
+
+  it("shows preSave the stored value of a column the patch leaves undefined", async () => {
+    await repo.create({ id: 1, label: "a", qty: 1 });
+    const labels: string[] = [];
+    onSignal(Item, "preSave", ({ row }) => {
+      labels.push(row.label);
+      throw new Error("enough");
+    });
+    await expect(
+      repo.update({ id: 1 }, { qty: 2, label: undefined } as never),
+    ).rejects.toThrow("enough");
+    expect(labels).toEqual(["a"]);
+  });
+
   it("does not read the rows when nothing is listening", async () => {
     await repo.create({ id: 1, label: "a", qty: 1 });
     statements.length = 0;

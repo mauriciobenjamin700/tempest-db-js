@@ -8,6 +8,7 @@
  * This is a SPIKE, not the final API. It validates the type machinery only.
  */
 
+import { CalendarDate } from "./calendar-date.js";
 import {
   type CondNode,
   type Condition,
@@ -361,11 +362,17 @@ class Column<T, F extends ColumnFlags = ColumnFlags> {
    * Turn a value written in the model into the one the database stores.
    *
    * It goes straight to the DDL or to an `UPDATE`, neither of which knows the
-   * column's custom type, so a domain value is converted here.
+   * column's custom type, so a domain value is converted here. A `date` loses its
+   * time of day for the same reason: SQLite would store it.
    */
   private declared(value: T | DefaultValue): DefaultValue {
     if (isDefaultValue(value)) return value;
-    return { kind: "literal", value: this.codec ? this.codec.toDb(value) : value };
+    const codec = this.type.kind === "date" ? storageCodec(this) : this.codec;
+    const stored: unknown = codec ? codec.toDb(value) : value;
+    return {
+      kind: "literal",
+      value: stored instanceof CalendarDate ? new CalendarDate(stored.toDay()) : stored,
+    };
   }
 
   primaryKey(): Column<T, F & { primaryKey: true; hasDefault: true }> {
@@ -1387,6 +1394,7 @@ export {
   OutboxRepository,
   type OutboxStatus,
   outboxModel,
+  type PendingOptions,
 } from "./outbox.js";
 
 export {
@@ -1442,6 +1450,8 @@ export { aliasOf, aliased } from "./aliased.js";
 
 export { type FlushResult, type Tracked, UnitOfWork } from "./unit-of-work.js";
 
+export { InvalidCursor } from "./cursor.js";
+
 export {
   BaseRepository,
   type BulkInsertIgnoreOptions,
@@ -1450,7 +1460,6 @@ export {
   type ChangesSinceFilter,
   type CursorPage,
   type CursorPaginationFilter,
-  InvalidCursor,
   type PaginationFilter,
   type PaginationResult,
   RecordNotFound,
@@ -1506,3 +1515,4 @@ export {
   toAsyncDriver,
   type TransactionOptions,
 } from "./engine.js";
+export { TransactionError } from "./transaction-context.js";

@@ -25,6 +25,7 @@ import {
   columnPropsOf,
   columnsOf,
 } from "./index.js";
+import { formatNumeric, toInteger } from "./numbers.js";
 
 /** Raised when `fromDict` input fails validation against the model. */
 export class ValidationError extends Error {
@@ -151,6 +152,7 @@ export function decodeValue(column: Column<unknown>, value: unknown): unknown {
       return typeof value === "boolean" ? value : value === 1 || value === "true";
     case "smallint":
     case "integer":
+      return toInteger(value);
     case "real":
     case "double":
       return typeof value === "number" ? value : Number(value);
@@ -289,12 +291,13 @@ function decoderFor(type: ColumnType, jsonAsText: boolean): Decoder | null {
       return (v) => (v == null ? null : Array.isArray(v) ? v.map(inner) : v);
     }
     case "numeric":
-      return (v) => (v == null ? null : typeof v === "string" ? v : String(v));
+      return (v) => (v == null ? null : formatNumeric(v, type.meta.scale));
     case "boolean":
       return (v) =>
         v == null ? null : typeof v === "boolean" ? v : v === 1 || v === "true";
     case "smallint":
     case "integer":
+      return (v) => (v == null ? null : toInteger(v));
     case "real":
     case "double":
       return (v) => (v == null ? null : typeof v === "number" ? v : Number(v));

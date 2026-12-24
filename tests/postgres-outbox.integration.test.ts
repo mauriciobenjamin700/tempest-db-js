@@ -98,4 +98,47 @@ describe.skipIf(!url)("PostgreSQL — outbox relay", () => {
       .transaction(async (tx) => new OutboxRepository(RelayEvent, tx).claim(5));
     expect(claimed).toEqual([]);
   });
+
+  it("hands an event out again once the relay that claimed it is presumed dead", async () => {
+    await engine.session().execute(del(RelayEvent).unguarded()).rowsAffected();
+    const [event] = await outbox.publish({ topic: "t", payload: {} });
+    const now = Date.now();
+    const [first] = await outbox.claim(5, { now, leaseMs: 60_000 });
+    expect(first?.id).toBe(event?.id);
+    expect(await outbox.claim(5, { now: now + 59_000 })).toEqual([]);
+    const [second] = await outbox.claim(5, { now: now + 60_000 });
+    expect(second?.id).toBe(event?.id);
+    expect(second?.attempts).toBe(2);
+  });
+
+  it("gives a claim five minutes unless told otherwise", async () => {
+    await engine.session().execute(del(RelayEvent).unguarded()).rowsAffected();
+    await outbox.publish({ topic: "t", payload: {} });
+    const now = Date.now();
+    await outbox.claim(5, { now });
+    expect(await outbox.claim(5, { now: now + 299_000 })).toEqual([]);
+    expect(await outbox.claim(5, { now: now + 300_000 })).toHaveLength(1);
+  });
+
+  it("does not let a relay that lost its lease undo what another one sent", async () => {
+    await engine.session().execute(del(RelayEvent).unguarded()).rowsAffected();
+    await outbox.publish({ topic: "t", payload: {} });
+    const now = Date.now();
+    const [slow] = await outbox.claim(1, { now, leaseMs: 1_000 });
+    const [quick] = await outbox.claim(1, { now: now + 1_000 });
+    await outbox.markSent([quick?.id as bigint]);
+    expect(await outbox.markFailed(slow?.id as bigint, "timeout")).toBe(0);
+    expect((await outbox.getById(slow?.id as bigint)).status).toBe("sent");
+  });
+
+  it("returns the claimed events oldest first, whatever plan the update takes", async () => {
+    await engine.session().execute(del(RelayEvent).unguarded()).rowsAffected();
+    await outbox.publish(
+      Array.from({ length: 5000 }, (_, i) => ({ topic: "t", payload: { i } })),
+    );
+    await driver.execute("ANALYZE relay_outbox", []);
+    const ids = (await outbox.claim(10)).map((event) => event.id);
+    expect(ids).toEqual([...ids].sort((a, b) => Number(a - b)));
+    expect(ids).toHaveLength(10);
+  });
 });

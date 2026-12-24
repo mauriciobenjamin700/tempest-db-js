@@ -8,7 +8,7 @@
  *   docker run -d -e MYSQL_ROOT_PASSWORD=test -e MYSQL_DATABASE=tdbjs -p 3307:3306 mysql:8
  *   TEST_MYSQL_URL=mysql://root:test@localhost:3307/tdbjs npm test
  */
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
   type AsyncDriver,
   type AsyncEngine,
@@ -386,5 +386,101 @@ describe.skipIf(!url)("MySQL — real execution", () => {
       .execute(del(Task).where({ ownerName: "queue" }))
       .rowsAffected();
     expect(removed).toBe(6);
+  });
+});
+
+class Entry extends Model {
+  static override tablename = "entries";
+  id = column.bigInteger().primaryKey();
+  day = column.date();
+  at = column.datetime();
+}
+
+describe.skipIf(!url)("MySQL — values a round trip used to change", () => {
+  const zone = process.env.TZ;
+  let engine: AsyncEngine;
+
+  beforeAll(async () => {
+    process.env.TZ = "America/Sao_Paulo";
+    engine = createEngine(url as string);
+    const session = engine.session();
+    await session.raw("DROP TABLE IF EXISTS entries").all();
+    for (const ddl of renderOperation(
+      { kind: "create_table", table: reflectTable(Entry) },
+      "mysql",
+    )) {
+      await session.raw(ddl).all();
+    }
+  });
+
+  beforeEach(async () => {
+    await engine.session().raw("DELETE FROM entries").all();
+  });
+
+  afterAll(async () => {
+    await engine.session().raw("DROP TABLE IF EXISTS entries").all();
+    await engine.close();
+    if (zone === undefined) Reflect.deleteProperty(process.env, "TZ");
+    else process.env.TZ = zone;
+  });
+
+  it("closes twice without an error, used or not", async () => {
+    for (const statements of [0, 3]) {
+      const own = createEngine(url as string);
+      const queries = Array.from({ length: statements }, () =>
+        own.session().raw("SELECT 1 AS one").all(),
+      );
+      await Promise.all(queries);
+      await own.close();
+      await own.close();
+    }
+  });
+
+  it("keeps a 64-bit integer exact, and a small one a number in raw()", async () => {
+    const session = engine.session();
+    const ids = [1n, 9_007_199_254_740_993n, 9_223_372_036_854_775_807n];
+    await session.execute(insert(Entry).values(ids.map((id) => ({ id }))));
+    const rows = await session.execute(select(Entry).orderBy("id")).all();
+    expect(rows.map((row) => row.id)).toEqual(ids);
+    const raw = await session.raw("SELECT id FROM entries ORDER BY id").all();
+    expect(raw).toEqual([{ id: 1 }, { id: ids[1] }, { id: ids[2] }]);
+  });
+
+  it("keeps the day of a date when the process is west of Greenwich", async () => {
+    expect(new Date(0).getTimezoneOffset()).toBeGreaterThan(0);
+    const session = engine.session();
+    const day = new Date("2026-01-15T00:00:00.000Z");
+    const at = new Date("2026-01-15T10:20:30.000Z");
+    await session.execute(insert(Entry).values({ id: 1n, day, at }));
+    const stored = await session
+      .raw("SELECT DATE_FORMAT(day, '%Y-%m-%d') AS day FROM entries")
+      .one();
+    expect(stored).toEqual({ day: "2026-01-15" });
+    const row = await session.execute(select(Entry).where({ day })).one();
+    expect(row).toEqual({ id: 1n, day, at });
+    expect(await session.raw("SELECT day FROM entries").one()).toEqual({ day });
+  });
+
+  it("undoes the work of a savepoint and of a repository on the outer session", async () => {
+    const session = engine.session();
+    const entries = new BaseRepository(Entry, session);
+    await session.transaction(async (tx) => {
+      await entries.create({ id: 1n });
+      await tx.beginNested(async () => entries.create({ id: 2n }));
+      await tx
+        .beginNested(async () => {
+          await entries.create({ id: 3n });
+          throw new Error("only this");
+        })
+        .catch(() => undefined);
+    });
+    expect((await entries.list()).map((row) => row.id)).toEqual([1n, 2n]);
+    await expect(
+      session.transaction(async () => {
+        await entries.create({ id: 4n });
+        throw new Error("boom");
+      }),
+    ).rejects.toThrow("boom");
+    expect(await entries.count()).toBe(2);
   });
 });

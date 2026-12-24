@@ -65,6 +65,16 @@ same `stream()`. Swapping drivers does not change your code.
     engine wraps the sync driver. SQLite has no truly async driver in Node; the
     difference is the API shape you write, not I/O.
 
+    On the async engine a transaction holds the connection until it ends, and other
+    callers wait in line. See
+    [who takes part in the block](transactions.md#who-takes-part-in-the-block).
+
+!!! warning "On `better-sqlite3`, nothing writes during a `stream()`"
+
+    While a `stream()` is open, it refuses every write and every transaction on the same
+    connection, with `This database connection is busy executing a query`. Finish the
+    `stream()` first, use `.all()`, or stay on `node:sqlite`, which takes both.
+
 ## Driver options
 
 `driverOptions` goes straight to the chosen driver's constructor, so each one
@@ -79,6 +89,11 @@ using reader = createSyncEngine("sqlite:///app.db", {
 
 1. A `better-sqlite3` option. On `node:sqlite` the same idea is spelled
    `{ readOnly: true }` — different names, because it is the driver's API, not ours.
+
+To open a file read-only, the URL works on both drivers: `sqlite:///app.db?mode=ro`. The
+file must exist. `mode=rwc` is the default, and any other option (`mode=rw`,
+`cache=shared`) throws `InvalidDatabaseUrl` instead of being ignored. A `?` that belongs to
+the file name is written `%3F`.
 
 ## Connection pragmas
 

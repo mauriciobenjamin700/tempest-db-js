@@ -22,8 +22,8 @@ O hook roda para **todo** statement da session: `execute`, `stream`, e os
 
 !!! warning "O logger nunca quebra a query"
 
-    Se o seu `onQuery` lançar, o erro é **engolido** — logging jamais derruba a
-    execução. Não confie nele para lógica de negócio.
+    Se o seu `onQuery` lançar, ou for `async` e rejeitar, o erro é **engolido** —
+    logging jamais derruba a execução. Não confie nele para lógica de negócio.
 
 !!! tip "Tracing / métricas"
 
@@ -157,7 +157,8 @@ for (const plan of report.plans) {
 ```
 
 O bloco recebe uma session **gravadora**: os planos saem dos statements e dos parâmetros
-que o código realmente usou.
+que o código realmente usou. `transaction()` lá dentro funciona como sempre; `BEGIN`,
+`COMMIT` e savepoints não têm plano e ficam de fora do relatório.
 
 | | PostgreSQL | SQLite |
 | --- | --- | --- |
