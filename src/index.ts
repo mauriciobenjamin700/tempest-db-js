@@ -358,6 +358,17 @@ class Column<T, F extends ColumnFlags = ColumnFlags> {
     );
   }
 
+  /**
+   * Turn a value written in the model into the one the database stores.
+   *
+   * It goes straight to the DDL or to an `UPDATE`, neither of which knows the
+   * column's custom type, so a domain value is converted here.
+   */
+  private declared(value: T | DefaultValue): DefaultValue {
+    if (isDefaultValue(value)) return value;
+    return { kind: "literal", value: this.codec ? this.codec.toDb(value) : value };
+  }
+
   primaryKey(): Column<T, F & { primaryKey: true; hasDefault: true }> {
     return this.derive({ flags: { ...this.flags, primaryKey: true, hasDefault: true } });
   }
@@ -470,9 +481,7 @@ class Column<T, F extends ColumnFlags = ColumnFlags> {
     if (this.identityMode !== null) {
       throw new Error("A column takes a default or identity(), not both.");
     }
-    const resolved: DefaultValue = isDefaultValue(value)
-      ? value
-      : { kind: "literal", value };
+    const resolved: DefaultValue = this.declared(value);
     if (bindsParameters(resolved)) {
       throw new Error(
         "sql.expr`...` binds parameters and cannot be a column default — use sql.raw() for a verbatim DEFAULT expression.",
@@ -493,9 +502,7 @@ class Column<T, F extends ColumnFlags = ColumnFlags> {
    * @throws Error When given a `sql.expr` fragment (see {@link Column.default}).
    */
   onUpdate(value: T | DefaultValue): Column<T, F> {
-    const resolved: DefaultValue = isDefaultValue(value)
-      ? value
-      : { kind: "literal", value };
+    const resolved: DefaultValue = this.declared(value);
     if (bindsParameters(resolved)) {
       throw new Error(
         "sql.expr`...` binds parameters and cannot be an onUpdate default — use sql.raw() for a verbatim expression.",
@@ -566,6 +573,7 @@ export function customType<Domain, Stored>(spec: {
       base.reference,
       base.dbName,
       codec,
+      base.identityMode,
     );
   };
 }

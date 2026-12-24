@@ -20,7 +20,8 @@ class Order extends Model {
 ```
 
 1. A **factory**, not a ready column: each declaration needs its own instance.
-2. It composes with `.notNull()`, `.default()`, `.unique()` like any column.
+2. It composes with `.notNull()`, `.default()`, `.unique()` like any column. The value of
+   `.default()` is the **domain** one: `money().default(new Money(0n))`.
 
 ## Where the conversion happens
 
@@ -31,6 +32,7 @@ class Order extends Model {
 | `where` (bare value, operator, `in` list, `between`) | `toDb` on the operand |
 | `col("total").eq(value)`, a `caseWhen` condition, `updateWhere` | `toDb` on the operand |
 | `having` over a grouped column, `min`, `max` or `firstOf` | `toDb` on the operand |
+| `.default(value)` / `.onUpdate(value)` | `toDb`, once, when the model is declared |
 | DDL and the migration IR | **nothing** — the schema uses the `base` type |
 
 ```ts
