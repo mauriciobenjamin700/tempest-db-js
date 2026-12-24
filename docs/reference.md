@@ -490,13 +490,16 @@ modelo; `leftJoin` produz `null` quando não há correspondência.
 | Símbolo | Faz |
 | --- | --- |
 | `reflectSchema(models)` / `reflectTable(model)` | Modelo → Schema IR. |
-| `diffSchema(atual, alvo)` | IR × IR → `Operation[]`. |
+| `planMigration(atual, alvo, { dialect, renames })` | IR × IR → `Operation[]`, já com as renomeações e conferido contra o dialeto. |
+| `diffSchema(atual, alvo, { dialect })` | Só a comparação. |
+| `detectSchemaRenames(atual, alvo)` | Pares que parecem renomeação, para confirmar. |
 | `invert` / `invertAll` | Inverso de operações (pro `down()`). |
 | `renderOperation(op, dialect)` | Operação → SQL. |
 | `generateMigration(draft)` | Codegen de arquivo TS. |
-| `topoOrder` / `heads` | Ordenação + pontas do DAG. |
-| `MigrationRunner` / `Op` | Aplica/reverte; version table. |
+| `topoOrder` / `heads` | Ordenação + pontas do DAG. Revisão repetida: `DuplicateRevision`. |
+| `MigrationRunner` / `AsyncMigrationRunner` / `Op` | Aplica/reverte; version table. |
+| `MigrationFailed` | O erro de uma migração: `revision`, `state`, `sql`, `completed`, `cause`. |
 | `replaySchema(migrations)` | IR "atual" sem banco. |
 | `introspectSqlite` / `checkDrift` | Schema vivo + drift (SQLite). |
-| `introspectPostgres` / `checkDriftPostgres` | Idem (PostgreSQL, estrutural). |
-| `runMigrationCli(argv, config)` | CLI: `upgrade`/`downgrade`/`check`/`revision`... |
+| `introspectPostgres` / `checkDriftPostgres` | Idem (PostgreSQL). |
+| `runMigrationCli(argv, config)` | CLI: `upgrade`/`downgrade`/`check`/`revision`... → `{ code, lines, warnings? }`. |

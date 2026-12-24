@@ -33,10 +33,13 @@ export {
   renderOperation,
 } from "./ddl.js";
 
-export { diffSchema } from "./diff.js";
+export { diffSchema, type DiffOptions } from "./diff.js";
+
+export { planMigration, type PlanOptions } from "./plan.js";
 
 export {
   CyclicMigrationGraph,
+  DuplicateRevision,
   heads,
   type RevisionNode,
   topoOrder,
@@ -48,6 +51,8 @@ export {
   makeRevisionId,
   type MigrationDraft,
 } from "./codegen.js";
+
+export { type FailureState, MigrationFailed } from "./failure.js";
 
 export {
   AsyncMigrationRunner,
@@ -73,6 +78,7 @@ export { applyOperation, replaySchema } from "./replay.js";
 export {
   applyRenames,
   detectRenames,
+  detectSchemaRenames,
   type RenameCandidate,
 } from "./renames.js";
 

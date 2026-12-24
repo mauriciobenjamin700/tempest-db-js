@@ -22,8 +22,19 @@ const initial: Migration = {
   down: (op: Op): void => op.dropTable(usersTable),
 };
 
+/**
+ * How often the driver was asked to close. It stays open, because the module, and the
+ * database in it, is loaded once for every test.
+ */
+export const closing = { times: 0 };
+
+const driver = NodeSqliteDriver.open(":memory:");
+driver.close = (): void => {
+  closing.times += 1;
+};
+
 export default defineMigrationConfig({
-  driver: NodeSqliteDriver.open(":memory:"),
+  driver,
   dialect: "sqlite",
   migrations: [initial],
   models: [User],

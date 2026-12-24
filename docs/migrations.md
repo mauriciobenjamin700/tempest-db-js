@@ -9,18 +9,17 @@ Importe de `tempest-db-js/migrations`:
 
 ```ts
 import {
-  reflectSchema, diffSchema, generateMigration,
+  reflectSchema, planMigration, generateMigration,
   MigrationRunner, type Migration,
 } from "tempest-db-js/migrations";
 ```
 
 !!! success "Estado"
 
-    Tudo nesta página funciona e é testado contra SQLite real (`node:sqlite`):
-    reflect, diff, render, codegen, grafo DAG, runner, **CLI**, **drift**
-    (`checkDrift`/`introspectSqlite`) e **batch-mode** do SQLite pra mudanças de
-    coluna. PostgreSQL (introspecção, enum nomeado, pool) existe estruturalmente,
-    mas ainda não é exercitado no CI — veja o [Roadmap](roadmap.md).
+    Tudo nesta página roda contra SQLite (`node:sqlite`) e PostgreSQL reais na suíte de
+    testes, que também gera schemas ao acaso e confere que migrar de A para B deixa o
+    banco igual a criá-lo já em B. No MySQL, gerar e aplicar migrações funciona; ainda
+    faltam a transação, a trava e o `check`.
 
 ## 1. Do modelo ao IR
 
@@ -34,16 +33,38 @@ const target = reflectSchema([User, Post]);
 
 ## 2. Diff → operações tipadas
 
-`diffSchema(atual, alvo)` compara dois IR e emite **operações** — nunca SQL:
+`planMigration(atual, alvo, { dialect })` compara dois IR e emite **operações** — nunca
+SQL:
 
 ```ts
 import { emptySchema } from "tempest-db-js/migrations";
 
-const ops = diffSchema(emptySchema(), target);
+const ops = planMigration(emptySchema(), target, { dialect: "sqlite" });
 // [ { kind: "create_table", table: {...} }, { kind: "create_table", ... } ]
 ```
 
 Cada operação tem um **inverso conhecido** (`invert`), o que dá `down()` automático.
+
+O dialeto decide o caminho, porque os bancos não mudam uma tabela do mesmo jeito:
+
+- no **PostgreSQL**, cada mudança vira o `ALTER` dela e nada mais. O que não mudou não é
+  tocado, e por isso a numeração de uma chave não se perde;
+- no **SQLite**, acrescentar ou apagar uma coluna simples usa o `ALTER TABLE` dele;
+  qualquer outra coisa vira **um** `recreate_table` por tabela, por mais que ela mude.
+
+A ordem é a que o banco aceita: a tabela referenciada nasce antes e morre depois, e a
+chave estrangeira que fecha um ciclo entra quando as duas tabelas já existem.
+
+!!! check "O que não dá para fazer falha aqui"
+
+    O plano é renderizado, na ida e na volta, antes de virar arquivo. Um `identity()` no
+    SQLite, por exemplo, é um erro com o nome da coluna enquanto você ainda está no
+    editor, e não no meio de um deploy.
+
+!!! info "`diffSchema`"
+
+    É o comparador puro que o `planMigration` usa. Aceita o mesmo `{ dialect }`, mas não
+    conhece renomeações e não confere se o dialeto consegue fazer o que foi pedido.
 
 ## 3. Autogenerate → arquivo de migração
 
@@ -59,6 +80,31 @@ const src = generateMigration({
 });
 // string TS: export const up/down, operações embutidas como dados
 ```
+
+O arquivo compila em modo `strict` e guarda cada default com o tipo que ele tem:
+`bigint`, `Date` e bytes incluídos. Se alguma operação não tem volta, o arquivo carrega
+normalmente e o `down()` dele lança um erro dizendo qual é.
+
+### Renomear
+
+Uma coluna que some e outra igual que aparece podem ser uma renomeação ou uma troca. O
+comparador não adivinha: sem ninguém dizer, ele apaga uma e cria a outra, **e os dados
+vão junto**.
+
+```ts
+import { detectSchemaRenames } from "tempest-db-js/migrations";
+
+const current = replaySchema(migrations);
+const renames = detectSchemaRenames(current, target);           // (1)!
+const ops = planMigration(current, target, { dialect: "postgresql", renames });
+```
+
+1. Só aparece aqui o par sem ambiguidade. Se duas colunas do mesmo tipo sumiram, nenhuma
+   é sugerida.
+
+O que a renomeação arrasta entra no mesmo plano: a restrição com nome derivado da coluna,
+a chave estrangeira de outra tabela, o tipo do enum. Gerar de novo em seguida não
+encontra nada.
 
 ## 4. Aplicar / reverter
 
@@ -86,6 +132,106 @@ const migration: Migration = {
 };
 ```
 
+### Tudo ou nada, e uma vez só
+
+Cada migração roda **em uma transação**, junto com a linha que a registra como
+aplicada. Se um comando falha no meio, o banco volta a ser o que era antes dela, e as
+anteriores continuam aplicadas:
+
+```ts
+import { MigrationFailed } from "tempest-db-js/migrations";
+
+try {
+  await runner.upgrade(migrations, new Date().toISOString());
+} catch (error) {
+  if (error instanceof MigrationFailed) {
+    error.revision;  // qual falhou
+    error.state;     // "rolled back" | "untouched" | "partly applied"
+    error.sql;       // o comando que falhou
+    error.completed; // as que esta execução já tinha aplicado
+    error.cause;     // o erro do driver
+  }
+}
+```
+
+Dois processos que sobem juntos não rodam a mesma migração duas vezes: o segundo
+espera a trava, relê o que está aplicado e segue.
+
+| Banco | Transação | Trava |
+| --- | --- | --- |
+| PostgreSQL | sim | *advisory lock*, uma por schema |
+| SQLite | sim | `BEGIN IMMEDIATE` (espera até 10 s) |
+| MySQL | não: cada DDL já faz commit | não |
+
+!!! warning "O SQL da migração não leva `BEGIN` nem `COMMIT`"
+
+    Um `COMMIT` dentro de `op.execute()` encerraria a transação que registra a
+    migração. O runner reconhece isso **antes** de rodar qualquer coisa e explica o
+    que mudar.
+
+### Quando o comando não aceita transação
+
+`CREATE INDEX CONCURRENTLY` e `VACUUM` se recusam a rodar dentro de uma transação.
+Coloque o comando numa migração só dele e desligue a transação:
+
+```ts
+const migration: Migration = {
+  revision: "m2",
+  downRevision: ["m1"],
+  transaction: false,                     // (1)!
+  up: (op) =>
+    op.execute(
+      "CREATE INDEX CONCURRENTLY ix_users_name ON users (name)",
+      "DROP INDEX CONCURRENTLY ix_users_name",
+    ),
+  down: () => undefined,                  // (2)!
+};
+```
+
+1. Em um arquivo gerado, acrescente `transaction: false` ao objeto exportado.
+2. Um `down()` que não registra nada recebe o inverso do `up()`.
+
+No PostgreSQL ela continua sob uma trava, agora de sessão. No SQLite não há trava
+nesse modo: rode essa migração a partir de um processo só.
+
+!!! danger "Sem transação, uma falha deixa o que já rodou"
+
+    O erro chega com `state: "partly applied"`, e a migração não fica registrada. Um
+    `CREATE INDEX CONCURRENTLY` que falha deixa um índice inválido: apague-o antes de
+    tentar de novo.
+
+### Reverter
+
+`downgrade(migrations, n)` reverte as `n` últimas, da mais nova para a mais antiga.
+`n` é um inteiro a partir de 1; qualquer outra coisa é um `RangeError`.
+
+Num histórico com branches, "a última" é a que foi aplicada por último, segundo o
+horário gravado na tabela de versões. Revisões aplicadas juntas têm o mesmo horário, e
+entre elas vale a ordem do grafo.
+
+Se o `down()` lança um erro, a reversão para ali e nada muda. É assim que uma migração
+diz que não tem volta:
+
+```ts
+down: () => {
+  throw new Error("os valores antigos foram apagados");
+},
+```
+
+### SQL escrito à mão
+
+`op.execute()` aceita um script com vários comandos. No SQLite cada comando é
+preparado em separado, então o script é dividido, respeitando aspas, comentários e o
+corpo de um `CREATE TRIGGER`:
+
+```ts
+op.execute(`
+  -- preenche a coluna nova
+  UPDATE users SET slug = lower(name);
+  CREATE INDEX ix_users_slug ON users (slug);
+`);
+```
+
 ## 5. Grafo de revisões (DAG)
 
 `downRevision` é uma **lista de pais** — o histórico é um DAG, não uma corrente.
@@ -99,32 +245,76 @@ topoOrder(migrations); // ordem de aplicação
 heads(migrations);      // revisões sem filhos (avisa se > 1)
 ```
 
+Duas migrações com o mesmo `revision` param tudo com `DuplicateRevision`, que diz quais
+são. Só uma delas poderia ficar registrada, e a outra nunca rodaria.
+
 ## 6. Mudanças de coluna no SQLite (batch-mode)
 
 O SQLite não faz `ALTER COLUMN`. O tempest-db-js resolve com **table-rebuild** (igual ao
 batch mode do Alembic): a operação `recreate_table` cria uma tabela nova com o
 schema-alvo, copia as colunas comuns, e troca os nomes — **preservando os dados**.
-No PostgreSQL a mesma operação vira `ALTER/ADD/DROP` por coluna.
+No PostgreSQL a mesma operação vira só o que mudou: `ALTER/ADD/DROP` de coluna,
+restrição e índice.
 
 ```ts
 // numa migração:
 up: (op) => op.recreateTable(reflectTable(UserOld), reflectTable(UserNew)),
 ```
 
+Uma migração que registra `alter_column`, `add_constraint` ou `drop_constraint`
+também roda no SQLite: o runner conhece a tabela pelo histórico e a reconstrói.
+
+O que o rebuild cuida por você:
+
+- as **linhas que apontam para a tabela** ficam: as chaves estrangeiras são desligadas
+  fora da transação e voltam ao valor que tinham;
+- as **views** continuam funcionando, e os **triggers** e os índices criados à mão são
+  recriados;
+- antes do commit, `PRAGMA foreign_key_check` procura órfãos **novos**; se houver, a
+  migração falha e é desfeita;
+- uma cópia `__new_<tabela>` deixada por uma execução interrompida não atrapalha a
+  próxima.
+
+!!! warning "Coluna que as migrações não conhecem"
+
+    Se a tabela tem uma coluna criada fora das migrações, o rebuild a apagaria. Ele
+    para e diz qual é: declare-a no modelo, ou apague-a numa migração.
+
 ## 7. Drift: o banco diverge dos modelos?
 
-`introspectSqlite` lê o schema vivo do banco; `checkDrift` compara com os modelos e
-devolve uma lista de divergências (vazia = sem drift). A comparação é no nível de
-**afinidade** do SQLite, então `varchar` vs `TEXT` **não** é falso-positivo:
+`checkDriftAsync` lê o schema vivo e compara com os modelos. Devolve uma lista de
+divergências; vazia quer dizer que está tudo igual:
 
 ```ts
-import { checkDrift } from "tempest-db-js/migrations";
+import { checkDriftAsync } from "tempest-db-js/migrations";
 
-const issues = checkDrift(driver, [User, Post]);
+const issues = await checkDriftAsync(driver, "postgresql", [User, Post]);
 if (issues.length > 0) {
   console.error("schema drift:", issues); // ótimo como gate de CI
 }
 ```
+
+No SQLite com driver síncrono, `checkDrift(driver, models)` responde sem `await`.
+
+| O que é comparado | PostgreSQL | SQLite |
+| --- | --- | --- |
+| Tabelas e colunas, faltando ou sobrando | ✅ | ✅ |
+| Tipo | com tamanho, precisão, fuso, `json`/`jsonb`, valores do enum e elemento do array | por afinidade: `varchar` e `TEXT` são o mesmo |
+| Obrigatoriedade e chave primária | ✅ | ✅ |
+| Numeração (`identity()` e a da chave) | ✅ | — |
+| `UNIQUE` e chave estrangeira, com `ON DELETE`/`ON UPDATE` | ✅ | ✅ |
+| Índice: nome, colunas, unicidade e se é parcial | ✅ | ✅ |
+| `CHECK` | só o nome | — |
+
+No PostgreSQL vale o schema em que o nome sem prefixo resolve (`public`, a não ser que o
+`search_path` diga outra coisa).
+
+!!! info "O que fica de fora"
+
+    O texto de um `CHECK`, o do predicado de um índice parcial e o de um default voltam do
+    banco reescritos, e compará-los com o modelo acusaria cada diferença de grafia. Um
+    índice sobre uma expressão (`lower(email)`) não pode ser declarado no modelo, então
+    também não é cobrado.
 
 ## 8. CLI (programática)
 
@@ -138,7 +328,8 @@ import { runMigrationCli } from "tempest-db-js/migrations";
 const config = { driver, dialect: "sqlite" as const, migrations, models: [User, Post] };
 await runMigrationCli(["upgrade"], config);                 // aplica pendentes
 await runMigrationCli(["upgrade", "--sql"], config);        // imprime SQL (offline)
-await runMigrationCli(["downgrade", "1"], config);          // reverte
+await runMigrationCli(["downgrade"], config);               // reverte a última
+await runMigrationCli(["downgrade", "3"], config);          // reverte as três últimas
 await runMigrationCli(["current"], config);                 // revisões aplicadas
 await runMigrationCli(["history"], config);                 // DAG
 await runMigrationCli(["heads"], config);                   // pontas
@@ -148,6 +339,70 @@ await runMigrationCli(["revision", "-m", "x", "--autogenerate"], config);
 
 `replaySchema(migrations)` reconstrói a IR "atual" sem banco — é o que o
 `--autogenerate` compara com os modelos.
+
+| Comando | Faz |
+| --- | --- |
+| `current` | Lista as revisões aplicadas. |
+| `history` / `heads` | Mostra o histórico, com ✓ no que já rodou / as pontas dele. |
+| `upgrade` | Aplica as pendentes. |
+| `upgrade --sql` | Imprime o script e não muda nada. |
+| `downgrade [N]` | Reverte as `N` últimas; sem `N`, uma. |
+| `check` | Compara banco, migrações e modelos. Sai com 1 se algo difere. |
+| `revision -m <msg>` | Imprime uma migração vazia. |
+| … `--autogenerate` | Preenche com a diferença entre as migrações e os modelos. |
+| … `--autorename` | Trata como renomeação todo par sem ambiguidade. |
+| … `--rename-table <de>:<para>` | Diz uma renomeação de tabela. Pode repetir. |
+| … `--rename-column <tabela>.<de>:<para>` | Diz uma renomeação de coluna. Pode repetir. |
+| … `--repair` | Preenche com o que falta no banco segundo as próprias migrações. |
+
+!!! danger "Argumento desconhecido é erro, e nada roda"
+
+    Estes comandos mudam e apagam dados de produção, então nada é ignorado em silêncio.
+    `downgrade base`, `downgrade -1`, `upgrade head` e um `--sql` com erro de digitação
+    saem com código 1 e não tocam no banco.
+
+O executável `tempest-db` faz o mesmo com o config do diretório (ou de `--config`),
+**fecha o driver** no fim e termina sozinho. O `runMigrationCli` deixa o driver aberto,
+porque quem o abriu ainda pode precisar dele.
+
+```bash
+npx tempest-db revision -m "add role" --autogenerate > migrations/0002_role.ts
+```
+
+A migração vai para a saída padrão. As perguntas sobre renomeação e os avisos vão para a
+de erro, e cada tabela ou coluna que a migração apaga ganha um aviso com o comando que a
+transformaria em renomeação.
+
+### O script do `--sql`
+
+É o que o `upgrade` faria, completo: cria a tabela de versões, põe cada migração na sua
+transação e registra a revisão. Quem o roda à mão pode seguir com o `upgrade` depois.
+
+```bash
+npx tempest-db upgrade --sql > pendentes.sql
+```
+
+### Consertar um banco que não é o que as migrações dizem
+
+Versões até a 0.11 registravam no PostgreSQL algumas mudanças sem fazê-las: uma coluna
+que virou enum ficava `TEXT`, uma chave perdia a numeração, e um `UNIQUE` ou uma chave
+estrangeira mudados numa coluna existente não mudavam. As migrações estão certas e o
+banco não, então o `--autogenerate` não vê nada. O `check` vê, e avisa:
+
+```bash
+npx tempest-db check
+npx tempest-db revision -m "repair" --repair > migrations/0009_repair.ts
+npx tempest-db upgrade
+```
+
+O `--repair` compara o banco com o histórico, e por isso pede que não haja migração
+pendente. Cada operação confere antes de agir: a mesma migração não faz nada num banco
+que está certo, e reverter também não.
+
+!!! warning "Leia a migração antes de aplicar"
+
+    Uma restrição que nenhuma migração declara é apagada, e pode ter sido criada à mão de
+    propósito. Cada uma aparece num aviso ao gerar.
 
 ### PostgreSQL pelo CLI
 
@@ -172,16 +427,16 @@ export default defineMigrationConfig({
 
 !!! info "Sync e async pelo mesmo caminho"
 
-    O CLI adapta o driver com `toAsyncDriver` e roda tudo no
-    `AsyncMigrationRunner`. Um driver sync e um async têm a mesma forma — a
-    diferença só aparece no valor de retorno, e `await` normaliza os dois. Por
-    isso não existe flag `async` no config para você errar.
+    O CLI roda tudo no `AsyncMigrationRunner`, que aceita os dois tipos de
+    driver. Um driver sync e um async têm a mesma forma — a diferença só aparece
+    no valor de retorno, e `await` normaliza os dois. Por isso não existe flag
+    `async` no config para você errar.
 
 !!! warning "`check` por dialeto"
 
-    `checkDriftAsync` roteia: **SQLite** via `introspectSqliteAsync`,
-    **PostgreSQL** via `information_schema`, e **MySQL** devolve uma mensagem
-    explícita de "não implementado" — a introspecção MySQL ainda não existe.
+    `checkDriftAsync` roteia: **SQLite** pelos `PRAGMA`s, **PostgreSQL** pelo
+    `pg_catalog`, e **MySQL** devolve uma mensagem explícita de "não implementado" — a
+    introspecção MySQL ainda não existe.
 
 ## 9. Backup e restore
 
@@ -241,9 +496,15 @@ que ainda não migra é exatamente o que alguém precisa dumpar.
 
 ## Recap
 
-- `reflectSchema(models)` → IR; `diffSchema(atual, alvo)` → operações tipadas.
+- `reflectSchema(models)` → IR; `planMigration(atual, alvo, { dialect, renames })` →
+  operações tipadas, só do que mudou.
 - `generateMigration(...)` → arquivo TS editável com `up()`/`down()` invertido.
 - `MigrationRunner.upgrade/downgrade` aplica/reverte de verdade, com version table;
   o CLI usa o `AsyncMigrationRunner` e roda nos 3 bancos.
+- Cada migração é **uma transação sob uma trava** (PostgreSQL e SQLite); quem não
+  aceita transação declara `transaction: false`.
+- `check` compara banco, migrações e modelos; `revision --repair` conserta um banco que
+  não é o que as migrações dizem.
+- Argumento desconhecido no CLI é erro, e nada roda.
 - Grafo **DAG** (`topoOrder`/`heads`) suporta branch/merge.
 - **SQL só no renderer do dialeto** — nunca um `.sql` solto.

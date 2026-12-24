@@ -128,6 +128,9 @@ session.execute(select(Ticket).where({ status: { in: ["open", "pending"] } })).a
     migração gera um **`CREATE TYPE ... AS ENUM`** nomeado de verdade. Mesmo modelo,
     DDL idiomática por dialeto.
 
+    Mudar os valores no modelo muda o tipo na próxima migração, e uma coluna `text` pode
+    virar enum com as linhas que tem, desde que todas sejam valores dele.
+
 ## Coerção na serialização
 
 `toJSON`/`fromDict` respeitam esses tipos: JSON é serializado/parseado, e o enum é
