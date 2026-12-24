@@ -7,7 +7,7 @@
  *   - **Row** — native JS values (`Date`, `bigint`, `Uint8Array`, parsed JSON).
  *   - **Dict** — a plain object of native values, restricted to known columns.
  *   - **JSON** — a JSON-safe object (`Date` → ISO string, `bigint` → string,
- *     `Uint8Array` → base64), ready for `JSON.stringify`.
+ *     `Uint8Array` → base64, inside an array too), ready for `JSON.stringify`.
  *
  * `fromDict` rebuilds a validated Row from arbitrary input (e.g. an API payload),
  * coercing strings back to `Date`/`bigint`/`Uint8Array` and validating that
@@ -86,6 +86,11 @@ export function encodeValue(column: Column<unknown>, value: unknown): unknown {
       return value instanceof Date ? value.toISOString() : value;
     case "blob":
       return value instanceof Uint8Array ? toBase64(value) : value;
+    case "array": {
+      const { element } = column.type.meta;
+      if (!element || !Array.isArray(value)) return value;
+      return value.map((item) => encodeValue({ type: element } as Column<unknown>, item));
+    }
     default:
       return value;
   }

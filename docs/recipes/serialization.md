@@ -51,7 +51,8 @@ stringify(Event, row); // == JSON.stringify(toJSON(Event, row))
     - `toDict(Model, row)` devolve os **valores nativos**, restritos às colunas conhecidas
       (sem coerção) — útil pra passar adiante dentro do TS.
     - `toJSON(Model, row)` devolve uma versão **JSON-safe** (`Date`→ISO, `bigint`→string,
-      `Uint8Array`→base64) — pronta pro `JSON.stringify` / resposta HTTP.
+      `Uint8Array`→base64) — pronta pro `JSON.stringify` / resposta HTTP. Os itens de uma
+      coluna de array são convertidos um a um, então um `bigint[]` sai como strings.
 
 ## Entrada: JSON/dict → linha validada
 
