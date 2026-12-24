@@ -114,6 +114,24 @@ describe("repository signals", () => {
     expect(await repo.count()).toBe(0);
   });
 
+  it("tells no handler about a write that is refused", async () => {
+    await repo.createMany([
+      { id: 1, label: "a", qty: 1 },
+      { id: 2, label: "b", qty: 2 },
+    ]);
+    const seen: string[] = [];
+    for (const signal of ["preSave", "preDelete"] as const) {
+      onSignal(Item, signal, ({ row }) => {
+        seen.push(`${signal}:${row.id}`);
+      });
+    }
+    await expect(repo.delete({})).rejects.toThrow(/matches every row/);
+    await expect(repo.update({}, { label: "z" })).rejects.toThrow(/matches every row/);
+    await expect(repo.update({ id: 1 }, {})).rejects.toThrow(/nothing to set/);
+    expect(seen).toEqual([]);
+    expect(await repo.count()).toBe(2);
+  });
+
   it("fires postSave for rows the update itself took out of the filter", async () => {
     await repo.createMany([
       { id: 1, label: "open", qty: 1 },

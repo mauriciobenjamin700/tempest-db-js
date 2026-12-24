@@ -1301,6 +1301,21 @@ export class AsyncSession {
     return new AsyncResult<Row>(inner);
   }
 
+  /**
+   * Refuse a statement the builder or the dialect will not run, without running it.
+   *
+   * For code with effects of its own before the statement: a repository tells its
+   * `pre*` handlers which rows are about to be written, and must not say so about a
+   * write that is then refused.
+   *
+   * @param builder The statement.
+   * @throws Error What `execute` would throw before reaching the database.
+   * @internal
+   */
+  assertRunnable(builder: Executable): void {
+    compileFor(this.dialect, builder);
+  }
+
   execute<B extends Executable>(builder: B): AsyncResult<RowOf<B>> {
     const node = (builder as unknown as { node: Parameters<BaseDialect["compile"]>[0] })
       .node;

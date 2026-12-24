@@ -406,12 +406,13 @@ export class BaseRepository<C extends ModelClass> {
     const rereads: boolean = this.session.dialectName === "mysql";
     const observed: boolean = hasHandlers(this.model, "postSave");
     const listening: boolean = observed || hasHandlers(this.model, "preSave");
+    const statement = update(this.model).set(set).where(filters);
+    this.session.assertRunnable(statement);
     const before = listening || (wantRows && rereads) ? await this.read(filters) : [];
     for (const row of before) {
       await this.fire("preSave", { ...row, ...definedOnly(set) }, false, row);
     }
 
-    const statement = update(this.model).set(set).where(filters);
     if (!observed && !wantRows) {
       return { affected: await this.session.execute(statement).rowsAffected(), rows: [] };
     }
@@ -507,9 +508,10 @@ export class BaseRepository<C extends ModelClass> {
     const rereads: boolean = this.session.dialectName === "mysql";
     const observed: boolean = hasHandlers(this.model, "postDelete");
     const listening: boolean = hasHandlers(this.model, "preDelete");
+    const statement = del(this.model).where(filters);
+    this.session.assertRunnable(statement);
     const doomed = listening || (observed && rereads) ? await this.read(filters) : [];
     for (const row of doomed) await this.fire("preDelete", row, false);
-    const statement = del(this.model).where(filters);
     if (observed && !rereads) {
       const gone = await this.session.execute(statement.returning()).all();
       for (const row of gone) await this.fire("postDelete", row, false);
