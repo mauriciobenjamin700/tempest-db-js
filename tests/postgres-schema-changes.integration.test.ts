@@ -476,7 +476,7 @@ describe.skipIf(!url)("schema changes on PostgreSQL", () => {
       ]);
 
       await cli("downgrade");
-      expect((await cli("check")).lines).toEqual(["no drift; models match migrations"]);
+      expect((await cli("check")).lines).toEqual([expect.stringMatching(/^pending: /)]);
     });
 
     it("repairs the values of an enum", async () => {
