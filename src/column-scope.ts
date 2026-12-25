@@ -21,10 +21,30 @@ export interface SourceColumns {
 }
 
 /** The tables a statement can refer to, by the name each is read under. */
-export type SourceMap = ReadonlyMap<string, SourceColumns>;
+export interface SourceMap {
+  /** How the columns of a table are named and converted, when it is in reach. */
+  get(name: string): SourceColumns | undefined;
+}
 
 /** A statement with no table in reach yet. */
-export const NO_SOURCES: SourceMap = new Map();
+export const NO_SOURCES: SourceMap = new Map<string, SourceColumns>();
+
+/**
+ * One more table in reach, ahead of the ones already there.
+ *
+ * A link instead of a copy: every statement makes one, and few ever look into it.
+ */
+class LinkedSource implements SourceMap {
+  constructor(
+    private readonly outer: SourceMap,
+    private readonly name: string,
+    private readonly columns: SourceColumns,
+  ) {}
+
+  get(name: string): SourceColumns | undefined {
+    return name === this.name ? this.columns : this.outer.get(name);
+  }
+}
 
 /** Resolves the column references of one clause. */
 export interface ColumnScope {
@@ -62,9 +82,7 @@ export function withSource(
   name: string,
   columns: SourceColumns,
 ): SourceMap {
-  const plain = !columns.names && !columns.codecs && !columns.kinds;
-  if (plain && !outer.has(name)) return outer;
-  return new Map(outer).set(name, columns);
+  return new LinkedSource(outer, name, columns);
 }
 
 /** Split `"c.total"` into its table and its column, or `null` for a bare name. */
@@ -81,54 +99,57 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return prototype === Object.prototype || prototype === null;
 }
 
-/**
- * Build the scope of a clause.
- *
- * @param quote Quotes an identifier for the dialect.
- * @param own The table a bare name belongs to.
- * @param sources Every table in reach, `own` included.
- * @param qualifier Written before a bare name, for a statement where the name alone
- *   could be a column of another table.
- * @returns The scope.
- */
-export function columnScope(
-  quote: (name: string) => string,
-  own: SourceColumns,
-  sources: SourceMap,
-  qualifier = "",
-): ColumnScope {
-  return {
-    names: own.names,
-    sources,
-    id(ref: string): string {
-      const mapped = own.names?.[ref];
-      if (mapped !== undefined) return `${qualifier}${quote(mapped)}`;
+/** The scope of a clause over the columns of one table, with others in reach. */
+export class TableScope implements ColumnScope {
+  readonly names: NameMap | undefined;
+
+  /**
+   * @param quote Quotes an identifier for the dialect.
+   * @param own The table a bare name belongs to.
+   * @param sources Every table in reach, `own` included.
+   * @param qualifier Written before a bare name, for a statement where the name alone
+   *   could be a column of another table.
+   */
+  constructor(
+    private readonly quote: (name: string) => string,
+    private readonly own: SourceColumns,
+    readonly sources: SourceMap,
+    private readonly qualifier = "",
+  ) {
+    this.names = own.names;
+  }
+
+  id(ref: string): string {
+    const mapped = this.names?.[ref];
+    if (mapped !== undefined) return `${this.qualifier}${this.quote(mapped)}`;
+    const parts = splitRef(ref);
+    if (!parts) return `${this.qualifier}${this.quote(ref)}`;
+    const [table, prop] = parts;
+    const column = this.sources.get(table)?.names?.[prop] ?? prop;
+    return `${this.quote(table)}.${this.quote(column)}`;
+  }
+
+  kind(ref: string): ColumnTypeKind | undefined {
+    const kind = this.own.kinds?.[ref];
+    if (kind) return kind;
+    const parts = splitRef(ref);
+    return parts ? this.sources.get(parts[0])?.kinds?.[parts[1]] : undefined;
+  }
+
+  encode(ref: string, value: unknown): unknown {
+    let codec = this.own.codecs?.[ref];
+    if (!codec) {
       const parts = splitRef(ref);
-      if (!parts) return `${qualifier}${quote(ref)}`;
-      const [table, prop] = parts;
-      return `${quote(table)}.${quote(sources.get(table)?.names?.[prop] ?? prop)}`;
-    },
-    kind(ref: string): ColumnTypeKind | undefined {
-      const kind = own.kinds?.[ref];
-      if (kind) return kind;
-      const parts = splitRef(ref);
-      return parts ? sources.get(parts[0])?.kinds?.[parts[1]] : undefined;
-    },
-    encode(ref: string, value: unknown): unknown {
-      let codec = own.codecs?.[ref];
-      if (!codec) {
-        const parts = splitRef(ref);
-        if (parts) codec = sources.get(parts[0])?.codecs?.[parts[1]];
-      }
-      const stored = codec ? codec.toDb(value) : value;
-      if (isPlainObject(stored)) {
-        throw new Error(
-          `${JSON.stringify(ref)} is compared with an object that is neither a value of the column nor an operator object: { ${Object.keys(stored).join(", ")} }.`,
-        );
-      }
-      return stored;
-    },
-  };
+      if (parts) codec = this.sources.get(parts[0])?.codecs?.[parts[1]];
+    }
+    const stored = codec ? codec.toDb(value) : value;
+    if (isPlainObject(stored)) {
+      throw new Error(
+        `${JSON.stringify(ref)} is compared with an object that is neither a value of the column nor an operator object: { ${Object.keys(stored).join(", ")} }.`,
+      );
+    }
+    return stored;
+  }
 }
 
 /**
@@ -136,14 +157,17 @@ export function columnScope(
  *
  * A missing variable binds as `NULL`, which answers "no rows" instead of failing.
  *
- * @param subject What the operand is compared with, for the message.
+ * @param left What the operand is compared with, for the message.
  * @param operand The operand, already in stored representation.
  * @throws Error When the operand is `undefined`.
  */
-export function assertOperand(subject: string, operand: unknown): void {
+export function assertOperand(
+  left: { readonly subject: string },
+  operand: unknown,
+): void {
   if (operand === undefined) {
     throw new Error(
-      `${subject} is compared with undefined. Leave the condition out, or use null to match NULL.`,
+      `${left.subject} is compared with undefined. Leave the condition out, or use null to match NULL.`,
     );
   }
 }

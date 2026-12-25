@@ -23,6 +23,7 @@ import {
   type Column,
   type ColumnCodec,
   type ColumnKinds,
+  type DefaultValue,
   type InferInsert,
   type InferModel,
   type ModelClass,
@@ -102,7 +103,8 @@ function assertWritableValues(
 ): void {
   const columns = columnsOf(model);
   const issues: string[] = [];
-  for (const [key, value] of Object.entries(values)) {
+  for (const key of Object.keys(values)) {
+    const value = values[key];
     const col = columns[key];
     if (!col) {
       issues.push(`${clause}: "${key}" is not a column of ${model.tablename}`);
@@ -110,7 +112,7 @@ function assertWritableValues(
     }
     // A column reference (`col("c.tier")`) is a legitimate write value once
     // the statement has a second source — `UPDATE ... FROM other`.
-    if (isExpression(value) || isSqlExpression(value) || isBindableScalar(value)) {
+    if (isBindableScalar(value) || isExpression(value) || isSqlExpression(value)) {
       continue;
     }
     if (typeof value === "object" && STRUCTURED_KINDS.has(col.type.kind)) continue;
@@ -151,17 +153,16 @@ function expressionFor(
  *
  * @param model The model being written.
  * @param values The row as the caller wrote it.
- * @returns The row in stored representation.
+ * @returns A row of its own, in stored representation, with the keys that carry a
+ *   value.
  */
-function encodeWriteValues(
-  model: ModelClass,
-  values: Record<string, unknown>,
-): Record<string, unknown> {
+function encodeWriteValues(model: ModelClass, values: object): Record<string, unknown> {
+  const out = givenValues(values);
   const codecs = codecsOf(model);
-  if (!codecs) return values;
-  const out: Record<string, unknown> = { ...values };
-  for (const [key, codec] of Object.entries(codecs)) {
-    if (!(key in out)) continue;
+  if (!codecs) return out;
+  for (const key of Object.keys(out)) {
+    const codec = Object.hasOwn(codecs, key) ? codecs[key] : undefined;
+    if (!codec) continue;
     const value = out[key];
     if (isSqlExpression(value)) out[key] = expressionFor(columnsOf(model)[key], value);
     else if (!isExpression(value)) out[key] = codec.toDb(value);
@@ -211,11 +212,14 @@ function assertConsistentRows(
  * `NULL`: over a default on insert, over the stored value on update.
  *
  * @param values The row or patch as the caller wrote it.
- * @returns The keys that carry a value.
+ * @returns A copy with the keys that carry a value.
  */
 function givenValues(values: object): Record<string, unknown> {
-  const entries = Object.entries(values);
-  return Object.fromEntries(entries.filter(([, value]) => value !== undefined));
+  const row = values as Record<string, unknown>;
+  if (Object.keys(row).every((key) => row[key] !== undefined)) return { ...row };
+  return Object.fromEntries(
+    Object.entries(row).filter(([, value]) => value !== undefined),
+  );
 }
 
 /**
@@ -343,7 +347,7 @@ export class InsertBuilder<Full, Ins, Ret = number> {
     // Encode before validating: a custom type's domain value (a Money object,
     // say) is not bindable until its codec has converted it, so validating first
     // would reject exactly the values the codec exists for.
-    const encoded = list.map((row) => encodeWriteValues(this.source, givenValues(row)));
+    const encoded = list.map((row) => encodeWriteValues(this.source, row));
     for (const row of encoded) assertWritableValues(this.source, row, "values");
     assertConsistentRows(this.source, encoded);
     return this.with<Ret>({ values: encoded, fromSelect: undefined });
@@ -547,6 +551,27 @@ export interface UpdateNode {
   readonly names?: NameMap | undefined;
 }
 
+/** A column that every UPDATE writes, and what it writes there. */
+interface UpdatedColumn {
+  readonly name: string;
+  readonly col: Column<unknown>;
+  readonly onUpdate: DefaultValue;
+}
+
+/** The columns {@link updatedColumnsOf} found, by model. */
+const updatedColumnsCache = new WeakMap<ModelClass, readonly UpdatedColumn[]>();
+
+/** The columns of a model that every UPDATE writes. */
+function updatedColumnsOf(model: ModelClass): readonly UpdatedColumn[] {
+  const cached = updatedColumnsCache.get(model);
+  if (cached) return cached;
+  const updated = Object.entries(columnsOf(model)).flatMap(([name, col]) =>
+    col.onUpdateValue === null ? [] : [{ name, col, onUpdate: col.onUpdateValue }],
+  );
+  updatedColumnsCache.set(model, updated);
+  return updated;
+}
+
 /**
  * Add each column's `onUpdate` value to a patch that does not already set it.
  *
@@ -566,10 +591,12 @@ function withOnUpdateValues(
   model: ModelClass,
   values: Record<string, unknown>,
 ): Record<string, unknown> {
+  const updated = updatedColumnsOf(model);
+  if (updated.length === 0) return values;
   const merged: Record<string, unknown> = { ...values };
-  for (const [name, col] of Object.entries(columnsOf(model))) {
-    if (col.onUpdateValue === null || name in merged) continue;
-    const value = defaultAsWriteValue(col.onUpdateValue);
+  for (const { name, col, onUpdate } of updated) {
+    if (name in merged) continue;
+    const value = defaultAsWriteValue(onUpdate);
     if (isSqlExpression(value)) merged[name] = expressionFor(col, value);
     else merged[name] = markerFor(col.type)?.(value) ?? value;
   }
@@ -588,7 +615,7 @@ function withOnUpdateValues(
  * @throws ValidationError When a value cannot be bound to its column.
  */
 function patchValues(model: ModelClass, patch: object): Record<string, unknown> {
-  const encoded = encodeWriteValues(model, givenValues(patch));
+  const encoded = encodeWriteValues(model, patch);
   const complete = withOnUpdateValues(model, encoded);
   assertWritableValues(model, complete, "set");
   return complete;

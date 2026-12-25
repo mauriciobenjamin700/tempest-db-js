@@ -22,8 +22,8 @@ import {
   NO_SOURCES,
   type SourceColumns,
   type SourceMap,
+  TableScope,
   assertOperand,
-  columnScope,
   withSource,
 } from "./column-scope.js";
 import {
@@ -136,6 +136,9 @@ interface LeftSide {
 /** The result aliases of a query, each with a way to render what it stands for. */
 type AliasedExpressions = ReadonlyMap<string, () => string>;
 
+/** The aliases of a query that has none, as most do. */
+const NO_ALIASES: AliasedExpressions = new Map();
+
 /** Operators whose operand is a list, a pair or a flag, never a built expression. */
 const VALUE_ONLY_OPERATORS: ReadonlySet<string> = new Set([
   "in",
@@ -218,7 +221,7 @@ function numberType(nodes: readonly ExprNode[]): CastType | undefined {
 function storedOperand(left: LeftSide, operand: unknown): unknown {
   if (isRendered(operand)) return operand;
   const stored = operand === undefined ? undefined : left.encode(operand);
-  assertOperand(left.subject, stored);
+  assertOperand(left, stored);
   return stored;
 }
 
@@ -256,14 +259,27 @@ const ORDERINGS = { gt: ">", gte: ">=", lt: "<", lte: "<=" } as const;
 type CompareNode = Extract<CondNode, { kind: "compare" }>;
 
 /** The left side of a comparison, when it is a column. */
-function columnSide(name: string, scope: ColumnScope): LeftSide {
-  return {
-    render: () => scope.id(name),
-    encode: (value) => scope.encode(name, value),
-    kind: scope.kind(name),
-    column: name,
-    subject: JSON.stringify(name),
-  };
+class ColumnSide implements LeftSide {
+  readonly kind: ColumnTypeKind | undefined;
+
+  constructor(
+    readonly column: string,
+    private readonly scope: ColumnScope,
+  ) {
+    this.kind = scope.kind(column);
+  }
+
+  get subject(): string {
+    return JSON.stringify(this.column);
+  }
+
+  render(): string {
+    return this.scope.id(this.column);
+  }
+
+  encode(value: unknown): unknown {
+    return this.scope.encode(this.column, value);
+  }
 }
 
 /** What an operator becomes when its sides change places. */
@@ -295,44 +311,56 @@ function columnFirst(node: CompareNode): CompareNode {
 }
 
 /**
- * The scope of a `HAVING`, where an alias of the query is a name too.
+ * The scope of a `HAVING`, where a name may be a result alias of the query.
  *
- * PostgreSQL does not accept an output alias there, so the alias is replaced by what
- * it stands for. `min`, `max` and `firstOf` answer one of the column's values, so
- * their operand is converted like the column's; a count, a sum or an average is a
- * number of its own.
- *
- * @param node The select AST.
- * @param scope The scope of the query.
- * @param aliases Its aggregates and computed expressions.
- * @returns The scope.
+ * PostgreSQL has no output alias there, so an alias is written as what it stands for.
+ * `min`, `max` and the first value of a column answer one of the column's own values,
+ * so their operand is converted like the column's; a count, a sum or an average is a
+ * number the database made.
  */
-function havingScope(
-  node: SelectNode,
-  scope: ColumnScope,
-  aliases: AliasedExpressions,
-): ColumnScope {
-  const terms = new Map(node.aggregates.map((term) => [term.alias, term]));
-  const kind = (ref: string): ColumnTypeKind | undefined => {
-    if (!aliases.has(ref)) return scope.kind(ref);
-    const term = terms.get(ref);
-    if (term) return aggregateKind(term, scope);
-    const computed = node.computed?.[ref];
-    return computed && kindOf(computed, scope);
-  };
-  return {
-    ...scope,
-    id: (ref) => aliases.get(ref)?.() ?? scope.id(ref),
-    kind,
-    encode: (ref, value) => {
-      if (!aliases.has(ref)) return scope.encode(ref, value);
-      const term = terms.get(ref);
-      const isValue = term !== undefined && VALUE_AGGREGATES.has(term.fn);
-      return isValue && typeof term.column === "string"
-        ? scope.encode(term.column, value)
-        : markAs(kind(ref), value);
-    },
-  };
+class HavingScope implements ColumnScope {
+  readonly names: NameMap | undefined;
+  readonly sources: SourceMap;
+
+  /**
+   * @param node The select AST.
+   * @param scope The scope of its other clauses.
+   * @param aliases Its aggregates and computed expressions.
+   */
+  constructor(
+    private readonly node: SelectNode,
+    private readonly scope: ColumnScope,
+    private readonly aliases: AliasedExpressions,
+  ) {
+    this.names = scope.names;
+    this.sources = scope.sources;
+  }
+
+  id(ref: string): string {
+    return this.aliases.get(ref)?.() ?? this.scope.id(ref);
+  }
+
+  kind(ref: string): ColumnTypeKind | undefined {
+    if (!this.aliases.has(ref)) return this.scope.kind(ref);
+    const term = this.term(ref);
+    if (term) return aggregateKind(term, this.scope);
+    const computed = this.node.computed?.[ref];
+    return computed && kindOf(computed, this.scope);
+  }
+
+  encode(ref: string, value: unknown): unknown {
+    if (!this.aliases.has(ref)) return this.scope.encode(ref, value);
+    const term = this.term(ref);
+    const isValue = term !== undefined && VALUE_AGGREGATES.has(term.fn);
+    return isValue && typeof term.column === "string"
+      ? this.scope.encode(term.column, value)
+      : markAs(this.kind(ref), value);
+  }
+
+  /** The aggregate an alias stands for. */
+  private term(alias: string): AggregateTerm | undefined {
+    return this.node.aggregates.filter((term) => term.alias === alias).at(-1);
+  }
 }
 
 /** Mark a value as one of a type, when the driver could not tell. */
@@ -444,7 +472,7 @@ function kindOf(node: ExprNode, scope: ColumnScope): ColumnTypeKind | undefined 
 
 /** The type of the one column a subquery projects, when a comparison depends on it. */
 function projectedKind(node: SelectNode): ColumnTypeKind | undefined {
-  const scope = columnScope(String, node, NO_SOURCES);
+  const scope = new TableScope(String, node, NO_SOURCES);
   const named = node.projection?.[0];
   const term = node.aggregates.find(
     ({ alias }) => named === undefined || alias === named,
@@ -576,6 +604,8 @@ export class LiteralParams extends Params {
  * @returns Every column named by at least one row.
  */
 function insertColumns(rows: readonly Record<string, unknown>[]): string[] {
+  const [only] = rows;
+  if (rows.length === 1 && only) return Object.keys(only);
   const columns: string[] = [];
   const seen = new Set<string>();
   for (const row of rows) {
@@ -601,8 +631,8 @@ function isRendered(value: unknown): boolean {
 /** True when any value written by an INSERT is a SQL expression, not a literal. */
 function insertHasExpression(node: InsertNode): boolean {
   for (const row of node.values) {
-    for (const value of Object.values(row)) {
-      if (isRendered(value)) return true;
+    for (const key of Object.keys(row)) {
+      if (isRendered(row[key])) return true;
     }
   }
   const update = node.onConflict?.update;
@@ -630,6 +660,9 @@ export abstract class BaseDialect {
 
   /** Quoted-identifier cache (see {@link quoteId}). Shared across dialects. */
   private static readonly quotedIds = new BoundedCache(MAX_CACHED_IDENTIFIERS);
+
+  /** {@link quoteId}, as a function to hand over. */
+  private readonly quote = (name: string): string => this.quoteId(name);
 
   /** Render the n-th (1-based) placeholder. */
   protected abstract placeholder(index: number): string;
@@ -884,7 +917,7 @@ export abstract class BaseDialect {
 
   /** Build the scope of a clause, quoting identifiers the way this dialect does. */
   private scope(own: SourceColumns, sources: SourceMap, qualifier?: string): ColumnScope {
-    return columnScope((name) => this.quoteId(name), own, sources, qualifier);
+    return new TableScope(this.quote, own, sources, qualifier);
   }
 
   /**
@@ -1034,12 +1067,11 @@ export abstract class BaseDialect {
       sql += ` GROUP BY ${node.groupBy.map((c) => scope.id(c)).join(", ")}`;
     }
 
-    const having = this.compileCondition(
-      node.having,
-      params,
-      havingScope(node, scope, aliases),
-    );
-    if (having) sql += ` HAVING ${having}`;
+    if (node.having) {
+      const groups = new HavingScope(node, scope, aliases);
+      const having = this.compileCondition(node.having, params, groups);
+      if (having) sql += ` HAVING ${having}`;
+    }
 
     if (node.orderBy.length > 0) {
       const terms = node.orderBy
@@ -1135,6 +1167,7 @@ export abstract class BaseDialect {
     params: Params,
     scope: ColumnScope,
   ): AliasedExpressions {
+    if (node.aggregates.length === 0 && !node.computed) return NO_ALIASES;
     const aliases = new Map<string, () => string>();
     for (const agg of node.aggregates) {
       aliases.set(agg.alias, () => this.renderAggregate(agg, params, scope));
@@ -1380,14 +1413,15 @@ export abstract class BaseDialect {
   ): string {
     const idFor = (key: string): string => this.columnId(key, scope.names);
     const target = onConflict.target.map(idFor).join(", ");
-    const indexWhere = this.compileCondition(
-      onConflict.targetWhere,
-      new LiteralParams(),
-      {
-        ...scope,
-        id: idFor,
-      },
-    );
+    const indexed: ColumnScope = {
+      id: idFor,
+      encode: (ref, value) => scope.encode(ref, value),
+      kind: (ref) => scope.kind(ref),
+      names: scope.names,
+      sources: scope.sources,
+    };
+    const literals = new LiteralParams();
+    const indexWhere = this.compileCondition(onConflict.targetWhere, literals, indexed);
     const targetSql = indexWhere ? `(${target}) WHERE ${indexWhere}` : `(${target})`;
     if (onConflict.update === "nothing") return ` ON CONFLICT ${targetSql} DO NOTHING`;
     const assignments = conflictCols
@@ -1578,9 +1612,12 @@ export abstract class BaseDialect {
       case "fields": {
         const conditions: string[] = [];
         for (const [key, value] of Object.entries(node.fields)) {
-          const left = columnSide(key, scope);
-          const operators = isOperatorObject(value) ? value : { eq: value };
-          for (const [op, operand] of Object.entries(operators)) {
+          const left = new ColumnSide(key, scope);
+          if (!isOperatorObject(value)) {
+            conditions.push(this.compileOperator(left, "eq", value, params, scope));
+            continue;
+          }
+          for (const [op, operand] of Object.entries(value)) {
             conditions.push(this.compileOperator(left, op, operand, params, scope));
           }
         }
@@ -1608,7 +1645,7 @@ export abstract class BaseDialect {
         const { left, op, right } = columnFirst(node);
         const side =
           left.kind === "column"
-            ? columnSide(left.name, scope)
+            ? new ColumnSide(left.name, scope)
             : this.computedSide(left, params, scope);
         const operand = right.kind === "value" ? right.value : expressionFromNode(right);
         return this.compileOperator(side, op, operand, params, scope);
@@ -1983,16 +2020,16 @@ export abstract class BaseDialect {
         const [from, to] = this.operandList(left, op, operand).map((bound) =>
           storedOperand(left, bound),
         );
-        assertOperand(left.subject, from);
-        assertOperand(left.subject, to);
+        assertOperand(left, from);
+        assertOperand(left, to);
         return this.compileBetween(left, from, to, params, scope);
       }
       case "isNull":
-        assertOperand(left.subject, operand);
+        assertOperand(left, operand);
         return `${left.render()} IS ${operand ? "NULL" : "NOT NULL"}`;
       case "like":
       case "ilike": {
-        assertOperand(left.subject, operand);
+        assertOperand(left, operand);
         const column = left.render();
         const pattern = this.renderValue(operand, params, scope);
         return op === "like" ? this.like(column, pattern) : this.ilike(column, pattern);
@@ -2003,7 +2040,7 @@ export abstract class BaseDialect {
             'The "iContains" operator matches a literal, so it takes a value, not an expression.',
           );
         }
-        assertOperand(left.subject, operand);
+        assertOperand(left, operand);
         return this.ilikeEscaped(
           left.render(),
           params.bind(`%${escapeLike(String(operand))}%`),
@@ -2059,7 +2096,7 @@ export abstract class BaseDialect {
     const right = (): string => this.renderCompared(value.node, params, scope);
     if (this.areTextDays(left, value.node, params, scope)) {
       const indexed = left.column !== undefined && value.node.kind === "column";
-      const same = sameDay(left.render, right, indexed);
+      const same = sameDay(() => left.render(), right, indexed);
       return negate ? `NOT (${same})` : same;
     }
     return `${left.render()} ${negate ? "<>" : "="} ${right()}`;
@@ -2099,10 +2136,13 @@ export abstract class BaseDialect {
       return this.compileDays(left, values, negate, params, scope);
     }
     const id = left.render();
-    const forms = values.flatMap((value) => sameValue(left.kind, value, texts));
+    const forms = left.kind
+      ? values.flatMap((value) => sameValue(left.kind, value, texts))
+      : values;
+    if (forms.length === 1 && (op === "eq" || op === "ne")) {
+      return `${id} ${negate ? "<>" : "="} ${this.bindBeside(left, forms[0], params, scope)}`;
+    }
     const list = forms.map((value) => this.bindBeside(left, value, params, scope));
-    const isPlain = list.length === 1 && (op === "eq" || op === "ne");
-    if (isPlain) return `${id} ${negate ? "<>" : "="} ${list[0]}`;
     return `${id} ${negate ? "NOT IN" : "IN"} (${list.join(", ")})`;
   }
 
@@ -2122,7 +2162,7 @@ export abstract class BaseDialect {
       else others.push(value);
     }
     const put = (value: unknown): string => this.renderValue(value, params, scope);
-    const terms = onDays(ranges, left.render, put);
+    const terms = onDays(ranges, () => left.render(), put);
     if (others.length > 0) {
       terms.push(`${left.render()} IN (${others.map(put).join(", ")})`);
     }
@@ -2152,7 +2192,7 @@ export abstract class BaseDialect {
     if (isExpression(value)) {
       const right = (): string => this.renderCompared(value.node, params, scope);
       return this.areTextDays(left, value.node, params, scope)
-        ? orderDays(operator, left.render, right)
+        ? orderDays(operator, () => left.render(), right)
         : `${left.render()} ${ORDERINGS[operator]} ${right()}`;
     }
     const put = (part: unknown): string => this.renderValue(part, params, scope);
@@ -2167,7 +2207,7 @@ export abstract class BaseDialect {
     }
     const ordered =
       texts && isInstant(left.kind)
-        ? orderInstant(operator, value, left.render, put)
+        ? orderInstant(operator, value, () => left.render(), put)
         : null;
     return (
       ordered ??
@@ -2240,7 +2280,7 @@ export abstract class BaseDialect {
    * @throws Error When it is not a list, or an entry is a built expression.
    */
   private operandList(left: LeftSide, op: string, operand: unknown): readonly unknown[] {
-    assertOperand(left.subject, operand);
+    assertOperand(left, operand);
     if (!Array.isArray(operand)) {
       throw new Error(`The "${op}" operator of ${left.subject} takes a list of values.`);
     }
