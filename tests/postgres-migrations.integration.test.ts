@@ -15,7 +15,7 @@ import {
 } from "../src/migrations/index.js";
 
 const url = process.env.TEST_DATABASE_URL;
-const DATABASE = "tempest_db_js_runner_test";
+const DATABASE = `tempest_db_js_runner_test_${process.pid}`;
 const AT = "2026-01-01T00:00:00.000Z";
 
 /** Point a connection URL at a different database on the same server. */
@@ -80,7 +80,9 @@ describe.skipIf(!url)("AsyncMigrationRunner — real PostgreSQL", () => {
   });
   afterEach(async () => {
     expect(
-      await values("SELECT count(*)::int FROM pg_locks WHERE locktype = 'advisory'"),
+      await values(
+        "SELECT count(*)::int FROM pg_locks JOIN pg_database d ON d.oid = database WHERE locktype = 'advisory' AND datname = current_database()",
+      ),
     ).toEqual([0]);
   });
   afterAll(async () => {

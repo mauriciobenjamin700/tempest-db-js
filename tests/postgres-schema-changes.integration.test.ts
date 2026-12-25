@@ -30,7 +30,7 @@ import {
 } from "../src/migrations/index.js";
 
 const url = process.env.TEST_DATABASE_URL;
-const DATABASE = "tempest_db_js_schema_changes_test";
+const DATABASE = `tempest_db_js_schema_changes_test_${process.pid}`;
 
 // biome-ignore lint/suspicious/noExplicitAny: a column of any type.
 type Columns = Record<string, Column<any, any>>;

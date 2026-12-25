@@ -33,7 +33,7 @@ const url = process.env.TEST_DATABASE_URL;
  * read as drift, and the exit code — the thing this suite is asserting — would
  * depend on test scheduling.
  */
-const CLI_DATABASE = "tempest_db_js_cli_test";
+const CLI_DATABASE = `tempest_db_js_cli_test_${process.pid}`;
 
 /** Point a connection URL at a different database on the same server. */
 function withDatabase(base: string, database: string): string {

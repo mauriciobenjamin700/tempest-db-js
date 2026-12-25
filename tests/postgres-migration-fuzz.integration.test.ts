@@ -11,7 +11,7 @@ import { type Playground, series } from "./support/migration-round-trip.js";
 const url = process.env.TEST_DATABASE_URL;
 const FIRST = Number(process.env.MIGRATION_FUZZ_SEED ?? 1);
 const RUNS = Number(process.env.MIGRATION_FUZZ_RUNS ?? 60);
-const DATABASE = `tempest_db_js_fuzz_test_${FIRST}`;
+const DATABASE = `tempest_db_js_fuzz_test_${process.pid}`;
 
 /** What a catalog query leaves out: the table migrations are recorded in. */
 const MINE = "c.relnamespace = 'public'::regnamespace AND c.relname NOT LIKE '%tempest%'";
