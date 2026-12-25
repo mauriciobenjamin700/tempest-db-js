@@ -28,6 +28,7 @@ import type {
 } from "./engine.js";
 import { formatNaiveTimestamp, parseNaiveTimestamp } from "./naive-timestamp.js";
 import { type ClientOptions, correctPostgresJs3 } from "./postgres-js3.js";
+import { type Batch, RowFeed, type RowStream, engineClosed } from "./row-feed.js";
 
 /** The type id PostgreSQL gives `timestamp` without time zone. */
 const TIMESTAMP_OID: number = 1114;
@@ -114,35 +115,59 @@ const READS: RegExp = /^[\s(]*(?:select|values|with)\b/i;
 /** A write in a `WITH`, or after it. PostgreSQL has no cursor for those. */
 const WRITES_IN_WITH: RegExp = /[()]\s*(?:insert|update|delete|merge)\b/i;
 
+/** A query that locks what it reads. */
+const LOCKS_ROWS: RegExp = /\bfor\s+(?:no\s+key\s+update|update|key\s+share|share)\b/i;
+
 /** How many rows a cursor brings per round trip. */
 const CURSOR_ROWS = 1000;
-
-/** The rows of one round trip. */
-type Batch = readonly Record<string, unknown>[];
-
-/**
- * Hand the rows of each batch one by one.
- *
- * Only the outermost generator does it: every one a row goes through costs it a trip
- * around the event loop.
- */
-async function* rowsIn(
-  batches: AsyncIterableIterator<Batch>,
-): AsyncIterableIterator<Record<string, unknown>> {
-  for await (const batch of batches) {
-    for (const row of batch) yield row;
-  }
-}
 
 /** The number of the last cursor, which makes its name unique in a transaction. */
 let lastCursor = 0;
 
+/** A cursor of SQL, on a connection with an open transaction. */
+interface Cursor {
+  /** The next rows. Fewer than {@link CURSOR_ROWS} means there are no more. */
+  fetch(): Promise<Batch>;
+  /** Remove it. */
+  close(): Promise<unknown>;
+  /** The rows it opened with. */
+  readonly first: Promise<Batch>;
+}
+
 /**
- * Read the rows of a query in batches, on a connection with an open transaction.
+ * Open a cursor and ask for its first rows, in one round trip.
  *
  * The cursor is one of SQL, not the one of postgres.js: that one keeps the
  * connection to itself until the last row, so a statement awaited inside the loop
  * would wait for the loop, and the loop for it.
+ *
+ * @param driver The connection.
+ * @param sql The query.
+ * @param params Its parameters.
+ * @returns The cursor.
+ */
+function openCursor(
+  driver: AsyncDriver,
+  sql: string,
+  params: readonly unknown[],
+): Cursor {
+  lastCursor += 1;
+  const name = `tdbjs_${lastCursor}`;
+  const fetch = async (): Promise<Batch> =>
+    (await driver.execute(`FETCH ${CURSOR_ROWS} FROM ${name}`, [])).rows;
+  const declared = driver.execute(`DECLARE ${name} NO SCROLL CURSOR FOR ${sql}`, params);
+  return {
+    fetch,
+    close: () => driver.execute(`CLOSE ${name}`, []),
+    first: Promise.all([declared, fetch()]).then(([, rows]) => rows),
+  };
+}
+
+/**
+ * Read the rows of a query in batches, inside of a transaction somebody else ends.
+ *
+ * The next batch is only asked for when the loop gets there: the connection is shared
+ * with the statements of the loop, and a savepoint may be undone in between.
  *
  * @param driver The connection.
  * @param sql The query.
@@ -153,23 +178,79 @@ async function* readCursor(
   driver: AsyncDriver,
   sql: string,
   params: readonly unknown[],
-): AsyncIterableIterator<Batch> {
+): AsyncGenerator<Batch, void> {
   if (!READS.test(sql) || WRITES_IN_WITH.test(sql)) {
     yield (await driver.execute(sql, params)).rows;
     return;
   }
-  lastCursor += 1;
-  const name = `tdbjs_${lastCursor}`;
-  await driver.execute(`DECLARE ${name} NO SCROLL CURSOR FOR ${sql}`, params);
+  const cursor: Cursor = openCursor(driver, sql, params);
+  let rows: Batch = await cursor.first;
+  let closing: Promise<unknown> | undefined;
+  const close = (): Promise<unknown> => {
+    closing ??= cursor.close().catch(() => undefined);
+    return closing;
+  };
   try {
-    let size: number = CURSOR_ROWS;
-    while (size === CURSOR_ROWS) {
-      const { rows } = await driver.execute(`FETCH ${CURSOR_ROWS} FROM ${name}`, []);
-      size = rows.length;
+    while (rows.length === CURSOR_ROWS) {
+      yield rows;
+      rows = await cursor.fetch();
+    }
+    void close();
+    yield rows;
+  } finally {
+    await close();
+  }
+}
+
+/**
+ * Read the rows of a query in batches, in a transaction of their own, and give the
+ * connection back.
+ *
+ * The connection is not shared, so each batch is asked for while the loop reads the one
+ * before. When a batch is not full it was the last one, and the transaction ends right
+ * there: a loop that takes its time over a few rows holds no connection.
+ *
+ * It commits even when the loop stops early: a query that calls a function which
+ * writes keeps what it wrote, as it does outside of a cursor.
+ *
+ * @param pinned The connection.
+ * @param sql The query.
+ * @param params Its parameters.
+ * @returns Its batches.
+ */
+async function* readAlone(
+  pinned: ReservedAsyncDriver,
+  sql: string,
+  params: readonly unknown[],
+): AsyncGenerator<Batch, void> {
+  let ending: Promise<unknown> | undefined;
+  const end = (statement: "COMMIT" | "ROLLBACK"): Promise<unknown> => {
+    if (!ending) {
+      ending = pinned.execute(statement, []).finally(() => pinned.release());
+      ending.catch(() => undefined);
+    }
+    return ending;
+  };
+  let failed = false;
+  try {
+    const begun = pinned.execute("BEGIN", []);
+    const cursor: Cursor = openCursor(pinned, sql, params);
+    let next: Promise<Batch> | undefined = Promise.all([begun, cursor.first]).then(
+      ([, rows]) => rows,
+    );
+    while (next) {
+      const rows: Batch = await next;
+      next = rows.length === CURSOR_ROWS ? cursor.fetch() : undefined;
+      if (next) next.catch(() => undefined);
+      else void end("COMMIT");
       yield rows;
     }
+  } catch (error) {
+    failed = true;
+    await end("ROLLBACK").catch(() => undefined);
+    throw error;
   } finally {
-    await driver.execute(`CLOSE ${name}`, []).catch(() => undefined);
+    if (!failed) await end("COMMIT");
   }
 }
 
@@ -271,35 +352,11 @@ function pinConnection(
         throw error;
       }
     },
-    iterate: (sql, params) => rowsIn(readCursor(pinned, sql, params)),
+    iterate: (sql, params) => new RowFeed(readCursor(pinned, sql, params)).stream(),
     release,
     close: release,
   };
   return pinned;
-}
-
-/**
- * Read the rows of a query in a transaction of their own.
- *
- * It commits even when the loop stops early: a query that calls a function which
- * writes keeps what it wrote, as it does outside of a cursor.
- */
-async function* inTransaction(
-  driver: AsyncDriver,
-  sql: string,
-  params: readonly unknown[],
-): AsyncIterableIterator<Batch> {
-  await driver.execute("BEGIN", []);
-  let failed = false;
-  try {
-    yield* readCursor(driver, sql, params);
-  } catch (error) {
-    failed = true;
-    throw error;
-  } finally {
-    if (failed) await driver.execute("ROLLBACK", []).catch(() => undefined);
-    else await driver.execute("COMMIT", []);
-  }
 }
 
 /** One postgres.js pool, and how much work is still using it. */
@@ -362,16 +419,28 @@ async function reserveFrom(generation: Generation): Promise<PostgresReserved | n
  */
 class PostgresPool {
   private current: Generation | null = null;
+  /** Whether {@link close} was called: nothing new gets in. */
+  private refusing = false;
+  /** Whether what had got in by then has a pool, so no other is opened. */
   private closed = false;
-  /** How many streams hold a connection. */
-  private streams = 0;
+  /** Opens a postgres.js pool, once the module is loaded. */
+  private open: (() => PostgresClient) | undefined;
+  private loading: Promise<void> | undefined;
+  /** The streams that hold a connection. */
+  private readonly streams = new Set<RowFeed>();
   private readonly draining = new Set<Promise<void>>();
 
-  /** @param open Opens a new postgres.js pool. */
-  constructor(private readonly open: () => PostgresClient) {}
+  /** @param load Loads postgres.js, and returns what opens a pool of it. */
+  constructor(private readonly load: () => Promise<() => PostgresClient>) {}
 
   /** Run one statement on whichever connection is free. */
   async run(sql: string, params: readonly unknown[]): Promise<DriverResult> {
+    await this.admit();
+    return this.send(sql, params);
+  }
+
+  /** Run one statement that was already let in. */
+  private async send(sql: string, params: readonly unknown[]): Promise<DriverResult> {
     const generation: Generation = this.enter();
     let failure: unknown;
     try {
@@ -388,35 +457,64 @@ class PostgresPool {
   /**
    * Read the rows of a query in batches.
    *
-   * A cursor only lives in a transaction, so it holds a connection until the loop
-   * ends, and the loop usually needs another one for what it does with each row. If
-   * streams could take them all, each loop would wait for the others forever, so
-   * they leave one free: past that point the rows come all at once.
+   * A cursor only lives in a transaction, so it holds a connection until its last
+   * batch arrives, and the loop usually needs another one for what it does with each
+   * row. If streams could take them all, each loop would wait for the others forever,
+   * so they leave one free: past that point the rows come all at once. So do those of a
+   * query that locks them: the locks would last as long as the loop, and the loop is
+   * likely to change those very rows from another connection.
    *
    * @param sql The query.
    * @param params Its parameters.
    * @param check Whether to run `SELECT 1` on the connection first.
-   * @returns Its batches.
+   * @returns Its rows.
    */
-  async *stream(
+  stream(sql: string, params: readonly unknown[], check: boolean): RowStream {
+    const feed: RowFeed = new RowFeed(
+      this.batches(sql, params, check, {
+        hold: () => this.streams.add(feed),
+        release: () => {
+          this.streams.delete(feed);
+          feed.release();
+        },
+      }),
+    );
+    return feed.stream();
+  }
+
+  /** The batches of {@link stream}, telling when it takes a connection and when not. */
+  private async *batches(
     sql: string,
     params: readonly unknown[],
     check: boolean,
-  ): AsyncIterableIterator<Batch> {
-    if (!READS.test(sql) || this.streams >= this.size() - 1) {
-      yield (await this.run(sql, params)).rows;
+    connection: { hold(): void; release(): void },
+  ): AsyncGenerator<Batch, void> {
+    await this.admit();
+    const buffered: boolean =
+      !READS.test(sql) ||
+      WRITES_IN_WITH.test(sql) ||
+      LOCKS_ROWS.test(sql) ||
+      this.streams.size >= this.size() - 1;
+    if (buffered) {
+      yield (await this.send(sql, params)).rows;
       return;
     }
-    this.streams += 1;
+    connection.hold();
     try {
-      const pinned: ReservedAsyncDriver = await this.pin(check);
-      try {
-        yield* inTransaction(pinned, sql, params);
-      } finally {
-        await pinned.release();
-      }
+      const pinned: ReservedAsyncDriver = await this.reserve(check);
+      yield* readAlone(
+        {
+          ...pinned,
+          release: async () => {
+            await pinned.release();
+            connection.release();
+          },
+        },
+        sql,
+        params,
+      );
     } finally {
-      this.streams -= 1;
+      connection.release();
     }
   }
 
@@ -430,13 +528,24 @@ class PostgresPool {
   /**
    * Take a connection out of the pool.
    *
+   * @param check Whether to run `SELECT 1` on it first.
+   * @returns The pinned connection.
+   */
+  async pin(check: boolean): Promise<ReservedAsyncDriver> {
+    await this.admit();
+    return this.reserve(check);
+  }
+
+  /**
+   * Take a connection for work that was already let in.
+   *
    * Nothing has run on it yet, so losing it here is not the caller's problem:
    * another one is taken from the pool that replaced it, once.
    *
    * @param check Whether to run `SELECT 1` on it first.
    * @returns The pinned connection.
    */
-  async pin(check: boolean): Promise<ReservedAsyncDriver> {
+  private async reserve(check: boolean): Promise<ReservedAsyncDriver> {
     let failed = false;
     for (;;) {
       try {
@@ -451,7 +560,8 @@ class PostgresPool {
 
   /**
    * Refuse new work, and close once what is running ends: statements, transactions
-   * and streams.
+   * and streams. A stream nobody reads is ended after a while, see
+   * {@link RowFeed.settle}.
    *
    * Waiting is done here because postgres.js 3 does not: asked to end while a
    * connection is reserved, it never finishes, not even after the connection is
@@ -459,7 +569,10 @@ class PostgresPool {
    * by {@link PostgresPool.leave}.
    */
   async close(): Promise<void> {
+    this.refusing = true;
+    await this.loading?.catch(() => undefined);
     this.closed = true;
+    await Promise.all([...this.streams].map((feed) => feed.settle()));
     const current: Generation | null = this.current;
     if (current && current.active > 0) await current.drained;
     if (current && !current.retired.signal.aborted) await current.client.end();
@@ -501,17 +614,22 @@ class PostgresPool {
   }
 
   /**
-   * Count one more user of the pool in use, opening it when there is none.
+   * Let new work in, loading postgres.js for the first of it.
    *
    * @throws Error `CONNECTION_ENDED`, postgres.js's own code, after
-   *   {@link PostgresPool.close}.
+   *   {@link PostgresPool.close}, even when nothing had run before it.
    */
+  private async admit(): Promise<void> {
+    if (this.refusing) throw engineClosed();
+    this.loading ??= this.load().then((open) => {
+      this.open = open;
+    });
+    await this.loading;
+  }
+
+  /** Count one more user of the pool in use, opening it when there is none. */
   private enter(): Generation {
-    if (this.closed) {
-      throw Object.assign(new Error("CONNECTION_ENDED: the engine is closed"), {
-        code: "CONNECTION_ENDED",
-      });
-    }
+    if (this.closed || !this.open) throw engineClosed();
     if (!this.current) {
       let drain: () => void = () => undefined;
       const drained = new Promise<void>((resolve) => {
@@ -597,9 +715,8 @@ export function createPostgresDriver(
   onnotice: (notice: unknown) => void,
 ): AsyncDriver {
   const moduleName: string = "postgres";
-  let loading: Promise<PostgresPool> | null = null;
-  let opened: PostgresPool | null = null;
-  const load = async (): Promise<PostgresPool> => {
+  const check: boolean = options?.pool?.prePing === true;
+  const pool = new PostgresPool(async () => {
     const loaded = (await import(/* @vite-ignore */ moduleName)) as {
       default?: PostgresFactory;
     };
@@ -609,7 +726,7 @@ export function createPostgresDriver(
     const claimed: ReadonlySet<unknown> = new Set(
       Object.values(customTypes ?? {}).flatMap((type) => type.from ?? []),
     );
-    opened = new PostgresPool(() => {
+    return () => {
       let zone: string | undefined;
       const client: PostgresClient = connect(url, {
         ...clientOptions(options),
@@ -632,26 +749,12 @@ export function createPostgresDriver(
       });
       correctPostgresJs3(client.options, claimed);
       return client;
-    });
-    return opened;
-  };
-  const ready = (): Promise<PostgresPool> => {
-    loading ??= load();
-    return loading;
-  };
+    };
+  });
   return {
-    async execute(sql: string, params: readonly unknown[]): Promise<DriverResult> {
-      return (await ready()).run(sql, params);
-    },
-    async *iterate(sql: string, params: readonly unknown[]) {
-      const pool: PostgresPool = await ready();
-      yield* rowsIn(pool.stream(sql, params, options?.pool?.prePing === true));
-    },
-    async reserve(): Promise<ReservedAsyncDriver> {
-      return (await ready()).pin(options?.pool?.prePing === true);
-    },
-    async close(): Promise<void> {
-      await opened?.close();
-    },
+    execute: (sql, params) => pool.run(sql, params),
+    iterate: (sql, params) => pool.stream(sql, params, check),
+    reserve: () => pool.pin(check),
+    close: () => pool.close(),
   };
 }

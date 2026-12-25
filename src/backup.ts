@@ -14,7 +14,12 @@ import { existsSync } from "node:fs";
 import { chmod, copyFile, realpath, rename, rm, stat } from "node:fs/promises";
 import { promisify } from "node:util";
 import { NodeSqliteDriver } from "./engine.js";
-import { InvalidDatabaseUrl, type ParsedDatabaseUrl, parseDatabaseUrl } from "./url.js";
+import {
+  InvalidDatabaseUrl,
+  type ParsedDatabaseUrl,
+  hideSecrets,
+  parseDatabaseUrl,
+} from "./url.js";
 
 const run = promisify(execFile);
 
@@ -95,6 +100,12 @@ interface ToolConnection {
   readonly env: NodeJS.ProcessEnv;
 }
 
+/** The secrets `libpq` takes nowhere but in the URL, and what to do without each. */
+const URL_ONLY_SECRETS: ReadonlyMap<string, string> = new Map([
+  ["sslpassword", "use a key without one"],
+  ["oauth_client_secret", "use another way to authenticate"],
+]);
+
 /**
  * Split a URL into what may be in `argv` and what may not.
  *
@@ -115,10 +126,11 @@ function toolConnection(url: string, parsed: ParsedDatabaseUrl): ToolConnection 
   if (!match) {
     throw new InvalidDatabaseUrl(url, "expected postgresql://user:password@host/db");
   }
-  if (parsed.options.sslpassword !== undefined) {
+  for (const [option, instead] of URL_ONLY_SECRETS) {
+    if (parsed.options[option] === undefined) continue;
     throw new InvalidDatabaseUrl(
       url,
-      "sslpassword would be readable in the command line; use a key without one",
+      `${option} would be readable in the command line; ${instead}`,
     );
   }
   const [, user, location] = match;
@@ -132,6 +144,23 @@ function toolConnection(url: string, parsed: ParsedDatabaseUrl): ToolConnection 
     dbname: `postgresql://${user === undefined ? "" : `${user}@`}${location}${kept && `?${kept}`}`,
     env: password ? { ...process.env, PGPASSWORD: password } : process.env,
   };
+}
+
+/**
+ * Take the values of the options of a URL out of the error of a command.
+ *
+ * Node puts the whole command line in it, and it goes to a log.
+ *
+ * @param error What the command failed with, changed in place.
+ * @param args The arguments of the command.
+ */
+function hideOptions(error: Error & { cmd?: string }, args: readonly string[]): void {
+  for (const arg of args.filter((text) => text.startsWith("postgresql://"))) {
+    const shown: string = hideSecrets(arg);
+    error.message = error.message.replaceAll(arg, shown);
+    if (error.stack) error.stack = error.stack.replaceAll(arg, shown);
+    if (error.cmd) error.cmd = error.cmd.replaceAll(arg, shown);
+  }
 }
 
 /**
@@ -153,6 +182,7 @@ async function spawn(
     if ((error as NodeJS.ErrnoException).code === "ENOENT") {
       throw new BackupToolMissing(tool);
     }
+    hideOptions(error as Error, args);
     throw error;
   }
 }

@@ -161,16 +161,51 @@ for await (const user of engine.session().stream(select(User))) {
 On PostgreSQL the rows come from a cursor, 1000 at a time; on SQLite, one by one. On MySQL
 the whole result is still read before the first row.
 
-!!! info "On PostgreSQL, a `stream()` holds a connection until the loop ends"
+!!! info "On PostgreSQL, a `stream()` holds a connection until its last batch arrives"
 
-    The cursor lives in a transaction, which `stream()` opens and closes by itself. Finishing
-    the loop, leaving it with `break` or throwing gives the connection back to the pool, and
-    `engine.close()` waits for that. Inside `transaction()` it uses the transaction's own
+    The cursor lives in a transaction, which `stream()` opens and closes by itself. It ends
+    when the last batch of rows arrives, even if the loop is still reading them: a result of
+    up to 999 rows holds no connection at all. Leaving with `break` or throwing gives the
+    connection back to the pool too. Inside `transaction()` it uses the transaction's own
     connection.
 
     What you run inside the loop uses another connection, so streams never take the last one
     of the pool: from there on, and always in a pool of 1, the rows are read all at once. The
-    same goes for `RETURNING`, which has no cursor on PostgreSQL.
+    same goes for `RETURNING`, which has no cursor on PostgreSQL, and for `.forUpdate()` and
+    `.forShare()`, whose locks would last as long as the loop.
+
+### Closing the engine with a stream open
+
+`engine.close()` refuses new work and waits for what is running: statements, transactions
+and streams. A stream is waited for while the loop keeps asking for rows. When nobody asks
+for one in **5 seconds**, it ends there, and the next pull throws an error with
+`CONNECTION_ENDED`. That is what happens when the loop itself calls `close()`:
+
+```ts
+for await (const user of session.stream(select(User))) {
+  if (stopping) {
+    await engine.close(); // (1)!
+  }
+}
+```
+
+1. The loop waits for `close()`, and `close()` waits for the loop. Use `break` before
+   closing.
+
+The sync engine does not wait: `close()` ends the streams right there.
+
+!!! warning "Do not `await engine.close()` inside `transaction()`"
+
+    On PostgreSQL `close()` waits for the transaction to end, and the transaction waits for
+    `close()`: both stand still for ever. On MySQL and SQLite the connection closes in the
+    middle of the block, which fails and is undone.
+
+!!! info "An iterator dropped halfway"
+
+    Whoever calls `stream(...).next()` by hand and drops the iterator never says that it is
+    over. Its stream ends when Node's garbage collector picks it up, which may take a while,
+    and it holds the connection until then. Prefer `for await`, or call `.return()` at the
+    end.
 
 !!! tip "Pool (PostgreSQL)"
 
