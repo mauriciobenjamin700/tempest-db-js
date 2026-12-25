@@ -14,6 +14,7 @@ import type {
   ReservedAsyncDriver,
   SyncDriver,
 } from "./engine.js";
+import { RowFeed, type RowStream, engineClosed } from "./row-feed.js";
 import {
   type TransactionBlock,
   TransactionError,
@@ -38,6 +39,8 @@ export function queueSqlite(driver: SyncDriver): AsyncDriver {
   /** The connection, watched over for the transaction that holds it. */
   let connection: SyncDriver = driver;
   let closed = false;
+  /** The streams that hold a statement open, outside of any transaction. */
+  const streams = new Set<RowFeed>();
   const waiting: (() => void)[] = [];
 
   /** The transaction that holds the connection, when the running code is part of it. */
@@ -47,11 +50,24 @@ export function queueSqlite(driver: SyncDriver): AsyncDriver {
   /**
    * Run `work` now, or when everybody ahead of the caller is done. From inside the
    * transaction that holds the connection, the line is the one of its savepoints.
+   *
+   * @param work What to run.
+   * @param started Whether it goes on with something that started before `close()`.
    */
-  const inTurn = async <T>(work: (block?: TransactionBlock) => T): Promise<T> => {
-    if (holder === null) return work();
+  const inTurn = async <T>(
+    work: (block?: TransactionBlock) => T,
+    started = false,
+  ): Promise<T> => {
     const block = holding();
     if (block) return block.turn<T>(undefined, () => work(block));
+    if (closed && !started)
+      throw engineClosed("the engine is closed, so the database is not open");
+    return inLine(work);
+  };
+
+  /** Run `work` when everybody ahead of it is done. */
+  const inLine = async <T>(work: () => T): Promise<T> => {
+    if (holder === null) return work();
     return new Promise<T>((resolve, reject) => {
       waiting.push(() => {
         try {
@@ -74,43 +90,51 @@ export function queueSqlite(driver: SyncDriver): AsyncDriver {
     waiting.splice(0, served);
   };
 
-  /** Read rows one by one, each step taken with `step`. */
-  async function* rowsOf(
+  /**
+   * Read rows one by one, each step taken with `step`.
+   *
+   * While nobody holds the connection a step needs no turn, and takes no promise.
+   */
+  const rowsOf = (
     sql: string,
     params: readonly unknown[],
-    step: <T>(work: (block?: TransactionBlock) => T) => Promise<T>,
-  ): AsyncIterableIterator<Record<string, unknown>> {
+    step: <T>(work: (block?: TransactionBlock) => T, started: boolean) => Promise<T>,
+  ): RowStream => {
     let rows: Iterator<Record<string, unknown>> | undefined;
     let around: TransactionBlock | undefined;
-    let stopped: TransactionError | undefined;
-    const stream: TransactionStream = {
-      stop: async (reason) => {
-        stopped = reason;
-        rows?.return?.();
-      },
-    };
     const open = (block?: TransactionBlock): Iterator<Record<string, unknown>> => {
       around = block;
-      around?.adopt(stream);
+      if (around) around.adopt(stream);
+      else if (step === inTurn) streams.add(feed);
       return connection.iterate
         ? connection.iterate(sql, params)
         : connection.execute(sql, params).rows.values();
     };
-    try {
-      for (;;) {
+    const feed: RowFeed = new RowFeed({
+      next: async () => {
         const next = await step((block) => {
-          if (stopped) throw stopped;
           rows ??= open(block);
           return rows.next();
-        });
-        if (next.done) return;
-        yield next.value;
-      }
-    } finally {
+        }, rows !== undefined);
+        if (next.done) letGo();
+        return next.done ? next : { done: false, value: [next.value] };
+      },
+      now: () => {
+        if (!rows || holder !== null) return undefined;
+        return rows.next().value ?? undefined;
+      },
+      return: async () => {
+        letGo();
+        rows?.return?.();
+      },
+    });
+    const stream: TransactionStream = { stop: (reason) => feed.end(reason) };
+    const letGo = (): void => {
       around?.forget(stream);
-      rows?.return?.();
-    }
-  }
+      streams.delete(feed);
+    };
+    return feed.stream();
+  };
 
   /** Give the connection to one transaction. */
   const grant = (): ReservedAsyncDriver => {
@@ -146,7 +170,12 @@ export function queueSqlite(driver: SyncDriver): AsyncDriver {
     close: async (): Promise<void> => {
       if (closed) return;
       closed = true;
-      await inTurn(() => driver.close());
+      if (holding()) {
+        driver.close();
+        return;
+      }
+      await Promise.all([...streams].map((feed) => feed.settle()));
+      await inLine(() => driver.close());
     },
   };
 }

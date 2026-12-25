@@ -30,10 +30,12 @@ import type {
   UpdateNode,
 } from "./mutations.js";
 import { inexactDigits, mayBeRounded, narrowInteger, narrowIntegers } from "./numbers.js";
+import { OpenCursors } from "./open-cursors.js";
 import { createPostgresDriver } from "./postgres-driver.js";
 import { type RowQuery, aliasShapes } from "./projection.js";
 import { type SelectBuilder, select } from "./query.js";
 import { ValidationError, coerceAliasedRow, coerceRow } from "./serialize.js";
+import { SessionStream } from "./session-stream.js";
 import type { SetBuilder } from "./setops.js";
 import { queueSqlite } from "./sqlite-queue.js";
 import {
@@ -157,6 +159,7 @@ export class NodeSqliteDriver implements SyncDriver {
    * per-row inserts and point lookups).
    */
   private readonly statements = new Map<string, NodeStatement>();
+  private readonly cursors = new OpenCursors();
   private closed = false;
 
   // biome-ignore lint/suspicious/noExplicitAny: accept an already-open DatabaseSync handle.
@@ -231,15 +234,15 @@ export class NodeSqliteDriver implements SyncDriver {
    * The statement is not the cached one: it stays busy until the last row, and
    * running the same query meanwhile would reset it or be refused.
    */
-  *iterate(
+  iterate(
     sql: string,
     params: readonly unknown[],
   ): IterableIterator<Record<string, unknown>> {
-    const stmt = this.db.prepare(sql);
-    stmt.setReadBigInts(true);
-    for (const row of stmt.iterate(...params.map(encodeSqliteParam))) {
-      yield narrowIntegers(row);
-    }
+    return this.cursors.read(() => {
+      const stmt = this.db.prepare(sql);
+      stmt.setReadBigInts(true);
+      return stmt.iterate(...params.map(encodeSqliteParam));
+    });
   }
 
   /**
@@ -259,10 +262,11 @@ export class NodeSqliteDriver implements SyncDriver {
     return false;
   }
 
-  /** Close the database. Closing it again does nothing. */
+  /** Close the database, ending what is still being read. Again does nothing. */
   close(): void {
     if (this.closed) return;
     this.closed = true;
+    this.cursors.close();
     this.statements.clear();
     this.db.close();
   }
@@ -288,6 +292,7 @@ export class BetterSqliteDriver implements SyncDriver {
   private readonly statements = new Map<string, any>();
   /** The cached statements that read integers as `bigint`, to be narrowed here. */
   private readonly exact = new WeakSet<object>();
+  private readonly cursors = new OpenCursors();
 
   // biome-ignore lint/suspicious/noExplicitAny: accept an already-open Database handle.
   constructor(database: any) {
@@ -375,14 +380,16 @@ export class BetterSqliteDriver implements SyncDriver {
    * The statement is not the cached one: it stays busy until the last row, and
    * running the same query meanwhile would reset it or be refused.
    */
-  *iterate(
+  iterate(
     sql: string,
     params: readonly unknown[],
   ): IterableIterator<Record<string, unknown>> {
-    const stmt = this.db.prepare(sql).safeIntegers(true);
-    for (const row of stmt.iterate(...params.map(encodeSqliteParam))) {
-      yield narrowIntegers(row);
-    }
+    return this.cursors.read(() =>
+      this.db
+        .prepare(sql)
+        .safeIntegers(true)
+        .iterate(...params.map(encodeSqliteParam)),
+    );
   }
 
   /** Whether a transaction is open. */
@@ -390,7 +397,9 @@ export class BetterSqliteDriver implements SyncDriver {
     return this.db.inTransaction;
   }
 
+  /** Close the database, ending what is still being read. */
   close(): void {
+    this.cursors.close();
     this.statements.clear();
     this.db.close();
   }
@@ -1497,61 +1506,37 @@ export class AsyncSession {
   }
 
   /** The rows of {@link stream}, read on this very session. */
-  private async *rowsOf<B extends Executable>(
+  private rowsOf<B extends Executable>(builder: B): AsyncIterableIterator<RowOf<B>> {
+    const iterate = this.driver.iterate?.bind(this.driver);
+    const shape = (raw: Record<string, unknown>): RowOf<B> =>
+      coerceOne(builder, raw, this.dialect.name) as RowOf<B>;
+    if (!iterate) return this.readAtOnce(builder, shape);
+    return new SessionStream<RowOf<B>>({
+      scope: this.scope,
+      shape,
+      open: () => {
+        const { sql, params } = compileFor(this.dialect, builder);
+        emitLog(this.hooks, sql, params);
+        const startedAt = now();
+        return {
+          rows: iterate(sql, params),
+          ended: (rowCount, failure) => {
+            const durationMs = now() - startedAt;
+            emitQueryEnd(this.hooks, { sql, params, durationMs, rowCount, ...failure });
+            return failure && this.failed(failure.error, sql, params);
+          },
+        };
+      },
+    });
+  }
+
+  /** The rows of a stream on a driver that can only read all of them. */
+  private async *readAtOnce<B extends Executable>(
     builder: B,
+    shape: (raw: Record<string, unknown>) => RowOf<B>,
   ): AsyncIterableIterator<RowOf<B>> {
     const { sql, params } = compileFor(this.dialect, builder);
-    if (!this.driver.iterate) {
-      for (const raw of (await this.exec(sql, params)).rows) {
-        yield coerceOne(builder, raw, this.dialect.name) as RowOf<B>;
-      }
-      return;
-    }
-    const { scope } = this;
-    scope?.block.assertUsable(scope);
-    emitLog(this.hooks, sql, params);
-    const startedAt = now();
-    let rowCount = 0;
-    let failure: { readonly error: unknown } | undefined;
-    let stopped: TransactionError | undefined;
-    const rows = this.driver.iterate(sql, params);
-    const stream: TransactionStream = {
-      stop: async (reason) => {
-        stopped = reason;
-        await rows.return?.();
-      },
-    };
-    const open = (): ReturnType<typeof rows.next> => {
-      scope?.block.adopt(stream);
-      return rows.next();
-    };
-    const pull = (): ReturnType<typeof rows.next> => {
-      if (stopped) throw stopped;
-      return scope ? scope.block.turn(undefined, () => rows.next()) : rows.next();
-    };
-    try {
-      let next = await (scope ? scope.block.turn(scope, open) : open());
-      for (;;) {
-        if (stopped) throw stopped;
-        if (next.done) break;
-        rowCount++;
-        yield coerceOne(builder, next.value, this.dialect.name) as RowOf<B>;
-        next = await pull();
-      }
-    } catch (error) {
-      failure = { error };
-      throw this.failed(error, sql, params);
-    } finally {
-      scope?.block.forget(stream);
-      await rows.return?.();
-      emitQueryEnd(this.hooks, {
-        sql,
-        params,
-        durationMs: now() - startedAt,
-        rowCount,
-        ...failure,
-      });
-    }
+    for (const raw of (await this.exec(sql, params)).rows) yield shape(raw);
   }
 
   /**

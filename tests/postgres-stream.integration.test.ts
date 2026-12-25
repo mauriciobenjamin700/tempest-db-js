@@ -17,6 +17,8 @@ import {
   union,
 } from "../src/index.js";
 
+import { collectGarbage } from "./support/garbage.js";
+
 const url = process.env.TEST_DATABASE_URL;
 
 /** Marks the connections of these tests in `pg_stat_activity`. */
@@ -39,6 +41,10 @@ class Seen extends Model {
 }
 
 const safe = ["id", "label", "big"] as const;
+
+function pause(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 describe.skipIf(!url)("PostgreSQL — stream()", () => {
   let engine: AsyncEngine;
@@ -270,6 +276,73 @@ describe.skipIf(!url)("PostgreSQL — stream()", () => {
     };
     await expect(loop()).rejects.toThrow();
     expect(await own.raw("SELECT 1 AS one").one()).toEqual({ one: 1 });
+  });
+
+  /** Read one row and let go of the iterator without a word. */
+  async function dropOne(from: AsyncSession): Promise<void> {
+    await from.stream(select(Item, safe)).next();
+  }
+
+  it("holds no connection for rows that fit in one batch", async () => {
+    await using single = open({ size: 2 });
+    const rows = single.session().stream(select(Item, safe).orderBy("id").limit(3));
+    expect((await rows.next()).value).toMatchObject({ id: 1 });
+    const deadline = Date.now() + 2_000;
+    while ((await openTransactions()) > 0 && Date.now() < deadline) await pause(5);
+    expect(await openTransactions()).toBe(0);
+    await single.close();
+    expect((await rows.next()).value).toMatchObject({ id: 2 });
+    expect((await rows.next()).value).toMatchObject({ id: 3 });
+    expect((await rows.next()).done).toBe(true);
+  });
+
+  it("gives back the connection of an iterator that was dropped", async () => {
+    await using other = open({ size: 2 });
+    await dropOne(other.session());
+    expect(await openTransactions()).toBe(1);
+    await collectGarbage(async () => (await openTransactions()) === 0);
+    expect(await openTransactions()).toBe(0);
+  });
+
+  it("does not wait for ever for the loop that closes the engine", async () => {
+    const other = open({ size: 2 });
+    const loop = async (): Promise<void> => {
+      for await (const _ of other.session().stream(select(Item, safe))) {
+        await other.close();
+      }
+    };
+    await expect(loop()).rejects.toThrow(/went 5 seconds without being asked for a row/);
+    expect(await openTransactions()).toBe(0);
+  }, 15_000);
+
+  it("closes after a loop that keeps reading, and not before", async () => {
+    const other = open({ size: 2 });
+    let rows = 0;
+    const loop = (async () => {
+      for await (const _ of other.session().stream(select(Item, safe))) {
+        rows += 1;
+        if (rows % 500 === 0) await pause(10);
+      }
+    })();
+    await pause(5);
+    await other.close();
+    expect(rows).toBeGreaterThan(2_000);
+    await loop;
+    expect(rows).toBe(5_000);
+  });
+
+  it("does not hold the locks of a query that takes them", async () => {
+    await using other = open({ size: 3 });
+    const own = other.session();
+    await own.raw("INSERT INTO stream_seen (id) SELECT generate_series(1, 1500)");
+    let moved = 0;
+    for await (const row of own.stream(select(Seen).orderBy("id").forUpdate())) {
+      await own.raw("DELETE FROM stream_seen WHERE id = $1", [row.id]);
+      moved += 1;
+      if (moved === 3) break;
+    }
+    expect(moved).toBe(3);
+    await own.raw("DELETE FROM stream_seen");
   });
 
   it("reports one statement to the hooks, the one that was written", async () => {

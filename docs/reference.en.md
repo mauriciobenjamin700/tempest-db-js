@@ -386,7 +386,7 @@ Database identified by URL; execution **async by default**, sync optional for SQ
 | `createSyncEngine(url, opts?)` | `SyncEngine` (SQLite; throws on Postgres). |
 | `engine.session()` | Opens a `Session`/`SyncSession`. |
 | `engine.transaction(fn)` | Transactional block (automatic commit/rollback). |
-| `engine.close()` | Closes the driver. |
+| `engine.close()` | Refuses new work, waits for what is running, and closes. A stream nobody reads for 5 s is ended. The engine does not open again after that. |
 | `session.execute(builder)` | Runs and coerces; returns a `Result`. On async, a plain `await` waits and gives the `SyncResult`. |
 | `session.raw(sql, params?, opts?)` | Raw **parameterized** statement; same `Result`. `{ as: Model }` coerces rows. |
 | `toAsyncDriver(driver)` | Adapts a sync **or** async driver to the async interface (used by the CLI). |

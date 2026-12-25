@@ -385,7 +385,7 @@ Banco identificado pela URL; execução **async por padrão**, sync opcional pra
 | `createSyncEngine(url, opts?)` | `SyncEngine` (SQLite; lança em Postgres). |
 | `engine.session()` | Abre uma `Session`/`SyncSession`. |
 | `engine.transaction(fn)` | Bloco transacional (commit/rollback automático). |
-| `engine.close()` | Fecha o driver. |
+| `engine.close()` | Recusa trabalho novo, espera o que está rodando e fecha. Um stream que ninguém lê por 5 s é encerrado. Depois disso o engine não volta a abrir. |
 | `session.execute(builder)` | Roda e coage; retorna um `Result`. No async, `await` direto espera e devolve o `SyncResult`. |
 | `session.raw(sql, params?, opts?)` | Statement cru **parametrizado**; mesmo `Result`. `{ as: Model }` coage as linhas. |
 | `toAsyncDriver(driver)` | Adapta driver sync **ou** async à interface async (usado pelo CLI). |
