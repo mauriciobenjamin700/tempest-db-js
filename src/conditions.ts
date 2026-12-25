@@ -7,6 +7,7 @@
  * update, delete and join all share one condition language.
  */
 
+import { hasBrand } from "./brand.js";
 import type { SqlExpression } from "./index.js";
 import type { Operator, WhereInput } from "./query.js";
 
@@ -115,6 +116,9 @@ export type CondNode =
     };
 
 const CONDITION = Symbol.for("tempest-db-js.condition");
+
+/** The mark of an {@link Expression}. */
+const OPERAND = Symbol.for("tempest-db-js.operand");
 
 /** A composed condition produced by `and`/`or`/`not`. */
 export interface Condition {
@@ -238,6 +242,16 @@ export function isExpression(value: unknown): value is Expression {
  * parameter, so `.eq(probe)` stays safe by default.
  */
 export class Expression<T = unknown> {
+  /** Recognise an instance of another copy of the library. See {@link hasBrand}. */
+  static [Symbol.hasInstance](value: unknown): boolean {
+    return hasBrand(value, OPERAND);
+  }
+
+  /** The mark {@link hasBrand} looks for. */
+  get [OPERAND](): true {
+    return true;
+  }
+
   /** Phantom: the value type this expression produces, read only by the types. */
   declare readonly __t?: T;
 
