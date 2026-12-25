@@ -2495,6 +2495,16 @@ construction, <code>unionAll</code> returns the same rows without that cost.</p>
 </span></code></pre></div>
 <p>Branches must project the <strong>same</strong> shape. That is the mistake the database only reports
 at runtime and a typed builder catches first.</p>
+<div class="admonition check">
+<p class="admonition-title">Columns are paired by name, not by position</p>
+<p>SQL pairs the branches' columns by <strong>position</strong>: <code>SELECT id, title … UNION SELECT title,
+id …</code> runs, and puts titles under <code>id</code>. Here the other branches are written in the first
+one's order, so <code>["id", "title"]</code> and <code>["title", "id"]</code> combine correctly, and a whole
+row (<code>select(Post)</code>) is spelled out column by column. A branch whose columns differ from
+the first one's throws, naming them.</p>
+<p>The result reads like the first branch: its property names, its column types, and its
+aggregates.</p>
+</div>
 <h2 id="order-by-and-limit-on-the-set-not-on-a-branch"><code>ORDER BY</code> and <code>LIMIT</code>: on the set, not on a branch<a class="headerlink" href="#order-by-and-limit-on-the-set-not-on-a-branch" title="Permanent link">&para;</a></h2>
 <p>The result's <code>.orderBy()</code> / <code>.limit()</code> / <code>.offset()</code> apply to the <strong>combined</strong> query,
 which is what SQL does. A branch carrying its own ordering or limit is
@@ -2505,7 +2515,10 @@ which is what SQL does. A branch carrying its own ordering or limit is
 </span><span id="__span-2-4"><a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a><span class="p">);</span>
 </span></code></pre></div>
 <p>Without the parentheses that <code>LIMIT</code> would bind to the whole set — a different query, and
-a classic source of silently wrong output.</p>
+a classic source of silently wrong output. SQLite does not parse the parentheses, and gets
+<code>SELECT * FROM (SELECT ... LIMIT 3)</code> instead.</p>
+<p>A branch may read from a <a href="../cte/">CTE</a>: its <code>WITH</code> moves to the front of the statement,
+once, however many branches read it.</p>
 <div class="admonition warning">
 <p class="admonition-title">MySQL: <code>INTERSECT</code>/<code>EXCEPT</code> are out of scope</p>
 <p>MySQL only gained both in 8.0.31, and this project does not invest in MySQL beyond
@@ -2516,6 +2529,7 @@ join or <code>NOT EXISTS</code>. <code>union</code>/<code>unionAll</code> work n
 <ul>
 <li>Four operators, on the same executable builder as <code>select</code>.</li>
 <li>Branch shapes checked at compile time.</li>
+<li>Columns pair by name, in the first branch's order.</li>
 <li>Ordering and limits apply to the set; a branch with its own is parenthesized. 🚀</li>
 </ul>
 

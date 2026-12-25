@@ -847,6 +847,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Passo 5 — Streaming de resultados grandes">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#fechar-o-engine-com-um-stream-aberto" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fechar o engine com um stream aberto
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -2503,6 +2520,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Passo 5 — Streaming de resultados grandes">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#fechar-o-engine-com-um-stream-aberto" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Fechar o engine com um stream aberto
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -2646,33 +2680,46 @@ linhas de volta pros tipos nativos (bigint, <code>Date</code>, boolean, JSON):</
 </table>
 <p>O tipo já vem do builder — <code>session.execute(select(User)).all()</code> é <code>UserRow[]</code> sem
 anotação.</p>
+<p>Numa escrita cujo resultado não interessa, <code>await</code> direto basta: espera a instrução
+terminar e lança se ela falhar.</p>
+<div class="language-ts highlight"><pre><span></span><code><span id="__span-3-1"><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="k">await</span><span class="w"> </span><span class="nx">session</span><span class="p">.</span><span class="nx">execute</span><span class="p">(</span><span class="nx">insert</span><span class="p">(</span><span class="nx">User</span><span class="p">).</span><span class="nx">values</span><span class="p">({</span><span class="w"> </span><span class="nx">name</span><span class="o">:</span><span class="w"> </span><span class="s2">&quot;Ana&quot;</span><span class="w"> </span><span class="p">}));</span>
+</span></code></pre></div>
+<div class="admonition tip">
+<p class="admonition-title">O <code>await</code> devolve o resultado já buscado</p>
+<p><code>await session.execute(query)</code> é um <code>SyncResult</code>, com os mesmos terminais, sem
+<code>Promise</code>. A query roda <strong>uma</strong> vez, não importa quantos terminais você chame:</p>
+<div class="language-ts highlight"><pre><span></span><code><span id="__span-4-1"><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="kd">const</span><span class="w"> </span><span class="nx">result</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">await</span><span class="w"> </span><span class="nx">session</span><span class="p">.</span><span class="nx">execute</span><span class="p">(</span><span class="nx">select</span><span class="p">(</span><span class="nx">User</span><span class="p">).</span><span class="nx">limit</span><span class="p">(</span><span class="mf">20</span><span class="p">));</span>
+</span><span id="__span-4-2"><a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a><span class="nx">result</span><span class="p">.</span><span class="nx">all</span><span class="p">();</span><span class="w">   </span><span class="c1">// UserRow[]</span>
+</span><span id="__span-4-3"><a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a><span class="nx">result</span><span class="p">.</span><span class="nx">first</span><span class="p">();</span><span class="w"> </span><span class="c1">// UserRow | null</span>
+</span></code></pre></div>
+</div>
 <h2 id="passo-3-o-guard-de-mutacao-na-execucao">Passo 3 — O guard de mutação na execução<a class="headerlink" href="#passo-3-o-guard-de-mutacao-na-execucao" title="Permanent link">&para;</a></h2>
 <p>Lembra do guard tipado do <code>update</code>/<code>del</code>? Ele vale <strong>na borda de execução</strong>:
 <code>execute</code> só aceita um <code>update</code>/<code>del</code> já guardado (com <code>.where()</code> ou
 <code>.unguarded()</code>):</p>
-<div class="language-ts highlight"><pre><span></span><code><span id="__span-3-1"><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="nx">session</span><span class="p">.</span><span class="nx">execute</span><span class="p">(</span><span class="nx">update</span><span class="p">(</span><span class="nx">User</span><span class="p">).</span><span class="nx">set</span><span class="p">({</span><span class="w"> </span><span class="nx">age</span><span class="o">:</span><span class="w"> </span><span class="kt">31</span><span class="w"> </span><span class="p">}).</span><span class="nx">where</span><span class="p">({</span><span class="w"> </span><span class="nx">id</span><span class="o">:</span><span class="w"> </span><span class="kt">1</span><span class="w"> </span><span class="p">}));</span><span class="w"> </span><span class="c1">// ✅</span>
-</span><span id="__span-3-2"><a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="c1">// session.execute(update(User).set({ age: 0 }));  // ❌ erro de compilação</span>
+<div class="language-ts highlight"><pre><span></span><code><span id="__span-5-1"><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="k">await</span><span class="w"> </span><span class="nx">session</span><span class="p">.</span><span class="nx">execute</span><span class="p">(</span><span class="nx">update</span><span class="p">(</span><span class="nx">User</span><span class="p">).</span><span class="nx">set</span><span class="p">({</span><span class="w"> </span><span class="nx">age</span><span class="o">:</span><span class="w"> </span><span class="kt">31</span><span class="w"> </span><span class="p">}).</span><span class="nx">where</span><span class="p">({</span><span class="w"> </span><span class="nx">id</span><span class="o">:</span><span class="w"> </span><span class="kt">1</span><span class="w"> </span><span class="p">}));</span><span class="w"> </span><span class="c1">// ✅</span>
+</span><span id="__span-5-2"><a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a><span class="c1">// await session.execute(update(User).set({ age: 0 }));  // ❌ erro de compilação</span>
 </span></code></pre></div>
 <h2 id="passo-4-transacoes">Passo 4 — Transações<a class="headerlink" href="#passo-4-transacoes" title="Permanent link">&para;</a></h2>
 <p>O caminho recomendado: bloco transacional que faz <strong>commit no sucesso</strong> e
 <strong>rollback em exceção</strong>:</p>
-<div class="language-ts highlight"><pre><span></span><code><span id="__span-4-1"><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="k">await</span><span class="w"> </span><span class="nx">engine</span><span class="p">.</span><span class="nx">transaction</span><span class="p">(</span><span class="k">async</span><span class="w"> </span><span class="p">(</span><span class="nx">tx</span><span class="p">)</span><span class="w"> </span><span class="p">=&gt;</span><span class="w"> </span><span class="p">{</span>
-</span><span id="__span-4-2"><a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a><span class="w">  </span><span class="k">await</span><span class="w"> </span><span class="nx">tx</span><span class="p">.</span><span class="nx">execute</span><span class="p">(</span><span class="nx">insert</span><span class="p">(</span><span class="nx">Order</span><span class="p">).</span><span class="nx">values</span><span class="p">({</span><span class="w"> </span><span class="nx">userId</span><span class="o">:</span><span class="w"> </span><span class="kt">1</span><span class="p">,</span><span class="w"> </span><span class="nx">amount</span><span class="o">:</span><span class="w"> </span><span class="kt">100</span><span class="p">,</span><span class="w"> </span><span class="nx">status</span><span class="o">:</span><span class="w"> </span><span class="s2">&quot;paid&quot;</span><span class="w"> </span><span class="p">}));</span>
-</span><span id="__span-4-3"><a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a><span class="w">  </span><span class="k">await</span><span class="w"> </span><span class="nx">tx</span><span class="p">.</span><span class="nx">execute</span><span class="p">(</span><span class="nx">update</span><span class="p">(</span><span class="nx">User</span><span class="p">).</span><span class="nx">set</span><span class="p">({</span><span class="w"> </span><span class="nx">orders</span><span class="o">:</span><span class="w"> </span><span class="kt">1</span><span class="w"> </span><span class="p">}).</span><span class="nx">where</span><span class="p">({</span><span class="w"> </span><span class="nx">id</span><span class="o">:</span><span class="w"> </span><span class="kt">1</span><span class="w"> </span><span class="p">}));</span>
-</span><span id="__span-4-4"><a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a><span class="w">  </span><span class="c1">// commit automático; se algo lançar → rollback automático</span>
-</span><span id="__span-4-5"><a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a><span class="p">});</span>
+<div class="language-ts highlight"><pre><span></span><code><span id="__span-6-1"><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="k">await</span><span class="w"> </span><span class="nx">engine</span><span class="p">.</span><span class="nx">transaction</span><span class="p">(</span><span class="k">async</span><span class="w"> </span><span class="p">(</span><span class="nx">tx</span><span class="p">)</span><span class="w"> </span><span class="p">=&gt;</span><span class="w"> </span><span class="p">{</span>
+</span><span id="__span-6-2"><a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a><span class="w">  </span><span class="k">await</span><span class="w"> </span><span class="nx">tx</span><span class="p">.</span><span class="nx">execute</span><span class="p">(</span><span class="nx">insert</span><span class="p">(</span><span class="nx">Order</span><span class="p">).</span><span class="nx">values</span><span class="p">({</span><span class="w"> </span><span class="nx">userId</span><span class="o">:</span><span class="w"> </span><span class="kt">1</span><span class="p">,</span><span class="w"> </span><span class="nx">amount</span><span class="o">:</span><span class="w"> </span><span class="kt">100</span><span class="p">,</span><span class="w"> </span><span class="nx">status</span><span class="o">:</span><span class="w"> </span><span class="s2">&quot;paid&quot;</span><span class="w"> </span><span class="p">}));</span>
+</span><span id="__span-6-3"><a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a><span class="w">  </span><span class="k">await</span><span class="w"> </span><span class="nx">tx</span><span class="p">.</span><span class="nx">execute</span><span class="p">(</span><span class="nx">update</span><span class="p">(</span><span class="nx">User</span><span class="p">).</span><span class="nx">set</span><span class="p">({</span><span class="w"> </span><span class="nx">orders</span><span class="o">:</span><span class="w"> </span><span class="kt">1</span><span class="w"> </span><span class="p">}).</span><span class="nx">where</span><span class="p">({</span><span class="w"> </span><span class="nx">id</span><span class="o">:</span><span class="w"> </span><span class="kt">1</span><span class="w"> </span><span class="p">}));</span>
+</span><span id="__span-6-4"><a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a><span class="w">  </span><span class="c1">// commit automático; se algo lançar → rollback automático</span>
+</span><span id="__span-6-5"><a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a><span class="p">});</span>
 </span></code></pre></div>
 <p>Savepoints (transação aninhada) com <code>beginNested</code>:</p>
-<div class="language-ts highlight"><pre><span></span><code><span id="__span-5-1"><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="nx">engine</span><span class="p">.</span><span class="nx">transaction</span><span class="p">((</span><span class="nx">tx</span><span class="p">)</span><span class="w"> </span><span class="p">=&gt;</span><span class="w"> </span><span class="p">{</span>
-</span><span id="__span-5-2"><a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a><span class="w">  </span><span class="nx">tx</span><span class="p">.</span><span class="nx">execute</span><span class="p">(</span><span class="nx">insert</span><span class="p">(</span><span class="nx">User</span><span class="p">).</span><span class="nx">values</span><span class="p">(</span><span class="nx">a</span><span class="p">));</span>
-</span><span id="__span-5-3"><a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a><span class="w">  </span><span class="k">try</span><span class="w"> </span><span class="p">{</span>
-</span><span id="__span-5-4"><a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a><span class="w">    </span><span class="nx">tx</span><span class="p">.</span><span class="nx">beginNested</span><span class="p">((</span><span class="nx">sp</span><span class="p">)</span><span class="w"> </span><span class="p">=&gt;</span><span class="w"> </span><span class="p">{</span>
-</span><span id="__span-5-5"><a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a><span class="w">      </span><span class="nx">sp</span><span class="p">.</span><span class="nx">execute</span><span class="p">(</span><span class="nx">insert</span><span class="p">(</span><span class="nx">User</span><span class="p">).</span><span class="nx">values</span><span class="p">(</span><span class="nx">b</span><span class="p">));</span><span class="w"> </span><span class="c1">// se falhar, só esse savepoint reverte</span>
-</span><span id="__span-5-6"><a id="__codelineno-5-6" name="__codelineno-5-6" href="#__codelineno-5-6"></a><span class="w">    </span><span class="p">});</span>
-</span><span id="__span-5-7"><a id="__codelineno-5-7" name="__codelineno-5-7" href="#__codelineno-5-7"></a><span class="w">  </span><span class="p">}</span><span class="w"> </span><span class="k">catch</span><span class="w"> </span><span class="p">{</span>
-</span><span id="__span-5-8"><a id="__codelineno-5-8" name="__codelineno-5-8" href="#__codelineno-5-8"></a><span class="w">    </span><span class="c1">// a transação externa segue viva</span>
-</span><span id="__span-5-9"><a id="__codelineno-5-9" name="__codelineno-5-9" href="#__codelineno-5-9"></a><span class="w">  </span><span class="p">}</span>
-</span><span id="__span-5-10"><a id="__codelineno-5-10" name="__codelineno-5-10" href="#__codelineno-5-10"></a><span class="p">});</span>
+<div class="language-ts highlight"><pre><span></span><code><span id="__span-7-1"><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="nx">engine</span><span class="p">.</span><span class="nx">transaction</span><span class="p">((</span><span class="nx">tx</span><span class="p">)</span><span class="w"> </span><span class="p">=&gt;</span><span class="w"> </span><span class="p">{</span>
+</span><span id="__span-7-2"><a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a><span class="w">  </span><span class="nx">tx</span><span class="p">.</span><span class="nx">execute</span><span class="p">(</span><span class="nx">insert</span><span class="p">(</span><span class="nx">User</span><span class="p">).</span><span class="nx">values</span><span class="p">(</span><span class="nx">a</span><span class="p">));</span>
+</span><span id="__span-7-3"><a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a><span class="w">  </span><span class="k">try</span><span class="w"> </span><span class="p">{</span>
+</span><span id="__span-7-4"><a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a><span class="w">    </span><span class="nx">tx</span><span class="p">.</span><span class="nx">beginNested</span><span class="p">((</span><span class="nx">sp</span><span class="p">)</span><span class="w"> </span><span class="p">=&gt;</span><span class="w"> </span><span class="p">{</span>
+</span><span id="__span-7-5"><a id="__codelineno-7-5" name="__codelineno-7-5" href="#__codelineno-7-5"></a><span class="w">      </span><span class="nx">sp</span><span class="p">.</span><span class="nx">execute</span><span class="p">(</span><span class="nx">insert</span><span class="p">(</span><span class="nx">User</span><span class="p">).</span><span class="nx">values</span><span class="p">(</span><span class="nx">b</span><span class="p">));</span><span class="w"> </span><span class="c1">// se falhar, só esse savepoint reverte</span>
+</span><span id="__span-7-6"><a id="__codelineno-7-6" name="__codelineno-7-6" href="#__codelineno-7-6"></a><span class="w">    </span><span class="p">});</span>
+</span><span id="__span-7-7"><a id="__codelineno-7-7" name="__codelineno-7-7" href="#__codelineno-7-7"></a><span class="w">  </span><span class="p">}</span><span class="w"> </span><span class="k">catch</span><span class="w"> </span><span class="p">{</span>
+</span><span id="__span-7-8"><a id="__codelineno-7-8" name="__codelineno-7-8" href="#__codelineno-7-8"></a><span class="w">    </span><span class="c1">// a transação externa segue viva</span>
+</span><span id="__span-7-9"><a id="__codelineno-7-9" name="__codelineno-7-9" href="#__codelineno-7-9"></a><span class="w">  </span><span class="p">}</span>
+</span><span id="__span-7-10"><a id="__codelineno-7-10" name="__codelineno-7-10" href="#__codelineno-7-10"></a><span class="p">});</span>
 </span></code></pre></div>
 <div class="admonition check">
 <p class="admonition-title">Tudo testado com banco real</p>
@@ -2683,16 +2730,56 @@ transação. Não é mock.</p>
 <h2 id="passo-5-streaming-de-resultados-grandes">Passo 5 — Streaming de resultados grandes<a class="headerlink" href="#passo-5-streaming-de-resultados-grandes" title="Permanent link">&para;</a></h2>
 <p>Pra não materializar tudo em memória, <code>session.stream(query)</code> itera linha a linha —
 sync (SQLite) ou async (<code>for await</code>):</p>
-<div class="language-ts highlight"><pre><span></span><code><span id="__span-6-1"><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="c1">// sync</span>
-</span><span id="__span-6-2"><a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kd">const</span><span class="w"> </span><span class="nx">user</span><span class="w"> </span><span class="k">of</span><span class="w"> </span><span class="nx">sync</span><span class="p">.</span><span class="nx">session</span><span class="p">().</span><span class="nx">stream</span><span class="p">(</span><span class="nx">select</span><span class="p">(</span><span class="nx">User</span><span class="p">)))</span><span class="w"> </span><span class="p">{</span>
-</span><span id="__span-6-3"><a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a><span class="w">  </span><span class="nx">process</span><span class="p">(</span><span class="nx">user</span><span class="p">);</span>
-</span><span id="__span-6-4"><a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a><span class="p">}</span>
-</span><span id="__span-6-5"><a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a>
-</span><span id="__span-6-6"><a id="__codelineno-6-6" name="__codelineno-6-6" href="#__codelineno-6-6"></a><span class="c1">// async</span>
-</span><span id="__span-6-7"><a id="__codelineno-6-7" name="__codelineno-6-7" href="#__codelineno-6-7"></a><span class="k">for</span><span class="w"> </span><span class="k">await</span><span class="w"> </span><span class="p">(</span><span class="kd">const</span><span class="w"> </span><span class="nx">user</span><span class="w"> </span><span class="k">of</span><span class="w"> </span><span class="nx">engine</span><span class="p">.</span><span class="nx">session</span><span class="p">().</span><span class="nx">stream</span><span class="p">(</span><span class="nx">select</span><span class="p">(</span><span class="nx">User</span><span class="p">)))</span><span class="w"> </span><span class="p">{</span>
-</span><span id="__span-6-8"><a id="__codelineno-6-8" name="__codelineno-6-8" href="#__codelineno-6-8"></a><span class="w">  </span><span class="k">await</span><span class="w"> </span><span class="nx">process</span><span class="p">(</span><span class="nx">user</span><span class="p">);</span>
-</span><span id="__span-6-9"><a id="__codelineno-6-9" name="__codelineno-6-9" href="#__codelineno-6-9"></a><span class="p">}</span>
+<div class="language-ts highlight"><pre><span></span><code><span id="__span-8-1"><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a><span class="c1">// sync</span>
+</span><span id="__span-8-2"><a id="__codelineno-8-2" name="__codelineno-8-2" href="#__codelineno-8-2"></a><span class="k">for</span><span class="w"> </span><span class="p">(</span><span class="kd">const</span><span class="w"> </span><span class="nx">user</span><span class="w"> </span><span class="k">of</span><span class="w"> </span><span class="nx">sync</span><span class="p">.</span><span class="nx">session</span><span class="p">().</span><span class="nx">stream</span><span class="p">(</span><span class="nx">select</span><span class="p">(</span><span class="nx">User</span><span class="p">)))</span><span class="w"> </span><span class="p">{</span>
+</span><span id="__span-8-3"><a id="__codelineno-8-3" name="__codelineno-8-3" href="#__codelineno-8-3"></a><span class="w">  </span><span class="nx">process</span><span class="p">(</span><span class="nx">user</span><span class="p">);</span>
+</span><span id="__span-8-4"><a id="__codelineno-8-4" name="__codelineno-8-4" href="#__codelineno-8-4"></a><span class="p">}</span>
+</span><span id="__span-8-5"><a id="__codelineno-8-5" name="__codelineno-8-5" href="#__codelineno-8-5"></a>
+</span><span id="__span-8-6"><a id="__codelineno-8-6" name="__codelineno-8-6" href="#__codelineno-8-6"></a><span class="c1">// async</span>
+</span><span id="__span-8-7"><a id="__codelineno-8-7" name="__codelineno-8-7" href="#__codelineno-8-7"></a><span class="k">for</span><span class="w"> </span><span class="k">await</span><span class="w"> </span><span class="p">(</span><span class="kd">const</span><span class="w"> </span><span class="nx">user</span><span class="w"> </span><span class="k">of</span><span class="w"> </span><span class="nx">engine</span><span class="p">.</span><span class="nx">session</span><span class="p">().</span><span class="nx">stream</span><span class="p">(</span><span class="nx">select</span><span class="p">(</span><span class="nx">User</span><span class="p">)))</span><span class="w"> </span><span class="p">{</span>
+</span><span id="__span-8-8"><a id="__codelineno-8-8" name="__codelineno-8-8" href="#__codelineno-8-8"></a><span class="w">  </span><span class="k">await</span><span class="w"> </span><span class="nx">process</span><span class="p">(</span><span class="nx">user</span><span class="p">);</span>
+</span><span id="__span-8-9"><a id="__codelineno-8-9" name="__codelineno-8-9" href="#__codelineno-8-9"></a><span class="p">}</span>
 </span></code></pre></div>
+<p>No PostgreSQL as linhas vêm de um cursor, 1000 por vez; no SQLite, uma a uma. No MySQL o
+resultado inteiro ainda é lido antes da primeira linha.</p>
+<div class="admonition info">
+<p class="admonition-title">No PostgreSQL, um <code>stream()</code> segura uma conexão até a última leva chegar</p>
+<p>O cursor vive numa transação, que o <code>stream()</code> abre e fecha sozinho. Ela termina quando a
+última leva de linhas chega, mesmo que o laço ainda as esteja lendo: um resultado de até
+999 linhas não segura conexão nenhuma. Sair com <code>break</code> ou lançar um erro também devolve
+a conexão ao pool. Dentro de <code>transaction()</code> ele usa a conexão da própria transação.</p>
+<p>O que você roda dentro do laço usa outra conexão, então os streams nunca ocupam a última
+do pool: a partir daí, e sempre num pool de 1, as linhas são lidas todas de uma vez. O
+mesmo vale para <code>RETURNING</code>, que não tem cursor no PostgreSQL, e para <code>.forUpdate()</code> e
+<code>.forShare()</code>, cujos travamentos durariam o laço inteiro.</p>
+</div>
+<h3 id="fechar-o-engine-com-um-stream-aberto">Fechar o engine com um stream aberto<a class="headerlink" href="#fechar-o-engine-com-um-stream-aberto" title="Permanent link">&para;</a></h3>
+<p>O <code>engine.close()</code> recusa trabalho novo e espera o que está rodando: instruções,
+transações e streams. Um stream é esperado enquanto o laço continua pedindo linhas. Quando
+ninguém pede nenhuma por <strong>5 segundos</strong>, ele termina ali, e o próximo pedido lança um erro
+com <code>CONNECTION_ENDED</code>. É o que acontece quando o próprio laço chama o <code>close()</code>:</p>
+<div class="language-ts highlight"><pre><span></span><code><span id="__span-9-1"><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a><span class="k">for</span><span class="w"> </span><span class="k">await</span><span class="w"> </span><span class="p">(</span><span class="kd">const</span><span class="w"> </span><span class="nx">user</span><span class="w"> </span><span class="k">of</span><span class="w"> </span><span class="nx">session</span><span class="p">.</span><span class="nx">stream</span><span class="p">(</span><span class="nx">select</span><span class="p">(</span><span class="nx">User</span><span class="p">)))</span><span class="w"> </span><span class="p">{</span>
+</span><span id="__span-9-2"><a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a><span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="nx">stopping</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+</span><span id="__span-9-3"><a id="__codelineno-9-3" name="__codelineno-9-3" href="#__codelineno-9-3"></a><span class="w">    </span><span class="k">await</span><span class="w"> </span><span class="nx">engine</span><span class="p">.</span><span class="nx">close</span><span class="p">();</span><span class="w"> </span><span class="c1">// (1)!</span>
+</span><span id="__span-9-4"><a id="__codelineno-9-4" name="__codelineno-9-4" href="#__codelineno-9-4"></a><span class="w">  </span><span class="p">}</span>
+</span><span id="__span-9-5"><a id="__codelineno-9-5" name="__codelineno-9-5" href="#__codelineno-9-5"></a><span class="p">}</span>
+</span></code></pre></div>
+<ol>
+<li>O laço espera o <code>close()</code>, e o <code>close()</code> espera o laço. Use <code>break</code> antes de fechar.</li>
+</ol>
+<p>O engine síncrono não espera: o <code>close()</code> termina os streams na hora.</p>
+<div class="admonition warning">
+<p class="admonition-title">Não faça <code>await engine.close()</code> dentro de <code>transaction()</code></p>
+<p>No PostgreSQL o <code>close()</code> espera a transação terminar, e ela espera o <code>close()</code>: os dois
+ficam parados para sempre. No MySQL e no SQLite a conexão fecha no meio do bloco, que
+falha e é desfeito.</p>
+</div>
+<div class="admonition info">
+<p class="admonition-title">Um iterador largado no meio</p>
+<p>Quem chama <code>stream(...).next()</code> na mão e larga o iterador nunca avisa que acabou. O
+stream dele termina quando o coletor de lixo do Node o recolhe, o que pode demorar, e até
+lá segura a conexão. Prefira <code>for await</code>, ou chame <code>.return()</code> no fim.</p>
+</div>
 <div class="admonition tip">
 <p class="admonition-title">Pool (PostgreSQL)</p>
 <p><code>createEngine(url, { pool: { size: 10, idleTimeoutMs: 30000 } })</code> ajusta o pool

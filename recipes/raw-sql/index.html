@@ -2604,6 +2604,12 @@ passam pela mesma coerção de tipos do <code>execute</code> — <code>Date</cod
 </span><span id="__span-3-9"><a id="__codelineno-3-9" name="__codelineno-3-9" href="#__codelineno-3-9"></a>
 </span><span id="__span-3-10"><a id="__codelineno-3-10" name="__codelineno-3-10" href="#__codelineno-3-10"></a><span class="nx">claimed</span><span class="p">[</span><span class="mf">0</span><span class="p">].</span><span class="nx">createdAt</span><span class="w"> </span><span class="ow">instanceof</span><span class="w"> </span><span class="nb">Date</span><span class="p">;</span><span class="w">  </span><span class="c1">// true</span>
 </span></code></pre></div>
+<div class="admonition info">
+<p class="admonition-title">Inteiros de 64 bits sem <code>as</code></p>
+<p>No SQLite e no MySQL um inteiro vem como <code>number</code> enquanto ele o representa com
+exatidão, e como <code>bigint</code> acima de 2^53. No PostgreSQL um <code>BIGINT</code> vem como texto,
+qualquer que seja o tamanho: é assim que o <code>postgres.js</code> o entrega.</p>
+</div>
 <h2 id="quando-nao-usar">Quando <em>não</em> usar<a class="headerlink" href="#quando-nao-usar" title="Permanent link">&para;</a></h2>
 <p><code>raw</code> é a exceção, não o padrão. Antes de alcançá-lo, confira se o builder já
 resolve:</p>

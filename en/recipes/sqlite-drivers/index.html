@@ -2601,6 +2601,15 @@ same <code>stream()</code>. Swapping drivers does not change your code.</p>
 <p>Either one serves <code>createSyncEngine</code> and <code>createEngine</code> alike — the async
 engine wraps the sync driver. SQLite has no truly async driver in Node; the
 difference is the API shape you write, not I/O.</p>
+<p>On the async engine a transaction holds the connection until it ends, and other
+callers wait in line. See
+<a href="../transactions/#who-takes-part-in-the-block">who takes part in the block</a>.</p>
+</div>
+<div class="admonition warning">
+<p class="admonition-title">On <code>better-sqlite3</code>, nothing writes during a <code>stream()</code></p>
+<p>While a <code>stream()</code> is open, it refuses every write and every transaction on the same
+connection, with <code>This database connection is busy executing a query</code>. Finish the
+<code>stream()</code> first, use <code>.all()</code>, or stay on <code>node:sqlite</code>, which takes both.</p>
 </div>
 <h2 id="driver-options">Driver options<a class="headerlink" href="#driver-options" title="Permanent link">&para;</a></h2>
 <p><code>driverOptions</code> goes straight to the chosen driver's constructor, so each one
@@ -2614,6 +2623,10 @@ takes whatever its own documentation documents:</p>
 <li>A <code>better-sqlite3</code> option. On <code>node:sqlite</code> the same idea is spelled
    <code>{ readOnly: true }</code> — different names, because it is the driver's API, not ours.</li>
 </ol>
+<p>To open a file read-only, the URL works on both drivers: <code>sqlite:///app.db?mode=ro</code>. The
+file must exist. <code>mode=rwc</code> is the default, and any other option (<code>mode=rw</code>,
+<code>cache=shared</code>) throws <code>InvalidDatabaseUrl</code> instead of being ignored. A <code>?</code> that belongs to
+the file name is written <code>%3F</code>.</p>
 <h2 id="connection-pragmas">Connection pragmas<a class="headerlink" href="#connection-pragmas" title="Permanent link">&para;</a></h2>
 <p>A SQLite pragma is <strong>per connection</strong>, not per file — so it belongs to the engine,
 not to a migration. Only one has a default that changes behavior:</p>

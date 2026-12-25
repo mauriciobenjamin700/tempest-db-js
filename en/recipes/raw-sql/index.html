@@ -2604,6 +2604,12 @@ them through the same type coercion as <code>execute</code> — <code>Date</code
 </span><span id="__span-3-9"><a id="__codelineno-3-9" name="__codelineno-3-9" href="#__codelineno-3-9"></a>
 </span><span id="__span-3-10"><a id="__codelineno-3-10" name="__codelineno-3-10" href="#__codelineno-3-10"></a><span class="nx">claimed</span><span class="p">[</span><span class="mf">0</span><span class="p">].</span><span class="nx">createdAt</span><span class="w"> </span><span class="ow">instanceof</span><span class="w"> </span><span class="nb">Date</span><span class="p">;</span><span class="w">  </span><span class="c1">// true</span>
 </span></code></pre></div>
+<div class="admonition info">
+<p class="admonition-title">64-bit integers without <code>as</code></p>
+<p>On SQLite and MySQL an integer comes as a <code>number</code> while a number holds it exactly,
+and as a <code>bigint</code> beyond 2^53. On PostgreSQL a <code>BIGINT</code> comes as text, whatever its
+size: that is how <code>postgres.js</code> delivers it.</p>
+</div>
 <h2 id="when-not-to-use-it">When <em>not</em> to use it<a class="headerlink" href="#when-not-to-use-it" title="Permanent link">&para;</a></h2>
 <p><code>raw</code> is the exception, not the default. Before reaching for it, check whether the
 builder already solves it:</p>

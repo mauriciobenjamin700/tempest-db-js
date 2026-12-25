@@ -2535,14 +2535,16 @@ booleana ou de data, igual a <code>like</code>/<code>ilike</code>.</p>
 <h2 id="quando-ilike-ainda-e-o-certo">Quando <code>ilike</code> ainda é o certo<a class="headerlink" href="#quando-ilike-ainda-e-o-certo" title="Permanent link">&para;</a></h2>
 <p><code>ilike</code> continua sendo a ferramenta correta para o que ele é: <strong>busca por
 padrão</strong>, com coringa deliberado.</p>
-<div class="language-ts highlight"><pre><span></span><code><span id="__span-6-1"><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="c1">// Busca de autocompletar — o &quot;%&quot; é seu, e é intencional</span>
-</span><span id="__span-6-2"><a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a><span class="nx">select</span><span class="p">(</span><span class="nx">Product</span><span class="p">).</span><span class="nx">where</span><span class="p">({</span><span class="w"> </span><span class="nx">name</span><span class="o">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">ilike</span><span class="o">:</span><span class="w"> </span><span class="sb">`</span><span class="si">${</span><span class="nx">escapeUserInput</span><span class="p">(</span><span class="nx">term</span><span class="p">)</span><span class="si">}</span><span class="sb">%`</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="p">});</span>
+<div class="language-ts highlight"><pre><span></span><code><span id="__span-6-1"><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="k">import</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">escapeLike</span><span class="p">,</span><span class="w"> </span><span class="nx">select</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="kr">from</span><span class="w"> </span><span class="s2">&quot;tempest-db-js&quot;</span><span class="p">;</span>
+</span><span id="__span-6-2"><a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a>
+</span><span id="__span-6-3"><a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a><span class="c1">// Busca de autocompletar — o &quot;%&quot; é seu, e é intencional</span>
+</span><span id="__span-6-4"><a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a><span class="nx">select</span><span class="p">(</span><span class="nx">Product</span><span class="p">).</span><span class="nx">where</span><span class="p">({</span><span class="w"> </span><span class="nx">name</span><span class="o">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">ilike</span><span class="o">:</span><span class="w"> </span><span class="sb">`</span><span class="si">${</span><span class="nx">escapeLike</span><span class="p">(</span><span class="nx">term</span><span class="p">)</span><span class="si">}</span><span class="sb">%`</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="p">});</span>
 </span></code></pre></div>
 <div class="admonition tip">
 <p class="admonition-title">Regra de bolso</p>
 <p>Se o valor comparado vem do usuário e você espera <strong>igualdade</strong>, use <code>ieq</code>.
-Se você mesmo está construindo um padrão, use <code>ilike</code> — e trate <code>%</code>/<code>_</code> do
-trecho vindo do usuário.</p>
+Se você mesmo está construindo um padrão, use <code>ilike</code> — e passe o trecho vindo
+do usuário por <code>escapeLike</code>.</p>
 </div>
 <h2 id="recap">Recap<a class="headerlink" href="#recap" title="Permanent link">&para;</a></h2>
 <ul>

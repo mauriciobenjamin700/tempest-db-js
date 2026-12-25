@@ -2765,8 +2765,8 @@ name, filter:</p>
 <div class="admonition note">
 <p class="admonition-title">Where it works</p>
 <p>PostgreSQL and SQLite 3.44+ (the first version with <code>ORDER BY</code> inside an aggregate). On
-SQLite the value travels through JSON, so the database refuses a <code>blob</code> column. On
-MySQL the dialect throws.</p>
+SQLite the value travels through JSON — every digit of a <code>real</code> included — so the
+database refuses a <code>blob</code> column. On MySQL the dialect throws.</p>
 </div>
 <h2 id="having-filtering-by-the-aggregate-result">HAVING — filtering by the aggregate result<a class="headerlink" href="#having-filtering-by-the-aggregate-result" title="Permanent link">&para;</a></h2>
 <p><code>where</code> filters <strong>rows</strong>, before grouping. To filter <strong>groups</strong>, by what the

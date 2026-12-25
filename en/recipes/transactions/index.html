@@ -1362,6 +1362,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Savepoints: partial rollback">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#several-savepoints-at-once" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Several savepoints at once
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -1369,6 +1386,17 @@
     <span class="md-ellipsis">
       
         Nested blocks: a single COMMIT
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#who-takes-part-in-the-block" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Who takes part in the block
       
     </span>
   </a>
@@ -2464,6 +2492,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Savepoints: partial rollback">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#several-savepoints-at-once" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Several savepoints at once
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -2471,6 +2516,17 @@
     <span class="md-ellipsis">
       
         Nested blocks: a single COMMIT
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#who-takes-part-in-the-block" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Who takes part in the block
       
     </span>
   </a>
@@ -2571,6 +2627,14 @@ hand.</p>
 <code>try/catch</code> everything in there and swallow the error, <code>transaction</code> thinks it
 succeeded and does a <strong>commit</strong>. Let the error bubble up (or re-throw it) when you
 want to abort.</p>
+<p>On <strong>PostgreSQL</strong> there is nothing to commit: after the first statement that fails
+the server refuses the rest, and answers <code>COMMIT</code> with a rollback. <code>transaction()</code>
+then throws <code>TransactionError</code>, with that first error as its <code>cause</code>. To carry on
+after a failure you expect, run the statement inside <code>beginNested</code>.</p>
+<p><strong>SQLite</strong> and <strong>MySQL</strong> end a transaction on their own too: for a deadlock, a full
+disk, an <code>INSERT OR ROLLBACK</code>. Whatever ran next would be saved by itself, so the
+block refuses every statement after that with <code>TransactionError</code>, and the failure that
+ended the transaction comes in <code>cause</code>. To try again, run the whole block.</p>
 </div>
 <h2 id="savepoints-partial-rollback">Savepoints: partial rollback<a class="headerlink" href="#savepoints-partial-rollback" title="Permanent link">&para;</a></h2>
 <p><code>beginNested</code> creates a <strong>savepoint</strong> — a sub-transaction that can roll back on its own
@@ -2592,58 +2656,168 @@ without it":</p>
 </span><span id="__span-1-14"><a id="__codelineno-1-14" name="__codelineno-1-14" href="#__codelineno-1-14"></a><span class="w">  </span><span class="c1">// COMMIT: order created + confirmed; coupon discarded</span>
 </span><span id="__span-1-15"><a id="__codelineno-1-15" name="__codelineno-1-15" href="#__codelineno-1-15"></a><span class="p">});</span>
 </span></code></pre></div>
+<h3 id="several-savepoints-at-once">Several savepoints at once<a class="headerlink" href="#several-savepoints-at-once" title="Permanent link">&para;</a></h3>
+<div class="language-ts highlight"><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="k">await</span><span class="w"> </span><span class="nx">engine</span><span class="p">.</span><span class="nx">transaction</span><span class="p">(</span><span class="k">async</span><span class="w"> </span><span class="p">(</span><span class="nx">tx</span><span class="p">)</span><span class="w"> </span><span class="p">=&gt;</span><span class="w"> </span><span class="p">{</span>
+</span><span id="__span-2-2"><a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="w">  </span><span class="kd">const</span><span class="w"> </span><span class="nx">saves</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">lines</span><span class="p">.</span><span class="nx">map</span><span class="p">((</span><span class="nx">line</span><span class="p">)</span><span class="w"> </span><span class="p">=&gt;</span>
+</span><span id="__span-2-3"><a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="w">    </span><span class="nx">tx</span><span class="p">.</span><span class="nx">beginNested</span><span class="p">((</span><span class="nx">sp</span><span class="p">)</span><span class="w"> </span><span class="p">=&gt;</span><span class="w"> </span><span class="nx">sp</span><span class="p">.</span><span class="nx">execute</span><span class="p">(</span><span class="nx">insert</span><span class="p">(</span><span class="nx">Item</span><span class="p">).</span><span class="nx">values</span><span class="p">(</span><span class="nx">line</span><span class="p">)).</span><span class="nx">one</span><span class="p">()),</span>
+</span><span id="__span-2-4"><a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a><span class="w">  </span><span class="p">);</span>
+</span><span id="__span-2-5"><a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a><span class="w">  </span><span class="kd">const</span><span class="w"> </span><span class="nx">outcomes</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">await</span><span class="w"> </span><span class="nb">Promise</span><span class="p">.</span><span class="nx">allSettled</span><span class="p">(</span><span class="nx">saves</span><span class="p">);</span><span class="w"> </span><span class="c1">// (1)!</span>
+</span><span id="__span-2-6"><a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a><span class="w">  </span><span class="k">await</span><span class="w"> </span><span class="nx">report</span><span class="p">(</span><span class="nx">tx</span><span class="p">,</span><span class="w"> </span><span class="nx">outcomes</span><span class="p">);</span>
+</span><span id="__span-2-7"><a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a><span class="p">});</span>
+</span></code></pre></div>
+<ol>
+<li><code>allSettled</code>, not <code>all</code>: with <code>all</code>, the first failure moves on while the other lines
+   are still running.</li>
+</ol>
+<p>The savepoints of a connection are a <strong>stack</strong>: undoing one undoes everything that ran
+after it was opened, whoever ran it. So they run <strong>one after another</strong>, in the order they
+were asked for, and only the one that failed is undone. For the same reason, while a
+savepoint is open:</p>
+<table>
+<thead>
+<tr>
+<th>Statement</th>
+<th>What happens</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>from the body of the savepoint, through any session of the transaction</td>
+<td>runs right away</td>
+</tr>
+<tr>
+<td>asked on <code>sp</code>, wherever it comes from</td>
+<td>runs right away</td>
+</tr>
+<tr>
+<td>from the rest of the transaction</td>
+<td>waits for the savepoint to end</td>
+</tr>
+</tbody>
+</table>
+<div class="admonition danger">
+<p class="admonition-title">A savepoint cannot wait for work from outside of it</p>
+<p>A statement started <strong>outside</strong> of the savepoint is in line, waiting for it to end. If
+the body of the savepoint <code>await</code>s it, each one waits for the other forever. It shows
+up with a query batcher (such as DataLoader) shared by the code inside and the code
+outside: the batched query belongs to whoever started it. Create the batcher inside
+the savepoint, or await the query before opening it.</p>
+</div>
+<div class="admonition warning">
+<p class="admonition-title">Await every <code>beginNested</code></p>
+<p>If the transaction, or the savepoint around, ends with a savepoint still running, it
+is undone and throws <code>TransactionError</code>: half of it cannot be saved. <code>sp</code> stops
+working when the savepoint ends, like <code>tx</code>.</p>
+<p>When a savepoint <strong>cannot</strong> be undone (the connection dropped, for example), the whole
+transaction is not saved either: the commit throws <code>TransactionError</code>, with the reason
+in <code>cause</code>.</p>
+</div>
 <div class="admonition info">
 <p class="admonition-title">Sync has transactions too</p>
 <p>On synchronous SQLite (<code>createSyncEngine</code>), <code>engine.transaction((tx) =&gt; { ... })</code>
 works the same way — without <code>await</code>. Great for seeds and scripts.</p>
-<div class="language-ts highlight"><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="nx">sync</span><span class="p">.</span><span class="nx">transaction</span><span class="p">((</span><span class="nx">tx</span><span class="p">)</span><span class="w"> </span><span class="p">=&gt;</span><span class="w"> </span><span class="p">{</span>
-</span><span id="__span-2-2"><a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="w">  </span><span class="nx">tx</span><span class="p">.</span><span class="nx">execute</span><span class="p">(</span><span class="nx">insert</span><span class="p">(</span><span class="nx">User</span><span class="p">).</span><span class="nx">values</span><span class="p">({</span><span class="w"> </span><span class="nx">name</span><span class="o">:</span><span class="w"> </span><span class="s2">&quot;seed&quot;</span><span class="p">,</span><span class="w"> </span><span class="nx">age</span><span class="o">:</span><span class="w"> </span><span class="kt">1</span><span class="p">,</span><span class="w"> </span><span class="nx">nickname</span><span class="o">:</span><span class="w"> </span><span class="kt">null</span><span class="w"> </span><span class="p">}));</span>
-</span><span id="__span-2-3"><a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="p">});</span>
+<div class="language-ts highlight"><pre><span></span><code><span id="__span-3-1"><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="nx">sync</span><span class="p">.</span><span class="nx">transaction</span><span class="p">((</span><span class="nx">tx</span><span class="p">)</span><span class="w"> </span><span class="p">=&gt;</span><span class="w"> </span><span class="p">{</span>
+</span><span id="__span-3-2"><a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="w">  </span><span class="nx">tx</span><span class="p">.</span><span class="nx">execute</span><span class="p">(</span><span class="nx">insert</span><span class="p">(</span><span class="nx">User</span><span class="p">).</span><span class="nx">values</span><span class="p">({</span><span class="w"> </span><span class="nx">name</span><span class="o">:</span><span class="w"> </span><span class="s2">&quot;seed&quot;</span><span class="p">,</span><span class="w"> </span><span class="nx">age</span><span class="o">:</span><span class="w"> </span><span class="kt">1</span><span class="p">,</span><span class="w"> </span><span class="nx">nickname</span><span class="o">:</span><span class="w"> </span><span class="kt">null</span><span class="w"> </span><span class="p">}));</span>
+</span><span id="__span-3-3"><a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="p">});</span>
 </span></code></pre></div>
+<p>Giving it an <code>async</code> function throws <code>TransactionError</code> and undoes the block: the
+commit would happen at the first <code>await</code>, with half of the work still to do.</p>
 </div>
 <h2 id="nested-blocks-a-single-commit">Nested blocks: a single COMMIT<a class="headerlink" href="#nested-blocks-a-single-commit" title="Permanent link">&para;</a></h2>
 <p><code>transaction()</code> is <strong>re-entrant</strong>. A block opened inside another one, on the same
 session, joins the outer one: one <code>BEGIN</code>, one <code>COMMIT</code>, and an inner failure takes the
 whole thing down.</p>
-<div class="language-ts highlight"><pre><span></span><code><span id="__span-3-1"><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="kd">const</span><span class="w"> </span><span class="nx">session</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">engine</span><span class="p">.</span><span class="nx">session</span><span class="p">();</span>
-</span><span id="__span-3-2"><a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="kd">const</span><span class="w"> </span><span class="nx">orders</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="ow">new</span><span class="w"> </span><span class="nx">BaseRepository</span><span class="p">(</span><span class="nx">Order</span><span class="p">,</span><span class="w"> </span><span class="nx">session</span><span class="p">);</span>
-</span><span id="__span-3-3"><a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="kd">const</span><span class="w"> </span><span class="nx">items</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="ow">new</span><span class="w"> </span><span class="nx">BaseRepository</span><span class="p">(</span><span class="nx">Item</span><span class="p">,</span><span class="w"> </span><span class="nx">session</span><span class="p">);</span>
-</span><span id="__span-3-4"><a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a>
-</span><span id="__span-3-5"><a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a><span class="k">await</span><span class="w"> </span><span class="nx">session</span><span class="p">.</span><span class="nx">transaction</span><span class="p">(</span><span class="k">async</span><span class="w"> </span><span class="p">()</span><span class="w"> </span><span class="p">=&gt;</span><span class="w"> </span><span class="p">{</span>
-</span><span id="__span-3-6"><a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a><span class="w">  </span><span class="k">await</span><span class="w"> </span><span class="nx">orders</span><span class="p">.</span><span class="nx">create</span><span class="p">({</span><span class="w"> </span><span class="nx">id</span><span class="o">:</span><span class="w"> </span><span class="kt">1</span><span class="p">,</span><span class="w"> </span><span class="nx">total</span><span class="o">:</span><span class="w"> </span><span class="kt">10</span><span class="w"> </span><span class="p">});</span><span class="w">   </span><span class="c1">// no COMMIT here</span>
-</span><span id="__span-3-7"><a id="__codelineno-3-7" name="__codelineno-3-7" href="#__codelineno-3-7"></a><span class="w">  </span><span class="k">await</span><span class="w"> </span><span class="nx">items</span><span class="p">.</span><span class="nx">createMany</span><span class="p">(</span><span class="nx">lines</span><span class="p">);</span><span class="w">               </span><span class="c1">// nor here</span>
-</span><span id="__span-3-8"><a id="__codelineno-3-8" name="__codelineno-3-8" href="#__codelineno-3-8"></a><span class="p">});</span><span class="w">                                            </span><span class="c1">// one COMMIT at the end</span>
+<div class="language-ts highlight"><pre><span></span><code><span id="__span-4-1"><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="kd">const</span><span class="w"> </span><span class="nx">session</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">engine</span><span class="p">.</span><span class="nx">session</span><span class="p">();</span>
+</span><span id="__span-4-2"><a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a><span class="kd">const</span><span class="w"> </span><span class="nx">orders</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="ow">new</span><span class="w"> </span><span class="nx">BaseRepository</span><span class="p">(</span><span class="nx">Order</span><span class="p">,</span><span class="w"> </span><span class="nx">session</span><span class="p">);</span>
+</span><span id="__span-4-3"><a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a><span class="kd">const</span><span class="w"> </span><span class="nx">items</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="ow">new</span><span class="w"> </span><span class="nx">BaseRepository</span><span class="p">(</span><span class="nx">Item</span><span class="p">,</span><span class="w"> </span><span class="nx">session</span><span class="p">);</span>
+</span><span id="__span-4-4"><a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a>
+</span><span id="__span-4-5"><a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a><span class="k">await</span><span class="w"> </span><span class="nx">session</span><span class="p">.</span><span class="nx">transaction</span><span class="p">(</span><span class="k">async</span><span class="w"> </span><span class="p">()</span><span class="w"> </span><span class="p">=&gt;</span><span class="w"> </span><span class="p">{</span>
+</span><span id="__span-4-6"><a id="__codelineno-4-6" name="__codelineno-4-6" href="#__codelineno-4-6"></a><span class="w">  </span><span class="k">await</span><span class="w"> </span><span class="nx">orders</span><span class="p">.</span><span class="nx">create</span><span class="p">({</span><span class="w"> </span><span class="nx">id</span><span class="o">:</span><span class="w"> </span><span class="kt">1</span><span class="p">,</span><span class="w"> </span><span class="nx">total</span><span class="o">:</span><span class="w"> </span><span class="kt">10</span><span class="w"> </span><span class="p">});</span><span class="w">   </span><span class="c1">// no COMMIT here</span>
+</span><span id="__span-4-7"><a id="__codelineno-4-7" name="__codelineno-4-7" href="#__codelineno-4-7"></a><span class="w">  </span><span class="k">await</span><span class="w"> </span><span class="nx">items</span><span class="p">.</span><span class="nx">createMany</span><span class="p">(</span><span class="nx">lines</span><span class="p">);</span><span class="w">               </span><span class="c1">// nor here</span>
+</span><span id="__span-4-8"><a id="__codelineno-4-8" name="__codelineno-4-8" href="#__codelineno-4-8"></a><span class="p">});</span><span class="w">                                            </span><span class="c1">// one COMMIT at the end</span>
 </span></code></pre></div>
 <p>That is what makes a service orchestrating several repositories work: they all hold the
 <strong>same session</strong>, so they all see the same open block. Without re-entrancy, the second
 <code>transaction()</code> would issue a <code>BEGIN</code> inside another one.</p>
-<div class="language-ts highlight"><pre><span></span><code><span id="__span-4-1"><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="nx">session</span><span class="p">.</span><span class="nx">transactionDepth</span><span class="p">;</span><span class="w">   </span><span class="c1">// 0 outside, 1 in the block, 2 when nested</span>
-</span><span id="__span-4-2"><a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a><span class="nx">session</span><span class="p">.</span><span class="nx">inTransaction</span><span class="p">;</span><span class="w">      </span><span class="c1">// boolean</span>
+<div class="language-ts highlight"><pre><span></span><code><span id="__span-5-1"><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="nx">session</span><span class="p">.</span><span class="nx">transactionDepth</span><span class="p">;</span><span class="w">   </span><span class="c1">// 0 outside, 1 in the block, 2 when nested</span>
+</span><span id="__span-5-2"><a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a><span class="nx">session</span><span class="p">.</span><span class="nx">inTransaction</span><span class="p">;</span><span class="w">      </span><span class="c1">// boolean</span>
 </span></code></pre></div>
 <div class="admonition danger">
 <p class="admonition-title">Nested is not recoverable — a savepoint is</p>
 <p>A failure in a nested block <strong>takes the whole block down</strong>, including the outer
 work. To recover from an inner failure without discarding the rest, use
 <code>beginNested</code>, which is a real <code>SAVEPOINT</code>:</p>
-<div class="language-ts highlight"><pre><span></span><code><span id="__span-5-1"><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="k">await</span><span class="w"> </span><span class="nx">session</span><span class="p">.</span><span class="nx">transaction</span><span class="p">(</span><span class="k">async</span><span class="w"> </span><span class="p">(</span><span class="nx">tx</span><span class="p">)</span><span class="w"> </span><span class="p">=&gt;</span><span class="w"> </span><span class="p">{</span>
-</span><span id="__span-5-2"><a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a><span class="w">  </span><span class="k">await</span><span class="w"> </span><span class="nx">orders</span><span class="p">.</span><span class="nx">create</span><span class="p">(</span><span class="nx">order</span><span class="p">);</span><span class="w">                       </span><span class="c1">// survives</span>
-</span><span id="__span-5-3"><a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a><span class="w">  </span><span class="k">await</span><span class="w"> </span><span class="nx">tx</span><span class="p">.</span><span class="nx">beginNested</span><span class="p">(</span><span class="k">async</span><span class="w"> </span><span class="p">(</span><span class="nx">sp</span><span class="p">)</span><span class="w"> </span><span class="p">=&gt;</span><span class="w"> </span><span class="p">{</span>
-</span><span id="__span-5-4"><a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a><span class="w">    </span><span class="k">await</span><span class="w"> </span><span class="nx">risky</span><span class="p">(</span><span class="nx">sp</span><span class="p">);</span><span class="w">                                </span><span class="c1">// only this rolls back</span>
-</span><span id="__span-5-5"><a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a><span class="w">  </span><span class="p">}).</span><span class="k">catch</span><span class="p">(</span><span class="nx">logAndContinue</span><span class="p">);</span>
-</span><span id="__span-5-6"><a id="__codelineno-5-6" name="__codelineno-5-6" href="#__codelineno-5-6"></a><span class="w">  </span><span class="k">await</span><span class="w"> </span><span class="nx">audit</span><span class="p">.</span><span class="nx">create</span><span class="p">(</span><span class="nx">entry</span><span class="p">);</span><span class="w">                        </span><span class="c1">// keeps running</span>
-</span><span id="__span-5-7"><a id="__codelineno-5-7" name="__codelineno-5-7" href="#__codelineno-5-7"></a><span class="p">});</span>
+<div class="language-ts highlight"><pre><span></span><code><span id="__span-6-1"><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="k">await</span><span class="w"> </span><span class="nx">session</span><span class="p">.</span><span class="nx">transaction</span><span class="p">(</span><span class="k">async</span><span class="w"> </span><span class="p">(</span><span class="nx">tx</span><span class="p">)</span><span class="w"> </span><span class="p">=&gt;</span><span class="w"> </span><span class="p">{</span>
+</span><span id="__span-6-2"><a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a><span class="w">  </span><span class="k">await</span><span class="w"> </span><span class="nx">orders</span><span class="p">.</span><span class="nx">create</span><span class="p">(</span><span class="nx">order</span><span class="p">);</span><span class="w">                       </span><span class="c1">// survives</span>
+</span><span id="__span-6-3"><a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a><span class="w">  </span><span class="k">await</span><span class="w"> </span><span class="nx">tx</span><span class="p">.</span><span class="nx">beginNested</span><span class="p">(</span><span class="k">async</span><span class="w"> </span><span class="p">(</span><span class="nx">sp</span><span class="p">)</span><span class="w"> </span><span class="p">=&gt;</span><span class="w"> </span><span class="p">{</span>
+</span><span id="__span-6-4"><a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a><span class="w">    </span><span class="k">await</span><span class="w"> </span><span class="nx">risky</span><span class="p">(</span><span class="nx">sp</span><span class="p">);</span><span class="w">                                </span><span class="c1">// only this rolls back</span>
+</span><span id="__span-6-5"><a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a><span class="w">  </span><span class="p">}).</span><span class="k">catch</span><span class="p">(</span><span class="nx">logAndContinue</span><span class="p">);</span>
+</span><span id="__span-6-6"><a id="__codelineno-6-6" name="__codelineno-6-6" href="#__codelineno-6-6"></a><span class="w">  </span><span class="k">await</span><span class="w"> </span><span class="nx">audit</span><span class="p">.</span><span class="nx">create</span><span class="p">(</span><span class="nx">entry</span><span class="p">);</span><span class="w">                        </span><span class="c1">// keeps running</span>
+</span><span id="__span-6-7"><a id="__codelineno-6-7" name="__codelineno-6-7" href="#__codelineno-6-7"></a><span class="p">});</span>
 </span></code></pre></div>
-<p><code>beginNested</code> needs an open block — PostgreSQL rejects a savepoint outside a
-transaction.</p>
+<p><code>beginNested</code> needs an open block: outside of a transaction it throws
+<code>TransactionError</code>, on every database.</p>
+</div>
+<h2 id="who-takes-part-in-the-block">Who takes part in the block<a class="headerlink" href="#who-takes-part-in-the-block" title="Permanent link">&para;</a></h2>
+<p>The block belongs to <strong>the code it calls</strong>, not to the <code>session</code> object. Everything <code>fn</code>
+runs, however deep, uses the block's connection when it goes through the session the
+block was opened on: a repository, an outbox, the audit log, a signal handler.</p>
+<p>Two requests can share one session at the same time. Each opens its own block, and the
+rollback of one does not touch the work of the other.</p>
+<table>
+<thead>
+<tr>
+<th>Inside the block you use</th>
+<th>What happens</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>tx</code>, the session you received</td>
+<td>runs in the block</td>
+</tr>
+<tr>
+<td>the session the block was opened on</td>
+<td>runs in the block</td>
+</tr>
+<tr>
+<td>another session, on PostgreSQL or MySQL</td>
+<td>runs <strong>outside</strong>, on another pooled connection</td>
+</tr>
+<tr>
+<td>another session, on SQLite</td>
+<td>runs in the block: there is a single connection</td>
+</tr>
+</tbody>
+</table>
+<div class="admonition warning">
+<p class="admonition-title"><code>tx</code> only works inside the block</p>
+<p>Keeping <code>tx</code> and using it after the end throws <code>TransactionError</code>. The usual case is
+a <code>Promise.all</code> where one part fails: the block rolls back right away, and the part
+still running gets the error on its next statement instead of writing outside of the
+transaction. Await everything the block starts.</p>
+</div>
+<div class="admonition info">
+<p class="admonition-title">On async SQLite, one block at a time</p>
+<p>There is a single connection, so the block holds it until it ends, and whoever is
+outside waits in line, in order of arrival. Nobody waits inside the block. The one
+thing you cannot do there is open a second, <strong>independent</strong> transaction
+(<code>engine.transaction</code> inside <code>engine.transaction</code>): it would wait for itself, so it
+throws <code>TransactionError</code>. Use <code>tx.transaction</code> to join, or <code>tx.beginNested</code> for a
+savepoint.</p>
+<p>For the same reason, do not make the block wait for work another request does on the
+same engine: that request is in line, waiting for the block. The same goes for a
+savepoint and the rest of its transaction, on
+<a href="#several-savepoints-at-once">every database</a>.</p>
 </div>
 <h2 id="isolation-level">Isolation level<a class="headerlink" href="#isolation-level" title="Permanent link">&para;</a></h2>
 <p>The level is requested on the block, not on the engine:</p>
-<div class="language-ts highlight"><pre><span></span><code><span id="__span-6-1"><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="k">await</span><span class="w"> </span><span class="nx">session</span><span class="p">.</span><span class="nx">transaction</span><span class="p">(</span>
-</span><span id="__span-6-2"><a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a><span class="w">  </span><span class="k">async</span><span class="w"> </span><span class="p">(</span><span class="nx">tx</span><span class="p">)</span><span class="w"> </span><span class="p">=&gt;</span><span class="w"> </span><span class="p">{</span>
-</span><span id="__span-6-3"><a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a><span class="w">    </span><span class="k">await</span><span class="w"> </span><span class="nx">claimBatch</span><span class="p">(</span><span class="nx">tx</span><span class="p">);</span>
-</span><span id="__span-6-4"><a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a><span class="w">  </span><span class="p">},</span>
-</span><span id="__span-6-5"><a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a><span class="w">  </span><span class="p">{</span><span class="w"> </span><span class="nx">isolation</span><span class="o">:</span><span class="w"> </span><span class="s2">&quot;serializable&quot;</span><span class="w"> </span><span class="p">},</span>
-</span><span id="__span-6-6"><a id="__codelineno-6-6" name="__codelineno-6-6" href="#__codelineno-6-6"></a><span class="p">);</span>
+<div class="language-ts highlight"><pre><span></span><code><span id="__span-7-1"><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="k">await</span><span class="w"> </span><span class="nx">session</span><span class="p">.</span><span class="nx">transaction</span><span class="p">(</span>
+</span><span id="__span-7-2"><a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a><span class="w">  </span><span class="k">async</span><span class="w"> </span><span class="p">(</span><span class="nx">tx</span><span class="p">)</span><span class="w"> </span><span class="p">=&gt;</span><span class="w"> </span><span class="p">{</span>
+</span><span id="__span-7-3"><a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a><span class="w">    </span><span class="k">await</span><span class="w"> </span><span class="nx">claimBatch</span><span class="p">(</span><span class="nx">tx</span><span class="p">);</span>
+</span><span id="__span-7-4"><a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a><span class="w">  </span><span class="p">},</span>
+</span><span id="__span-7-5"><a id="__codelineno-7-5" name="__codelineno-7-5" href="#__codelineno-7-5"></a><span class="w">  </span><span class="p">{</span><span class="w"> </span><span class="nx">isolation</span><span class="o">:</span><span class="w"> </span><span class="s2">&quot;serializable&quot;</span><span class="w"> </span><span class="p">},</span>
+</span><span id="__span-7-6"><a id="__codelineno-7-6" name="__codelineno-7-6" href="#__codelineno-7-6"></a><span class="p">);</span>
 </span></code></pre></div>
 <table>
 <thead>
@@ -2686,7 +2860,7 @@ is no syntax to ask for another and no weaker level to fall back to. Asking for 
 <strong>throws</strong>, because a caller who wrote <code>repeatable read</code> was reasoning about a
 guarantee.</p>
 <h3 id="read-only-blocks">Read-only blocks<a class="headerlink" href="#read-only-blocks" title="Permanent link">&para;</a></h3>
-<div class="language-ts highlight"><pre><span></span><code><span id="__span-7-1"><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="k">await</span><span class="w"> </span><span class="nx">session</span><span class="p">.</span><span class="nx">transaction</span><span class="p">(</span><span class="k">async</span><span class="w"> </span><span class="p">(</span><span class="nx">tx</span><span class="p">)</span><span class="w"> </span><span class="p">=&gt;</span><span class="w"> </span><span class="nx">report</span><span class="p">(</span><span class="nx">tx</span><span class="p">),</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">readOnly</span><span class="o">:</span><span class="w"> </span><span class="kt">true</span><span class="w"> </span><span class="p">});</span>
+<div class="language-ts highlight"><pre><span></span><code><span id="__span-8-1"><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a><span class="k">await</span><span class="w"> </span><span class="nx">session</span><span class="p">.</span><span class="nx">transaction</span><span class="p">(</span><span class="k">async</span><span class="w"> </span><span class="p">(</span><span class="nx">tx</span><span class="p">)</span><span class="w"> </span><span class="p">=&gt;</span><span class="w"> </span><span class="nx">report</span><span class="p">(</span><span class="nx">tx</span><span class="p">),</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">readOnly</span><span class="o">:</span><span class="w"> </span><span class="kt">true</span><span class="w"> </span><span class="p">});</span>
 </span></code></pre></div>
 <p><code>BEGIN ... READ ONLY</code> on PostgreSQL, <code>START TRANSACTION READ ONLY</code> on MySQL: the
 <strong>database</strong> refuses the write, not the application. SQLite throws — <code>PRAGMA query_only</code>
@@ -2708,6 +2882,9 @@ without a retry, <code>serializable</code> only trades wrong data for an error.<
 <li><code>engine.transaction(fn)</code> → <code>COMMIT</code> on success, <code>ROLLBACK</code> if <code>fn</code> throws.</li>
 <li>Let the error <strong>propagate</strong> to abort — swallowing the error causes an unwanted commit.</li>
 <li><code>tx.beginNested(fn)</code> → savepoint; rolls back only the sub-transaction.</li>
+<li>Savepoints asked for together run one after another; the rest of the transaction waits.</li>
+<li>Repositories on the outer session take part in the block; another request does not.</li>
+<li>Once the block ended, <code>tx</code> stops working.</li>
 <li>Works for async (<code>createEngine</code>) and sync (<code>createSyncEngine</code>).</li>
 </ul>
 

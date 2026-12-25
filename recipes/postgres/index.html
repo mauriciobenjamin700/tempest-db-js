@@ -2609,10 +2609,18 @@ streaming e o guard de mutação funcionam igual. Veja <a href="../../tutorial/e
 <h2 id="5-migracoes-no-postgres">5. Migrações no Postgres<a class="headerlink" href="#5-migracoes-no-postgres" title="Permanent link">&para;</a></h2>
 <p>A mesma migração roda nos dois bancos, com DDL idiomática por dialeto — basta dizer o
 dialeto ao runner:</p>
-<div class="language-ts highlight"><pre><span></span><code><span id="__span-4-1"><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="kd">const</span><span class="w"> </span><span class="nx">runner</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="ow">new</span><span class="w"> </span><span class="nx">MigrationRunner</span><span class="p">(</span><span class="nx">driver</span><span class="p">,</span><span class="w"> </span><span class="s2">&quot;postgresql&quot;</span><span class="p">);</span><span class="w"> </span><span class="c1">// em vez de &quot;sqlite&quot;</span>
+<div class="language-ts highlight"><pre><span></span><code><span id="__span-4-1"><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="k">import</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">AsyncMigrationRunner</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="kr">from</span><span class="w"> </span><span class="s2">&quot;tempest-db-js/migrations&quot;</span><span class="p">;</span>
+</span><span id="__span-4-2"><a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a>
+</span><span id="__span-4-3"><a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a><span class="kd">const</span><span class="w"> </span><span class="nx">runner</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="ow">new</span><span class="w"> </span><span class="nx">AsyncMigrationRunner</span><span class="p">(</span><span class="nx">driver</span><span class="p">,</span><span class="w"> </span><span class="s2">&quot;postgresql&quot;</span><span class="p">);</span><span class="w"> </span><span class="c1">// (1)!</span>
+</span><span id="__span-4-4"><a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a><span class="k">await</span><span class="w"> </span><span class="nx">runner</span><span class="p">.</span><span class="nx">upgrade</span><span class="p">(</span><span class="nx">migrations</span><span class="p">,</span><span class="w"> </span><span class="ow">new</span><span class="w"> </span><span class="nb">Date</span><span class="p">().</span><span class="nx">toISOString</span><span class="p">());</span>
 </span></code></pre></div>
+<ol>
+<li>O <code>MigrationRunner</code> é o síncrono, para o SQLite.</li>
+</ol>
 <p>No PostgreSQL, <code>column.enum(...)</code> vira um <strong><code>CREATE TYPE ... AS ENUM</code></strong> nomeado, e
-<code>alter_column</code> é um <code>ALTER</code> direto (sem o table-rebuild que o SQLite exige). Veja o
+<code>alter_column</code> é um <code>ALTER</code> direto (sem o table-rebuild que o SQLite exige). Acrescentar,
+tirar ou reordenar os valores do enum também é uma migração; tirar um valor que alguma
+linha ainda usa falha, e nada muda. Veja o
 <a href="../../examples/migrations-workflow/">Fluxo de migrações</a>.</p>
 <div class="admonition warning">
 <p class="admonition-title">PostgreSQL ainda não roda no CI do projeto</p>

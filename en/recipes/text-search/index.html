@@ -2492,7 +2492,16 @@
 <p class="admonition-title">The <code>ESCAPE '\'</code> is not decoration</p>
 <p>PostgreSQL already treats <code>\</code> as the escape character by default; <strong>SQLite has none
 at all</strong> until one is declared. Without the <code>ESCAPE</code> clause the escaping done on our
-side would mean nothing there — which is why it is always emitted.</p>
+side would mean nothing there — which is why every <code>LIKE</code> compiled for SQLite carries
+it, the <code>like</code> and <code>ilike</code> operators included. <code>escapeLike</code> works the same on both.</p>
+<p>The other side of that: a <code>\</code> in a pattern of yours is an escape, on every dialect. To
+match a literal backslash, pass the text through <code>escapeLike</code>, or write <code>\\</code>.</p>
+</div>
+<div class="admonition note">
+<p class="admonition-title"><code>like</code> ignores case on SQLite</p>
+<p><code>LIKE</code> is case-sensitive on PostgreSQL and case-insensitive on SQLite, for ASCII
+letters only (<code>a</code> matches <code>A</code>, <code>á</code> does not match <code>Á</code>). The library does not change
+that. When case has to matter on both, compare with <code>eq</code>.</p>
 </div>
 <h2 id="layer-2-fulltext-stemming-and-ranking-on-postgresql">Layer 2: <code>fullText</code> — stemming and ranking on PostgreSQL<a class="headerlink" href="#layer-2-fulltext-stemming-and-ranking-on-postgresql" title="Permanent link">&para;</a></h2>
 <div class="language-ts highlight"><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="kd">const</span><span class="w"> </span><span class="nx">term</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">&quot;buy&quot;</span><span class="p">;</span>

@@ -2669,24 +2669,37 @@ between migrations.</p>
 constraint changes:</p>
 <div class="language-ts highlight"><pre><span></span><code><span id="__span-6-1"><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="k">import</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">diffSchema</span><span class="p">,</span><span class="w"> </span><span class="nx">reflectSchema</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="kr">from</span><span class="w"> </span><span class="s2">&quot;tempest-db-js/migrations&quot;</span><span class="p">;</span>
 </span><span id="__span-6-2"><a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a>
-</span><span id="__span-6-3"><a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a><span class="kd">const</span><span class="w"> </span><span class="nx">ops</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">diffSchema</span><span class="p">(</span><span class="nx">reflectSchema</span><span class="p">([</span><span class="nx">MembershipV1</span><span class="p">]),</span><span class="w"> </span><span class="nx">reflectSchema</span><span class="p">([</span><span class="nx">MembershipV2</span><span class="p">]));</span>
-</span><span id="__span-6-4"><a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a><span class="c1">// → [{ kind: &quot;add_constraint&quot;, ... }] or [{ kind: &quot;drop_constraint&quot;, ... }]</span>
+</span><span id="__span-6-3"><a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a><span class="kd">const</span><span class="w"> </span><span class="nx">ops</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">diffSchema</span><span class="p">(</span><span class="nx">reflectSchema</span><span class="p">([</span><span class="nx">MembershipV1</span><span class="p">]),</span><span class="w"> </span><span class="nx">reflectSchema</span><span class="p">([</span><span class="nx">MembershipV2</span><span class="p">]),</span><span class="w"> </span><span class="p">{</span>
+</span><span id="__span-6-4"><a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a><span class="w">  </span><span class="nx">dialect</span><span class="o">:</span><span class="w"> </span><span class="s2">&quot;postgresql&quot;</span><span class="p">,</span>
+</span><span id="__span-6-5"><a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a><span class="p">});</span>
+</span><span id="__span-6-6"><a id="__codelineno-6-6" name="__codelineno-6-6" href="#__codelineno-6-6"></a><span class="c1">// → [{ kind: &quot;add_constraint&quot;, ... }] or [{ kind: &quot;drop_constraint&quot;, ... }]</span>
 </span></code></pre></div>
 <ul>
 <li><strong>PostgreSQL / MySQL:</strong> become <code>ALTER TABLE ... ADD CONSTRAINT</code> / <code>DROP CONSTRAINT</code>
   (on MySQL, <code>DROP INDEX</code> / <code>DROP FOREIGN KEY</code>).</li>
 <li><strong>SQLite:</strong> can't <code>ALTER</code> a constraint — the differ routes it through a table <em>rebuild</em>
-  (<code>recreate_table</code>), the same path SQLite uses for any change that isn't an <code>ADD COLUMN</code>.</li>
+  (<code>recreate_table</code>), the same path SQLite uses for any change that isn't adding or
+  dropping a plain column.</li>
 </ul>
+<p>Changing the action of a foreign key (<code>cascade</code> to <code>set null</code>) or putting <code>.unique()</code> on a
+column that already exists is a constraint change too: the old one goes and the new one
+comes, and the rest of the column is not touched.</p>
+<div class="admonition info">
+<p class="admonition-title">The same key said twice is one</p>
+<p><code>.primaryKey().unique()</code>, or <code>.unique()</code> on a column <code>tableArgs</code> lists as well, create
+one constraint. That is what <code>CREATE TABLE</code> does, and migrations count the same way.</p>
+</div>
 <h2 id="drift">Drift<a class="headerlink" href="#drift" title="Permanent link">&para;</a></h2>
 <p><code>checkDrift</code> compares the model against the live database and sees FK/UNIQUE in a
 <strong>normalized</strong> way — no matter whether you declared them per column or via <code>tableArgs</code>, it
-compares by columns/target table:</p>
+compares by columns, target table and actions. What is left over in the database shows up
+too:</p>
 <div class="language-ts highlight"><pre><span></span><code><span id="__span-7-1"><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="k">import</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">checkDrift</span><span class="p">,</span><span class="w"> </span><span class="nx">NodeSqliteDriver</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="kr">from</span><span class="w"> </span><span class="s2">&quot;tempest-db-js&quot;</span><span class="p">;</span>
 </span><span id="__span-7-2"><a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a>
 </span><span id="__span-7-3"><a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a><span class="kd">const</span><span class="w"> </span><span class="nx">issues</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">checkDrift</span><span class="p">(</span><span class="nx">driver</span><span class="p">,</span><span class="w"> </span><span class="p">[</span><span class="nx">User</span><span class="p">,</span><span class="w"> </span><span class="nx">Post</span><span class="p">,</span><span class="w"> </span><span class="nx">Membership</span><span class="p">]);</span>
 </span><span id="__span-7-4"><a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a><span class="c1">// [] = no drift; otherwise messages like:</span>
-</span><span id="__span-7-5"><a id="__codelineno-7-5" name="__codelineno-7-5" href="#__codelineno-7-5"></a><span class="c1">// &#39;foreign key &quot;posts: authorId=&gt;users(id)&quot; is missing from the database&#39;</span>
+</span><span id="__span-7-5"><a id="__codelineno-7-5" name="__codelineno-7-5" href="#__codelineno-7-5"></a><span class="c1">// &#39;foreign key &quot;posts: authorId=&gt;users(id) on delete cascade&quot; is missing from the database&#39;</span>
+</span><span id="__span-7-6"><a id="__codelineno-7-6" name="__codelineno-7-6" href="#__codelineno-7-6"></a><span class="c1">// &#39;unique constraint &quot;users: (email)&quot; exists in the database but not in the model&#39;</span>
 </span></code></pre></div>
 <h2 id="check-and-indexes"><code>CHECK</code> and indexes<a class="headerlink" href="#check-and-indexes" title="Permanent link">&para;</a></h2>
 <p><code>tableArgs</code> knows four things: <code>unique</code>, <code>foreignKey</code>, <strong><code>check</code></strong> and <strong><code>index</code></strong>.</p>
@@ -2714,23 +2727,31 @@ compares by columns/target table:</p>
 <p><code>check(col("total").gte(0))</code> uses the <strong>same</strong> language as <code>where</code>. A raw string would
 have to be compared textually to decide whether the schema drifted — and two spellings
 of one rule would show up as a change on every diff.</p>
-</div>
-<div class="admonition danger">
-<p class="admonition-title">An undeclared index is invisible — and disappears in a rebuild</p>
-<p>An index created by hand outside the models is not in the IR, so migrations never
-create it; worse, on SQLite a column change <strong>rebuilds the table</strong>, and an index tied
-to the old table goes with it. Declaring it in <code>tableArgs</code> puts the index next to the
-columns it covers — and the rebuild recreates it.</p>
+<p>The values go through the same conversion as in a query: with a <code>customType</code> that
+stores cents, <code>{ price: { gte: 1 } }</code> becomes <code>"price" &gt;= 100</code> in the database.</p>
 </div>
 <div class="admonition warning">
-<p class="admonition-title">Drift sees indexes, not <code>CHECK</code>s</p>
-<p><code>tempest-db check</code> compares explicit indexes (name, columns, uniqueness) on both
-databases. <strong><code>CHECK</code>s are left out</strong>: the database returns the expression as SQL text,
-and comparing text against the condition tree would report a difference for every
-difference in spelling. <code>CHECK</code>s are still created and dropped by migrations — they
-are simply not compared.</p>
-<p><strong>Partial</strong> indexes are left out of the comparison for the same reason (the predicate
-comes back as text).</p>
+<p class="admonition-title">An undeclared index shows up as drift</p>
+<p>An index created by hand outside the models is not in the IR, so no migration creates
+it in the next database, and <code>check</code> reports it as left over. A SQLite rebuild
+recreates it, but declaring it in <code>tableArgs</code> puts the index next to the columns it
+covers. The exception is an index over an expression, which a model cannot declare:
+<code>check</code> ignores that one.</p>
+</div>
+<div class="admonition info">
+<p class="admonition-title">What drift sees of an index and of a <code>CHECK</code></p>
+<p><code>tempest-db check</code> compares name, columns, uniqueness and whether the index is
+<strong>partial</strong>. The predicate itself comes back from the database as SQL text, and
+comparing text against the condition tree would report every difference in spelling.
+For the same reason a <code>CHECK</code> is compared by name only on PostgreSQL and not at all on
+SQLite. Migrations create, replace and drop both as usual.</p>
+</div>
+<div class="admonition info">
+<p class="admonition-title">A name longer than 63 bytes on PostgreSQL</p>
+<p>PostgreSQL cuts the name without an error, and two indexes of a table with a long name
+would become one. The migration cuts it first and ends it with an 8 digit code
+(<code>ix_…_configura_1f3870be</code>). The merely cut name, in a database an earlier version
+created, is still accepted.</p>
 </div>
 <table>
 <thead>

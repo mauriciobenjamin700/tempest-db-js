@@ -1533,6 +1533,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#o-claim-e-um-prazo" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        O claim é um prazo
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#recapitulando" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2428,6 +2439,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#o-claim-e-um-prazo" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        O claim é um prazo
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#recapitulando" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2511,16 +2533,36 @@ segundo jeito de fazer a mesma coisa.</p>
 tempo pegam lotes <strong>disjuntos</strong> em vez de brigar pelas mesmas linhas. O contador
 <code>attempts</code> é incrementado <strong>no claim</strong>, então a linha carrega o próprio histórico — é o
 que uma política de dead-letter lê.</p>
+<h2 id="o-claim-e-um-prazo">O claim é um prazo<a class="headerlink" href="#o-claim-e-um-prazo" title="Permanent link">&para;</a></h2>
+<p>Um relay que morre com um lote na mão não chama <code>markSent</code> nem <code>markFailed</code>. Por isso o
+claim vale por um tempo: passado o prazo (<code>leaseMs</code>, 5 minutos por padrão) sem resposta,
+o evento volta a ser entregue pelo próximo <code>claim</code>.</p>
+<div class="language-ts highlight"><pre><span></span><code><span id="__span-3-1"><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="k">await</span><span class="w"> </span><span class="nx">outbox</span><span class="p">.</span><span class="nx">claim</span><span class="p">(</span><span class="mf">50</span><span class="p">,</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">leaseMs</span><span class="o">:</span><span class="w"> </span><span class="kt">60_000</span><span class="w"> </span><span class="p">});</span><span class="w">   </span><span class="c1">// um minuto para o lote inteiro</span>
+</span></code></pre></div>
+<div class="admonition warning">
+<p class="admonition-title">O prazo cobre o lote, não o evento</p>
+<p>Ele começa no <code>claim</code> e vale para todos os eventos dele. Escolha um valor maior que o
+tempo de publicar o lote inteiro: um relay que só está lento perde os eventos para
+outro, e eles saem duas vezes.</p>
+</div>
+<p><code>markFailed</code> só altera evento em <code>pending</code> ou <code>sending</code> e devolve <code>0</code> nos outros casos.
+Assim, a falha tardia de um relay que perdeu o prazo não ressuscita um evento que outro
+já publicou.</p>
 <div class="admonition warning">
 <p class="admonition-title"><code>claim</code> não existe no SQLite</p>
 <p>SQLite não tem lock de linha, então <code>forUpdate</code> lança lá — a política do projeto é
 erro explícito, não fallback silencioso. Num relay de processo único, use <code>pending()</code>
 e um <code>update</code> seu.</p>
+<p><code>pending()</code> devolve <strong>só</strong> eventos em <code>pending</code>: sem <code>claim</code>, não há prazo que
+devolva o que ficou em <code>sending</code>. Quando o seu relay sobe, nada mais está sendo
+enviado, então é a hora de recuperar:</p>
+<div class="language-ts highlight"><pre><span></span><code><span id="__span-4-1"><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="k">await</span><span class="w"> </span><span class="nx">outbox</span><span class="p">.</span><span class="nx">update</span><span class="p">({</span><span class="w"> </span><span class="nx">status</span><span class="o">:</span><span class="w"> </span><span class="s2">&quot;sending&quot;</span><span class="w"> </span><span class="p">},</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">status</span><span class="o">:</span><span class="w"> </span><span class="s2">&quot;pending&quot;</span><span class="w"> </span><span class="p">});</span>
+</span></code></pre></div>
 </div>
 <div class="admonition danger">
 <p class="admonition-title">Publicar é <em>at least once</em></p>
-<p>O relay pode publicar e morrer antes do <code>markSent</code>. O evento sai de novo na próxima
-rodada. Consumidor precisa ser <strong>idempotente</strong> — isso é propriedade do padrão, não
+<p>O relay pode publicar e morrer antes do <code>markSent</code>. O evento sai de novo quando o
+prazo do claim vence. Consumidor precisa ser <strong>idempotente</strong> — isso é propriedade do padrão, não
 limitação desta implementação.</p>
 </div>
 <div class="admonition tip">
@@ -2534,7 +2576,8 @@ um <code>WHERE attempts &gt;= 10</code> é a sua fila de dead letter.</p>
 <li><code>outboxModel(tabela)</code> dá o schema; <code>OutboxRepository</code> dá o relay.</li>
 <li>Escreva evento e linha de negócio no mesmo <code>transaction()</code>.</li>
 <li><code>claim</code> → publique → <code>markSent</code>, ou <code>markFailed</code> com backoff.</li>
-<li>Dois relays concorrentes pegam lotes disjuntos (PostgreSQL). 🚀</li>
+<li>Dois relays concorrentes pegam lotes disjuntos (PostgreSQL).</li>
+<li>O claim vence depois de <code>leaseMs</code>, e o evento de um relay morto é entregue de novo. 🚀</li>
 </ul>
 
 

@@ -2492,7 +2492,16 @@
 <p class="admonition-title">O <code>ESCAPE '\'</code> não é decoração</p>
 <p>O PostgreSQL já trata <code>\</code> como caractere de escape por padrão; o <strong>SQLite não tem
 nenhum</strong> até alguém declarar. Sem a cláusula <code>ESCAPE</code>, o escape feito do nosso lado
-não significaria nada lá — por isso ela é sempre emitida.</p>
+não significaria nada lá — por isso todo <code>LIKE</code> compilado para SQLite a carrega,
+inclusive o dos operadores <code>like</code> e <code>ilike</code>. O <code>escapeLike</code> funciona igual nos dois.</p>
+<p>O outro lado disso: uma <code>\</code> num padrão seu é escape, em todo dialeto. Para casar uma
+barra literal, passe o texto por <code>escapeLike</code>, ou escreva <code>\\</code>.</p>
+</div>
+<div class="admonition note">
+<p class="admonition-title"><code>like</code> ignora maiúsculas no SQLite</p>
+<p>O <code>LIKE</code> diferencia maiúsculas no PostgreSQL e não diferencia no SQLite, só para letras
+ASCII (<code>a</code> casa com <code>A</code>, <code>á</code> não casa com <code>Á</code>). A biblioteca não muda isso. Quando
+maiúscula tem que importar nos dois, compare com <code>eq</code>.</p>
 </div>
 <h2 id="camada-2-fulltext-stemming-e-ranking-no-postgresql">Camada 2: <code>fullText</code> — stemming e ranking no PostgreSQL<a class="headerlink" href="#camada-2-fulltext-stemming-e-ranking-no-postgresql" title="Permanent link">&para;</a></h2>
 <div class="language-ts highlight"><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="kd">const</span><span class="w"> </span><span class="nx">termo</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">&quot;comprar&quot;</span><span class="p">;</span>

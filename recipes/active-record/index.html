@@ -1158,6 +1158,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#update-traz-de-volta-o-que-o-banco-gravou" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        update() traz de volta o que o banco gravou
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#o-manager" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2439,6 +2450,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#update-traz-de-volta-o-que-o-banco-gravou" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        update() traz de volta o que o banco gravou
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#o-manager" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2535,7 +2557,7 @@ quando quer, sem mudar o comportamento default de nenhuma query.</p>
 </span><span id="__span-0-16"><a id="__codelineno-0-16" name="__codelineno-0-16" href="#__codelineno-0-16"></a><span class="k">await</span><span class="w"> </span><span class="nx">u</span><span class="p">.</span><span class="nx">save</span><span class="p">();</span><span class="w">          </span><span class="c1">// INSERT; u.data agora tem a linha completa (RETURNING)</span>
 </span><span id="__span-0-17"><a id="__codelineno-0-17" name="__codelineno-0-17" href="#__codelineno-0-17"></a>
 </span><span id="__span-0-18"><a id="__codelineno-0-18" name="__codelineno-0-18" href="#__codelineno-0-18"></a><span class="c1">// Atualizar</span>
-</span><span id="__span-0-19"><a id="__codelineno-0-19" name="__codelineno-0-19" href="#__codelineno-0-19"></a><span class="k">await</span><span class="w"> </span><span class="nx">u</span><span class="p">.</span><span class="nx">update</span><span class="p">({</span><span class="w"> </span><span class="nx">age</span><span class="o">:</span><span class="w"> </span><span class="kt">31</span><span class="w"> </span><span class="p">});</span><span class="w">   </span><span class="c1">// UPDATE ... WHERE id = 1; merge em u.data</span>
+</span><span id="__span-0-19"><a id="__codelineno-0-19" name="__codelineno-0-19" href="#__codelineno-0-19"></a><span class="k">await</span><span class="w"> </span><span class="nx">u</span><span class="p">.</span><span class="nx">update</span><span class="p">({</span><span class="w"> </span><span class="nx">age</span><span class="o">:</span><span class="w"> </span><span class="kt">31</span><span class="w"> </span><span class="p">});</span><span class="w">   </span><span class="c1">// UPDATE ... WHERE id = 1; o que foi gravado entra em u.data</span>
 </span><span id="__span-0-20"><a id="__codelineno-0-20" name="__codelineno-0-20" href="#__codelineno-0-20"></a>
 </span><span id="__span-0-21"><a id="__codelineno-0-21" name="__codelineno-0-21" href="#__codelineno-0-21"></a><span class="c1">// Recarregar do banco</span>
 </span><span id="__span-0-22"><a id="__codelineno-0-22" name="__codelineno-0-22" href="#__codelineno-0-22"></a><span class="k">await</span><span class="w"> </span><span class="nx">u</span><span class="p">.</span><span class="nx">reload</span><span class="p">();</span><span class="w">        </span><span class="c1">// re-fetch por PK; lança se sumiu</span>
@@ -2550,6 +2572,16 @@ quando quer, sem mudar o comportamento default de nenhuma query.</p>
 </span></code></pre></div>
 <p>Nada de proxy mágico: você lê/escreve <code>.data</code> e os métodos persistem. Isso mantém
 a linha honesta com o resto da lib (o mesmo shape que um <code>select</code> devolve).</p>
+<h2 id="update-traz-de-volta-o-que-o-banco-gravou"><code>update()</code> traz de volta o que o banco gravou<a class="headerlink" href="#update-traz-de-volta-o-que-o-banco-gravou" title="Permanent link">&para;</a></h2>
+<p><code>update(patch)</code> espera o <code>UPDATE</code> terminar e só então mexe em <code>.data</code> — com os valores
+<strong>armazenados</strong> (via <code>RETURNING</code>), não com o patch que você passou:</p>
+<div class="language-ts highlight"><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="k">await</span><span class="w"> </span><span class="nx">u</span><span class="p">.</span><span class="nx">update</span><span class="p">({</span><span class="w"> </span><span class="nx">age</span><span class="o">:</span><span class="w"> </span><span class="kt">sql.raw</span><span class="p">(</span><span class="s2">&quot;age + 1&quot;</span><span class="p">)</span><span class="w"> </span><span class="p">});</span>
+</span><span id="__span-2-2"><a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="nx">u</span><span class="p">.</span><span class="nx">data</span><span class="p">.</span><span class="nx">age</span><span class="p">;</span><span class="w">        </span><span class="c1">// 32 — o resultado, não a expressão</span>
+</span><span id="__span-2-3"><a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="nx">u</span><span class="p">.</span><span class="nx">data</span><span class="p">.</span><span class="nx">updatedAt</span><span class="p">;</span><span class="w">  </span><span class="c1">// o valor novo, se a coluna tem .onUpdate()</span>
+</span></code></pre></div>
+<p>As outras colunas de <code>.data</code> ficam como estão, inclusive o que você editou e ainda não
+salvou. Se o banco recusar a escrita, a promise rejeita e <code>.data</code> não muda. Se a linha
+não existe mais, <code>update()</code> lança, igual ao <code>reload()</code>.</p>
 <h2 id="o-manager">O manager<a class="headerlink" href="#o-manager" title="Permanent link">&para;</a></h2>
 <p><code>activeRecord(Model, session)</code> devolve um pequeno factory:</p>
 <table>
@@ -2574,13 +2606,20 @@ a linha honesta com o resto da lib (o mesmo shape que um <code>select</code> dev
 </tr>
 </tbody>
 </table>
-<div class="language-ts highlight"><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="kd">const</span><span class="w"> </span><span class="nx">found</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">await</span><span class="w"> </span><span class="nx">users</span><span class="p">.</span><span class="nx">get</span><span class="p">(</span><span class="mf">1</span><span class="p">);</span><span class="w">   </span><span class="c1">// ActiveRecord&lt;User&gt; | null</span>
-</span><span id="__span-2-2"><a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="nx">found</span><span class="p">)</span><span class="w"> </span><span class="k">await</span><span class="w"> </span><span class="nx">found</span><span class="p">.</span><span class="nx">update</span><span class="p">({</span><span class="w"> </span><span class="nx">age</span><span class="o">:</span><span class="w"> </span><span class="kt">40</span><span class="w"> </span><span class="p">});</span>
+<div class="language-ts highlight"><pre><span></span><code><span id="__span-3-1"><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="kd">const</span><span class="w"> </span><span class="nx">found</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">await</span><span class="w"> </span><span class="nx">users</span><span class="p">.</span><span class="nx">get</span><span class="p">(</span><span class="mf">1</span><span class="p">);</span><span class="w">   </span><span class="c1">// ActiveRecord&lt;User&gt; | null</span>
+</span><span id="__span-3-2"><a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="nx">found</span><span class="p">)</span><span class="w"> </span><span class="k">await</span><span class="w"> </span><span class="nx">found</span><span class="p">.</span><span class="nx">update</span><span class="p">({</span><span class="w"> </span><span class="nx">age</span><span class="o">:</span><span class="w"> </span><span class="kt">40</span><span class="w"> </span><span class="p">});</span>
 </span></code></pre></div>
 <h2 id="save-faz-upsert"><code>save()</code> faz upsert<a class="headerlink" href="#save-faz-upsert" title="Permanent link">&para;</a></h2>
 <p><code>save()</code> insere; se a PK já existe, sobrescreve (via <code>ON CONFLICT DO UPDATE</code>).
 Só as colunas <strong>presentes</strong> em <code>.data</code> são sobrescritas — uma coluna ausente não
 vira <code>null</code> nem apaga um default do banco.</p>
+<div class="admonition info">
+<p class="admonition-title"><code>updatedAt</code> não volta no tempo</p>
+<p>Uma coluna com <code>.onUpdate()</code> (o <code>updatedAt</code> do <code>withTimestamps</code>) que ainda tem o
+valor com que a linha foi carregada fica <strong>fora</strong> da sobrescrita: esse valor não foi
+escolha sua, e regravá-lo desfaria a atualização da coluna. Se você atribuir outro
+valor a ela em <code>.data</code>, ele é gravado.</p>
+</div>
 <h2 id="quando-usar">Quando usar<a class="headerlink" href="#quando-usar" title="Permanent link">&para;</a></h2>
 <ul>
 <li><strong>Use</strong> quando o fluxo é centrado em uma entidade carregada (editar → salvar).</li>
@@ -2591,6 +2630,7 @@ vira <code>null</code> nem apaga um default do banco.</p>
 <ul>
 <li><code>activeRecord(Model, session)</code> → <code>create</code>/<code>wrap</code>/<code>get</code>.</li>
 <li><code>ActiveRecord</code>: <code>save</code> (upsert), <code>update</code>, <code>delete</code>, <code>reload</code>; campos em <code>.data</code>.</li>
+<li>Depois de <code>save</code>/<code>update</code>, <code>.data</code> tem o que o banco armazenou.</li>
 <li>Camada opt-in — o retorno plano default não muda.</li>
 </ul>
 

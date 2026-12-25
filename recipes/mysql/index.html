@@ -1824,6 +1824,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#datas-e-inteiros-grandes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Datas e inteiros grandes
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#diferencas-de-ddl" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2461,6 +2472,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#datas-e-inteiros-grandes" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Datas e inteiros grandes
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#diferencas-de-ddl" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2593,6 +2615,20 @@ lançando — rode um <code>SELECT</code> você mesmo.</p>
 <li><strong>Upsert</strong> simples via <code>ON DUPLICATE KEY UPDATE</code>.</li>
 <li><strong><a href="../naming/">Nomes de coluna</a></strong> e naming strategy.</li>
 </ul>
+<h2 id="datas-e-inteiros-grandes">Datas e inteiros grandes<a class="headerlink" href="#datas-e-inteiros-grandes" title="Permanent link">&para;</a></h2>
+<p>O <code>mysql2</code> entrega um <code>DATE</code> como meia-noite no fuso do processo, e arredonda um
+<code>BIGINT</code> acima de 2^53. Aqui os dois chegam como nos outros bancos: a data é meia-noite
+<strong>UTC</strong> do dia, e o inteiro vem exato, como <code>bigint</code> quando não cabe num <code>number</code>. Vale
+também para o <code>session.raw</code>.</p>
+<p>Se você pediu texto ao driver (<code>driverOptions: { dateStrings: true }</code> ou
+<code>bigNumberStrings: true</code>), continua recebendo texto. Um <code>typeCast</code> seu substitui tudo
+isso.</p>
+<div class="admonition warning">
+<p class="admonition-title">Datas gravadas por versões anteriores</p>
+<p>Um <code>Date</code> era gravado com o dia que ele tem no fuso do processo. A oeste de
+Greenwich, meia-noite UTC virava o dia <strong>anterior</strong>. Essas linhas não são corrigidas:
+confira as que vieram de um processo fora de UTC.</p>
+</div>
 <h2 id="diferencas-de-ddl">Diferenças de DDL<a class="headerlink" href="#diferencas-de-ddl" title="Permanent link">&para;</a></h2>
 <p>O renderer emite <code>INT</code>/<code>BIGINT</code>, <code>VARCHAR(n)</code>, <code>DATETIME</code>, <code>TINYINT(1)</code> para
 boolean, <code>JSON</code>, <code>CHAR(36)</code> para uuid, <code>ENUM</code> nativo, <code>AUTO_INCREMENT</code> para a PK

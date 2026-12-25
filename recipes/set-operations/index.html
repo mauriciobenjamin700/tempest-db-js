@@ -2494,6 +2494,16 @@ disjuntos por construção, <code>unionAll</code> entrega o mesmo resultado sem 
 </span></code></pre></div>
 <p>Os ramos precisam projetar a <strong>mesma</strong> forma. É o erro que o banco só reporta em runtime
 e que um builder tipado pega antes.</p>
+<div class="admonition check">
+<p class="admonition-title">As colunas são pareadas por nome, não por posição</p>
+<p>O SQL pareia as colunas dos ramos por <strong>posição</strong>: <code>SELECT id, title … UNION SELECT
+title, id …</code> roda, e coloca títulos embaixo de <code>id</code>. Aqui os outros ramos são escritos
+na ordem do primeiro, então <code>["id", "title"]</code> e <code>["title", "id"]</code> combinam certo, e uma
+linha inteira (<code>select(Post)</code>) é escrita coluna por coluna. Um ramo com colunas
+diferentes das do primeiro lança, dizendo quais.</p>
+<p>O resultado é lido como o primeiro ramo: os nomes de propriedade, os tipos de coluna e
+as agregações dele.</p>
+</div>
 <h2 id="order-by-e-limit-no-conjunto-nao-no-ramo"><code>ORDER BY</code> e <code>LIMIT</code>: no conjunto, não no ramo<a class="headerlink" href="#order-by-e-limit-no-conjunto-nao-no-ramo" title="Permanent link">&para;</a></h2>
 <p><code>.orderBy()</code> / <code>.limit()</code> / <code>.offset()</code> do resultado aplicam ao <strong>combinado</strong>, que é o que
 o SQL faz. Um ramo com ordenação ou limite próprios é <strong>parentetizado</strong>:</p>
@@ -2503,7 +2513,10 @@ o SQL faz. Um ramo com ordenação ou limite próprios é <strong>parentetizado<
 </span><span id="__span-2-4"><a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a><span class="p">);</span>
 </span></code></pre></div>
 <p>Sem os parênteses, aquele <code>LIMIT</code> passaria a valer para o conjunto inteiro — uma query
-diferente, e uma fonte clássica de resultado silenciosamente errado.</p>
+diferente, e uma fonte clássica de resultado silenciosamente errado. O SQLite não aceita os
+parênteses, e recebe <code>SELECT * FROM (SELECT ... LIMIT 3)</code> no lugar.</p>
+<p>Um ramo pode ler de uma <a href="../cte/">CTE</a>: o <code>WITH</code> dela vai para a frente do statement, uma vez
+só, por mais ramos que a leiam.</p>
 <div class="admonition warning">
 <p class="admonition-title">MySQL: <code>INTERSECT</code>/<code>EXCEPT</code> fora de escopo</p>
 <p>O MySQL só ganhou os dois no 8.0.31, e este projeto não investe em MySQL além do que
@@ -2514,6 +2527,7 @@ já funciona. Compilar <code>intersect</code>/<code>except</code> para MySQL <st
 <ul>
 <li>Quatro operadores, no mesmo builder executável do <code>select</code>.</li>
 <li>Forma dos ramos verificada em tempo de compilação.</li>
+<li>As colunas são pareadas por nome, na ordem do primeiro ramo.</li>
 <li>Ordenação e limite aplicam ao conjunto; ramo com os seus é parentetizado. 🚀</li>
 </ul>
 

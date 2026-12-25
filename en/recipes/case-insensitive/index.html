@@ -2535,14 +2535,16 @@ date column, exactly like <code>like</code>/<code>ilike</code>.</p>
 <h2 id="when-ilike-is-still-right">When <code>ilike</code> is still right<a class="headerlink" href="#when-ilike-is-still-right" title="Permanent link">&para;</a></h2>
 <p><code>ilike</code> remains the right tool for what it actually is: <strong>pattern search</strong>, with a
 deliberate wildcard.</p>
-<div class="language-ts highlight"><pre><span></span><code><span id="__span-6-1"><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="c1">// Autocomplete search — the &quot;%&quot; is yours, and it is intentional</span>
-</span><span id="__span-6-2"><a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a><span class="nx">select</span><span class="p">(</span><span class="nx">Product</span><span class="p">).</span><span class="nx">where</span><span class="p">({</span><span class="w"> </span><span class="nx">name</span><span class="o">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">ilike</span><span class="o">:</span><span class="w"> </span><span class="sb">`</span><span class="si">${</span><span class="nx">escapeUserInput</span><span class="p">(</span><span class="nx">term</span><span class="p">)</span><span class="si">}</span><span class="sb">%`</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="p">});</span>
+<div class="language-ts highlight"><pre><span></span><code><span id="__span-6-1"><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="k">import</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">escapeLike</span><span class="p">,</span><span class="w"> </span><span class="nx">select</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="kr">from</span><span class="w"> </span><span class="s2">&quot;tempest-db-js&quot;</span><span class="p">;</span>
+</span><span id="__span-6-2"><a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a>
+</span><span id="__span-6-3"><a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a><span class="c1">// Autocomplete search — the &quot;%&quot; is yours, and it is intentional</span>
+</span><span id="__span-6-4"><a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a><span class="nx">select</span><span class="p">(</span><span class="nx">Product</span><span class="p">).</span><span class="nx">where</span><span class="p">({</span><span class="w"> </span><span class="nx">name</span><span class="o">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">ilike</span><span class="o">:</span><span class="w"> </span><span class="sb">`</span><span class="si">${</span><span class="nx">escapeLike</span><span class="p">(</span><span class="nx">term</span><span class="p">)</span><span class="si">}</span><span class="sb">%`</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="p">});</span>
 </span></code></pre></div>
 <div class="admonition tip">
 <p class="admonition-title">Rule of thumb</p>
 <p>If the compared value comes from the user and you mean <strong>equality</strong>, use
-<code>ieq</code>. If you are building the pattern yourself, use <code>ilike</code> — and handle
-<code>%</code>/<code>_</code> in the user-supplied part.</p>
+<code>ieq</code>. If you are building the pattern yourself, use <code>ilike</code> — and pass the
+user-supplied part through <code>escapeLike</code>.</p>
 </div>
 <h2 id="recap">Recap<a class="headerlink" href="#recap" title="Permanent link">&para;</a></h2>
 <ul>

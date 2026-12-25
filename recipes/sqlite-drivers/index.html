@@ -2601,6 +2601,16 @@ mesma coerção de <code>bigint</code>, <code>Date</code>, <code>boolean</code> 
 <p>Os dois servem tanto o <code>createSyncEngine</code> quanto o <code>createEngine</code> — no engine
 assíncrono o driver síncrono é embrulhado. SQLite não tem driver async de
 verdade no Node; a diferença é a forma da API que você escreve, não I/O.</p>
+<p>No engine assíncrono, uma transação segura a conexão até terminar e os outros
+chamadores esperam a vez. Veja
+<a href="../transactions/#quem-participa-do-bloco">quem participa do bloco</a>.</p>
+</div>
+<div class="admonition warning">
+<p class="admonition-title">No <code>better-sqlite3</code>, nada escreve durante um <code>stream()</code></p>
+<p>Enquanto um <code>stream()</code> está aberto, ele recusa qualquer escrita e qualquer
+transação na mesma conexão, com <code>This database connection is busy executing a
+query</code>. Termine o <code>stream()</code> antes, use <code>.all()</code>, ou fique no <code>node:sqlite</code>, que
+aceita as duas coisas.</p>
 </div>
 <h2 id="opcoes-do-driver">Opções do driver<a class="headerlink" href="#opcoes-do-driver" title="Permanent link">&para;</a></h2>
 <p><code>driverOptions</code> vai direto para o construtor do driver escolhido, então cada um
@@ -2614,6 +2624,10 @@ aceita o que a documentação dele documenta:</p>
 <li>Opção do <code>better-sqlite3</code>. No <code>node:sqlite</code> a mesma ideia se escreve
    <code>{ readOnly: true }</code> — nomes diferentes, porque é a API do driver, não a nossa.</li>
 </ol>
+<p>Para abrir só para leitura, a URL serve nos dois drivers: <code>sqlite:///app.db?mode=ro</code>. O
+arquivo precisa existir. <code>mode=rwc</code> é o padrão, e qualquer outra opção (<code>mode=rw</code>,
+<code>cache=shared</code>) lança <code>InvalidDatabaseUrl</code> em vez de ser ignorada. Um <code>?</code> que faz parte do
+nome do arquivo se escreve <code>%3F</code>.</p>
 <h2 id="pragmas-de-conexao">Pragmas de conexão<a class="headerlink" href="#pragmas-de-conexao" title="Permanent link">&para;</a></h2>
 <p>Pragma do SQLite é <strong>por conexão</strong>, não por arquivo — então ele mora no engine, não
 numa migração. Só um tem default que muda comportamento:</p>

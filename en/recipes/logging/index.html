@@ -2580,8 +2580,8 @@ and the bound params:</p>
 <code>BEGIN</code>/<code>COMMIT</code>/<code>SAVEPOINT</code> of transactions.</p>
 <div class="admonition warning">
 <p class="admonition-title">The logger never breaks a query</p>
-<p>If your <code>onQuery</code> throws, the error is <strong>swallowed</strong> — logging never brings
-execution down. Don't rely on it for business logic.</p>
+<p>If your <code>onQuery</code> throws, or is <code>async</code> and rejects, the error is <strong>swallowed</strong> —
+logging never brings execution down. Don't rely on it for business logic.</p>
 </div>
 <div class="admonition tip">
 <p class="admonition-title">Tracing / metrics</p>
@@ -2655,15 +2655,21 @@ with the SQL and params attached, instead of an opaque driver message:</p>
 </span><span id="__span-3-5"><a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a><span class="w">  </span><span class="nx">session</span><span class="p">.</span><span class="nx">execute</span><span class="p">(</span><span class="nx">insert</span><span class="p">(</span><span class="nx">User</span><span class="p">).</span><span class="nx">values</span><span class="p">({</span><span class="w"> </span><span class="nx">id</span><span class="o">:</span><span class="w"> </span><span class="kt">1</span><span class="p">,</span><span class="w"> </span><span class="nx">name</span><span class="o">:</span><span class="w"> </span><span class="s2">&quot;dup&quot;</span><span class="w"> </span><span class="p">}));</span><span class="w"> </span><span class="c1">// duplicate PK</span>
 </span><span id="__span-3-6"><a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a><span class="p">}</span><span class="w"> </span><span class="k">catch</span><span class="w"> </span><span class="p">(</span><span class="nx">err</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
 </span><span id="__span-3-7"><a id="__codelineno-3-7" name="__codelineno-3-7" href="#__codelineno-3-7"></a><span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="nx">err</span><span class="w"> </span><span class="ow">instanceof</span><span class="w"> </span><span class="nx">QueryExecutionError</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
-</span><span id="__span-3-8"><a id="__codelineno-3-8" name="__codelineno-3-8" href="#__codelineno-3-8"></a><span class="w">    </span><span class="nx">console</span><span class="p">.</span><span class="nx">error</span><span class="p">(</span><span class="nx">err</span><span class="p">.</span><span class="nx">message</span><span class="p">);</span><span class="w"> </span><span class="c1">// includes &quot;SQL: INSERT INTO ... params: [...]&quot;</span>
+</span><span id="__span-3-8"><a id="__codelineno-3-8" name="__codelineno-3-8" href="#__codelineno-3-8"></a><span class="w">    </span><span class="nx">console</span><span class="p">.</span><span class="nx">error</span><span class="p">(</span><span class="nx">err</span><span class="p">.</span><span class="nx">message</span><span class="p">);</span><span class="w"> </span><span class="c1">// includes &quot;SQL: INSERT INTO ... parameters: 2&quot;</span>
 </span><span id="__span-3-9"><a id="__codelineno-3-9" name="__codelineno-3-9" href="#__codelineno-3-9"></a><span class="w">    </span><span class="nx">err</span><span class="p">.</span><span class="nx">sql</span><span class="p">;</span><span class="w">    </span><span class="c1">// the exact SQL that failed</span>
 </span><span id="__span-3-10"><a id="__codelineno-3-10" name="__codelineno-3-10" href="#__codelineno-3-10"></a><span class="w">    </span><span class="nx">err</span><span class="p">.</span><span class="nx">params</span><span class="p">;</span><span class="w"> </span><span class="c1">// the bound params, in order</span>
 </span><span id="__span-3-11"><a id="__codelineno-3-11" name="__codelineno-3-11" href="#__codelineno-3-11"></a><span class="w">    </span><span class="nx">err</span><span class="p">.</span><span class="nx">cause</span><span class="p">;</span><span class="w">  </span><span class="c1">// the original driver error</span>
 </span><span id="__span-3-12"><a id="__codelineno-3-12" name="__codelineno-3-12" href="#__codelineno-3-12"></a><span class="w">  </span><span class="p">}</span>
 </span><span id="__span-3-13"><a id="__codelineno-3-13" name="__codelineno-3-13" href="#__codelineno-3-13"></a><span class="p">}</span>
 </span></code></pre></div>
-<p>The <code>message</code> carries a safe preview (long values truncated, blobs as
-<code>&lt;N bytes&gt;</code>); the <code>sql</code>/<code>params</code> props hold the full content for you to log.</p>
+<p>The <code>message</code> has the SQL and how many parameters it took, never their values: it is
+what reaches the log and the error tracker, and the parameters of a sign-up are an email
+and a password hash. The <code>params</code> prop has them, for you to log only what you may.</p>
+<div class="admonition warning">
+<p class="admonition-title">What the driver writes</p>
+<p>The database's own message comes first in <code>message</code>, and some of them quote a value:
+MySQL answers a duplicate with <code>Duplicate entry 'ana@example.com' for key ...</code>.</p>
+</div>
 <h2 id="server-side-notices-onnotice">Server-side notices (<code>onNotice</code>)<a class="headerlink" href="#server-side-notices-onnotice" title="Permanent link">&para;</a></h2>
 <p>PostgreSQL emits a <code>NOTICE</code> for perfectly ordinary things — <code>CREATE TABLE IF NOT
 EXISTS</code> on a table that exists, <code>DROP ... IF EXISTS</code> on one that does not, a
@@ -2707,7 +2713,8 @@ log into psql — and hoping the parameters match — wrap the block:</p>
 </span><span id="__span-6-8"><a id="__codelineno-6-8" name="__codelineno-6-8" href="#__codelineno-6-8"></a><span class="p">}</span>
 </span></code></pre></div>
 <p>The block gets a <strong>recording</strong> session: the plans come from the statements and the
-parameters the code actually used.</p>
+parameters the code actually used. <code>transaction()</code> in there works as usual; <code>BEGIN</code>,
+<code>COMMIT</code> and savepoints have no plan and are left out of the report.</p>
 <table>
 <thead>
 <tr>
@@ -2732,8 +2739,13 @@ parameters the code actually used.</p>
 <div class="admonition danger">
 <p class="admonition-title"><code>analyze: true</code> <strong>executes</strong> the statement</p>
 <p>That is how it measures. Which is why it is refused for anything that is not a read —
-analyzing an <code>UPDATE</code> would apply it a second time. To explain only the reads of a
-mixed block, pass <code>{ filter: isReadOnlyStatement }</code>.</p>
+analyzing an <code>UPDATE</code> would apply it a second time. An <code>INSERT</code>, <code>UPDATE</code>, <code>DELETE</code> or
+<code>MERGE</code> inside a <code>WITH</code> counts, and so does <code>SELECT … INTO</code>.</p>
+<p>The measuring happens in a read-only transaction, so the server refuses what the text
+does not show, such as a function that writes. The exception is a statement with
+<code>FOR UPDATE</code>/<code>FOR SHARE</code>, which a read-only transaction does not allow: there, only the
+text is checked.</p>
+<p>To explain only the reads of a mixed block, pass <code>{ filter: isReadOnlyStatement }</code>.</p>
 </div>
 <div class="admonition warning">
 <p class="admonition-title">A development tool</p>

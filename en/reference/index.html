@@ -3306,12 +3306,12 @@ fields.</p>
 <tbody>
 <tr>
 <td><code>sql.now()</code></td>
-<td><code>CURRENT_TIMESTAMP</code> / <code>now()</code></td>
+<td><code>now()</code> / <code>strftime(...)</code> / <code>CURRENT_TIMESTAMP</code></td>
 <td><code>created_at</code>/<code>updated_at</code></td>
 </tr>
 <tr>
 <td><code>sql.currentDate()</code></td>
-<td><code>CURRENT_DATE</code></td>
+<td><code>CURRENT_DATE</code> / <code>strftime(...)</code></td>
 <td>creation date</td>
 </tr>
 <tr>
@@ -3508,7 +3508,8 @@ row. For a case-insensitive lookup (login, e-mail) use <code>ieq</code>, which c
 <p>The array operators (<code>contains</code> → <code>@&gt;</code>, <code>containedBy</code> → <code>&lt;@</code>, <code>overlaps</code> → <code>&amp;&amp;</code>)
 are native to PostgreSQL; the other dialects throw an explicit error.</p>
 <p><code>OPERATORS</code> (runtime) and the <code>Operator</code> type list the full set. An operator that's
-invalid for the type = compile error.</p>
+invalid for the type = compile error. From plain JavaScript, or behind a cast, an object that
+is neither operators nor a value of the column throws, naming its keys.</p>
 <h4 id="expressions-col-val-fn">Expressions: <code>col</code>, <code>val</code>, <code>fn</code><a class="headerlink" href="#expressions-col-val-fn" title="Permanent link">&para;</a></h4>
 <p>To compare a column against a column, or apply a SQL function:</p>
 <table>
@@ -3566,11 +3567,11 @@ select/update/delete/join):</p>
 <tbody>
 <tr>
 <td><code>and(...args)</code></td>
-<td><code>(...) AND (...)</code></td>
+<td><code>(...) AND (...)</code>; with no argument, always true.</td>
 </tr>
 <tr>
 <td><code>or(...args)</code></td>
-<td><code>(...) OR (...)</code></td>
+<td><code>(...) OR (...)</code>; with no argument, always false.</td>
 </tr>
 <tr>
 <td><code>not(arg)</code></td>
@@ -3641,7 +3642,7 @@ expression; any other object raises <code>ValidationError</code> while the query
 </tr>
 <tr>
 <td><code>.unguarded()</code></td>
-<td>Explicit opt-in to update all rows (<code>Guarded = true</code>).</td>
+<td>Explicit opt-in to update all rows (<code>Guarded = true</code>). Without it, a <code>where</code> that comes out empty throws when compiled.</td>
 </tr>
 <tr>
 <td><code>.returning()</code> / <code>.returning(cols)</code></td>
@@ -3666,7 +3667,7 @@ expression; any other object raises <code>ValidationError</code> while the query
 </tr>
 <tr>
 <td><code>.unguarded()</code></td>
-<td>Explicit opt-in to delete all rows.</td>
+<td>Explicit opt-in to delete all rows. Without it, a <code>where</code> that comes out empty throws when compiled.</td>
 </tr>
 <tr>
 <td><code>.returning()</code> / <code>.returning(cols)</code></td>
@@ -3676,7 +3677,7 @@ expression; any other object raises <code>ValidationError</code> while the query
 </table>
 <h2 id="ast-types">AST types<a class="headerlink" href="#ast-types" title="Permanent link">&para;</a></h2>
 <p>Exposed for tooling and dialects: <code>SelectNode</code>, <code>InsertNode</code>,
-<code>UpdateNode</code>, <code>DeleteNode</code>, <code>OrderTerm</code>, <code>SortDirection</code>, <code>WhereInput</code>, <code>Returning</code>,
+<code>UpdateNode</code>, <code>DeleteNode</code>, <code>ExtraSource</code>, <code>OrderTerm</code>, <code>SortDirection</code>, <code>WhereInput</code>, <code>Returning</code>,
 <code>LockClause</code>, <code>LockOptions</code>, <code>OnConflict</code>, <code>OnConflictOptions</code>,
 <code>OnConflictUpdateOptions</code>, <code>WriteValues</code>, <code>WritePatch</code>, <code>NameMap</code>, <code>SqlExpression</code>,
 <code>ExprNode</code>, <code>Expression</code>, <code>Subquery</code>.</p>
@@ -3691,7 +3692,8 @@ expression; any other object raises <code>ValidationError</code> while the query
 </span><span id="__span-5-5"><a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a><span class="c1">//   password: &quot;secret&quot;, database: &quot;mydb&quot;, driver: null, options: {}, raw: &quot;...&quot; }</span>
 </span><span id="__span-5-6"><a id="__codelineno-5-6" name="__codelineno-5-6" href="#__codelineno-5-6"></a>
 </span><span id="__span-5-7"><a id="__codelineno-5-7" name="__codelineno-5-7" href="#__codelineno-5-7"></a><span class="nx">parseDatabaseUrl</span><span class="p">(</span><span class="s2">&quot;sqlite:///app.db&quot;</span><span class="p">);</span><span class="w">      </span><span class="c1">// { dialect: &quot;sqlite&quot;, database: &quot;app.db&quot;, ... }</span>
-</span><span id="__span-5-8"><a id="__codelineno-5-8" name="__codelineno-5-8" href="#__codelineno-5-8"></a><span class="nx">detectDialect</span><span class="p">(</span><span class="s2">&quot;sqlite://:memory:&quot;</span><span class="p">);</span><span class="w">        </span><span class="c1">// &quot;sqlite&quot;</span>
+</span><span id="__span-5-8"><a id="__codelineno-5-8" name="__codelineno-5-8" href="#__codelineno-5-8"></a><span class="nx">parseDatabaseUrl</span><span class="p">(</span><span class="s2">&quot;sqlite:///app.db?mode=ro&quot;</span><span class="p">);</span><span class="w"> </span><span class="c1">// + options: { mode: &quot;ro&quot; } → opened read-only</span>
+</span><span id="__span-5-9"><a id="__codelineno-5-9" name="__codelineno-5-9" href="#__codelineno-5-9"></a><span class="nx">detectDialect</span><span class="p">(</span><span class="s2">&quot;sqlite://:memory:&quot;</span><span class="p">);</span><span class="w">        </span><span class="c1">// &quot;sqlite&quot;</span>
 </span></code></pre></div>
 <table>
 <thead>
@@ -3715,7 +3717,7 @@ expression; any other object raises <code>ValidationError</code> while the query
 </tr>
 <tr>
 <td><code>InvalidDatabaseUrl</code></td>
-<td>Error thrown on a URL with no scheme or an unknown dialect.</td>
+<td>Error thrown on a URL with no scheme, an unknown dialect, or an option SQLite would ignore. The message shows the URL with <code>***</code> in place of the password and of the value of each option.</td>
 </tr>
 </tbody>
 </table>
@@ -3727,7 +3729,7 @@ coercion — à la Pydantic's <code>model_dump</code> / <code>model_validate</co
 </span><span id="__span-6-3"><a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a><span class="nx">toJSON</span><span class="p">(</span><span class="nx">User</span><span class="p">,</span><span class="w"> </span><span class="nx">row</span><span class="p">);</span><span class="w">        </span><span class="c1">// { ...JSON-safe: Date→ISO, bigint→string, blob→base64 }</span>
 </span><span id="__span-6-4"><a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a><span class="nx">toDict</span><span class="p">(</span><span class="nx">User</span><span class="p">,</span><span class="w"> </span><span class="nx">row</span><span class="p">);</span><span class="w">        </span><span class="c1">// { ...native, known columns only }</span>
 </span><span id="__span-6-5"><a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a><span class="nx">stringify</span><span class="p">(</span><span class="nx">User</span><span class="p">,</span><span class="w"> </span><span class="nx">row</span><span class="p">);</span><span class="w">     </span><span class="c1">// JSON string</span>
-</span><span id="__span-6-6"><a id="__codelineno-6-6" name="__codelineno-6-6" href="#__codelineno-6-6"></a><span class="nx">fromDict</span><span class="p">(</span><span class="nx">User</span><span class="p">,</span><span class="w"> </span><span class="nx">payload</span><span class="p">);</span><span class="w">  </span><span class="c1">// validated row (coerces string→Date/bigint/Uint8Array; JSON.parse)</span>
+</span><span id="__span-6-6"><a id="__codelineno-6-6" name="__codelineno-6-6" href="#__codelineno-6-6"></a><span class="nx">fromDict</span><span class="p">(</span><span class="nx">User</span><span class="p">,</span><span class="w"> </span><span class="nx">payload</span><span class="p">);</span><span class="w">  </span><span class="c1">// validated row (coerces string→Date/bigint/Uint8Array)</span>
 </span><span id="__span-6-7"><a id="__codelineno-6-7" name="__codelineno-6-7" href="#__codelineno-6-7"></a><span class="nx">parse</span><span class="p">(</span><span class="nx">User</span><span class="p">,</span><span class="w"> </span><span class="nx">jsonString</span><span class="p">);</span><span class="w">  </span><span class="c1">// fromDict(JSON.parse(...))</span>
 </span></code></pre></div>
 <table>
@@ -3752,7 +3754,7 @@ coercion — à la Pydantic's <code>model_dump</code> / <code>model_validate</co
 </tr>
 <tr>
 <td><code>fromDict(Model, data)</code></td>
-<td>Validated row from a dict; coerces types; validates required ones.</td>
+<td>Validated row from a dict; coerces types; validates required ones. In a JSON column, a string is that string, unless it is the text of an object or an array.</td>
 </tr>
 <tr>
 <td><code>parse(Model, json)</code></td>
@@ -3806,10 +3808,15 @@ session runs it (see <strong>Execution</strong> below).</p>
 <td><code>QueryNode</code></td>
 <td>The union of compilable ASTs.</td>
 </tr>
+<tr>
+<td><code>Params</code>, <code>ColumnScope</code>, <code>SourceMap</code>, <code>SourceColumns</code></td>
+<td>What the protected methods of a dialect take, to name when you extend one.</td>
+</tr>
 </tbody>
 </table>
 <p>Differences per dialect: placeholder (<code>?</code> vs <code>$1</code>), <code>ilike</code> (native <code>ILIKE</code> in
-Postgres; <code>LIKE</code> in SQLite, case-insensitive in ASCII), row locking (<code>FOR UPDATE</code> on
+Postgres; <code>LIKE</code> in SQLite, case-insensitive in ASCII), <code>like</code> (case-sensitive in
+Postgres, case-insensitive in ASCII in SQLite; <code>\</code> escapes a wildcard everywhere), row locking (<code>FOR UPDATE</code> on
 Postgres/MySQL, an error on SQLite), the <code>ON CONFLICT</code> predicate (Postgres/SQLite,
 an error on MySQL) and native arrays (PostgreSQL only).</p>
 <h2 id="execution-engine-session">Execution (engine / session)<a class="headerlink" href="#execution-engine-session" title="Permanent link">&para;</a></h2>
@@ -3840,11 +3847,11 @@ an error on MySQL) and native arrays (PostgreSQL only).</p>
 </tr>
 <tr>
 <td><code>engine.close()</code></td>
-<td>Closes the driver.</td>
+<td>Refuses new work, waits for what is running, and closes. A stream nobody reads for 5 s is ended. The engine does not open again after that.</td>
 </tr>
 <tr>
 <td><code>session.execute(builder)</code></td>
-<td>Runs and coerces; returns a <code>Result</code>.</td>
+<td>Runs and coerces; returns a <code>Result</code>. On async, a plain <code>await</code> waits and gives the <code>SyncResult</code>.</td>
 </tr>
 <tr>
 <td><code>session.raw(sql, params?, opts?)</code></td>
@@ -3860,7 +3867,11 @@ an error on MySQL) and native arrays (PostgreSQL only).</p>
 </tr>
 <tr>
 <td><code>session.beginNested(fn)</code></td>
-<td>Savepoint (nested transaction), on both sessions. Recoverable: a failure discards only the savepoint.</td>
+<td>Savepoint (nested transaction), on both sessions. Recoverable: a failure discards only the savepoint. Those asked for together run one after another, and the rest of the transaction waits. <code>sp</code> works until the block ends. Outside of a transaction it throws <code>TransactionError</code>.</td>
+</tr>
+<tr>
+<td><code>TransactionError</code></td>
+<td>A transaction used in a way that cannot work: <code>tx</code> after the end, a savepoint outside of a block, a refused <code>COMMIT</code> (reason in <code>cause</code>), a savepoint still running at the end of the block or that could not be undone, a transaction the database ended by itself, a second independent transaction on SQLite.</td>
 </tr>
 <tr>
 <td><code>transaction(fn, { isolation, readOnly })</code></td>
@@ -3912,7 +3923,7 @@ an error on MySQL) and native arrays (PostgreSQL only).</p>
 </tr>
 <tr>
 <td><code>outboxModel(table)</code> / <code>OutboxRepository</code></td>
-<td>The outbox schema and the relay: <code>publish</code>, <code>pending</code>, <code>claim</code>, <code>markSent</code>, <code>markFailed</code>.</td>
+<td>The outbox schema and the relay: <code>publish</code>, <code>pending</code>, <code>claim</code> (a lease, <code>leaseMs</code>), <code>markSent</code>, <code>markFailed</code>.</td>
 </tr>
 <tr>
 <td><code>TenantScopedRepository(Model, session, { column, id })</code></td>
@@ -3924,7 +3935,7 @@ an error on MySQL) and native arrays (PostgreSQL only).</p>
 </tr>
 <tr>
 <td><code>repo.bulkUpsert(rows, opts)</code></td>
-<td>Batch <code>ON CONFLICT</code>, with <code>sql.excluded()</code> in the <code>SET</code>.</td>
+<td>Batch <code>ON CONFLICT</code>; each row overwrites only the columns it carries, and the last one wins when a key repeats.</td>
 </tr>
 <tr>
 <td><code>repo.bulkInsertIgnore(rows, opts)</code></td>
@@ -3936,11 +3947,11 @@ an error on MySQL) and native arrays (PostgreSQL only).</p>
 </tr>
 <tr>
 <td><code>repo.deleteBatch(keys)</code></td>
-<td><code>DELETE ... IN (...)</code>; a composite PK throws.</td>
+<td><code>DELETE ... IN (...)</code>, split over the parameter limit; a composite PK throws.</td>
 </tr>
 <tr>
 <td><code>repo.changesSince(filter)</code></td>
-<td>Delta sync: a page plus <code>serverTime</code> as the watermark.</td>
+<td>Delta sync: a page plus <code>serverTime</code>, the watermark of the whole pull. A row may repeat, never go missing.</td>
 </tr>
 <tr>
 <td><code>repo.cursorPaginate(filter)</code></td>
@@ -3980,7 +3991,7 @@ an error on MySQL) and native arrays (PostgreSQL only).</p>
 </tr>
 <tr>
 <td><code>insert(M).fromSelect(cols, query)</code></td>
-<td><code>INSERT ... SELECT</code> — the rows never pass through the process.</td>
+<td><code>INSERT ... SELECT</code> — the rows never pass through the process. Columns are paired by name.</td>
 </tr>
 <tr>
 <td><code>update(M).from(Other, alias)</code> / <code>del(M).using(Other, alias)</code></td>
@@ -4020,11 +4031,11 @@ an error on MySQL) and native arrays (PostgreSQL only).</p>
 </tr>
 <tr>
 <td><code>auditLogModel(table)</code> / <code>enableAudit(Model, opts)</code></td>
-<td>Append-only trail with a diff; written in the change's own transaction.</td>
+<td>Append-only trail with a diff; written on the change's session, so in its transaction when there is one.</td>
 </tr>
 <tr>
 <td><code>onSignal(Model, signal, handler)</code></td>
-<td><code>preSave</code>/<code>postSave</code>/<code>preDelete</code>/<code>postDelete</code> on the repository path; a throwing <code>pre*</code> vetoes.</td>
+<td><code>preSave</code>/<code>postSave</code>/<code>preDelete</code>/<code>postDelete</code> on the repository path; a throwing <code>pre*</code> vetoes. On an update, <code>payload.previous</code> is the row as it was.</td>
 </tr>
 <tr>
 <td><code>hasHandlers</code> / <code>clearSignals</code></td>
@@ -4151,7 +4162,7 @@ model; <code>leftJoin</code> produces <code>null</code> when there's no match.</
 </tr>
 <tr>
 <td><code>loadRelations(session, rows, spec)</code></td>
-<td>Eager-load (1 query/relation); typed result.</td>
+<td>Eager-load (1 query/relation); typed result. The rows have to carry the <code>localKey</code>.</td>
 </tr>
 </tbody>
 </table>
@@ -4170,8 +4181,16 @@ model; <code>leftJoin</code> produces <code>null</code> when there's no match.</
 <td>Model → Schema IR.</td>
 </tr>
 <tr>
-<td><code>diffSchema(current, target)</code></td>
-<td>IR × IR → <code>Operation[]</code>.</td>
+<td><code>planMigration(current, target, { dialect, renames })</code></td>
+<td>IR × IR → <code>Operation[]</code>, with the renames, checked against the dialect.</td>
+</tr>
+<tr>
+<td><code>diffSchema(current, target, { dialect })</code></td>
+<td>Only the comparison.</td>
+</tr>
+<tr>
+<td><code>detectSchemaRenames(current, target)</code></td>
+<td>Pairs that look like a rename, to confirm.</td>
 </tr>
 <tr>
 <td><code>invert</code> / <code>invertAll</code></td>
@@ -4187,11 +4206,15 @@ model; <code>leftJoin</code> produces <code>null</code> when there's no match.</
 </tr>
 <tr>
 <td><code>topoOrder</code> / <code>heads</code></td>
-<td>DAG ordering + tips.</td>
+<td>DAG ordering + tips. A repeated revision: <code>DuplicateRevision</code>.</td>
 </tr>
 <tr>
-<td><code>MigrationRunner</code> / <code>Op</code></td>
+<td><code>MigrationRunner</code> / <code>AsyncMigrationRunner</code> / <code>Op</code></td>
 <td>Applies/reverts; version table.</td>
+</tr>
+<tr>
+<td><code>MigrationFailed</code></td>
+<td>The error of a migration: <code>revision</code>, <code>state</code>, <code>sql</code>, <code>completed</code>, <code>cause</code>.</td>
 </tr>
 <tr>
 <td><code>replaySchema(migrations)</code></td>
@@ -4203,11 +4226,19 @@ model; <code>leftJoin</code> produces <code>null</code> when there's no match.</
 </tr>
 <tr>
 <td><code>introspectPostgres</code> / <code>checkDriftPostgres</code></td>
-<td>Same (PostgreSQL, structural).</td>
+<td>Same (PostgreSQL).</td>
+</tr>
+<tr>
+<td><code>loadMigrations(directory)</code></td>
+<td>Reads every migration of a directory.</td>
+</tr>
+<tr>
+<td><code>defineMigrationConfig(config)</code></td>
+<td>The <code>tempest-db</code> config: <code>driver</code>, <code>dialect</code>, <code>models</code> and <code>migrations</code> (directory or list).</td>
 </tr>
 <tr>
 <td><code>runMigrationCli(argv, config)</code></td>
-<td>CLI: <code>upgrade</code>/<code>downgrade</code>/<code>check</code>/<code>revision</code>...</td>
+<td>CLI: <code>upgrade</code>/<code>downgrade</code>/<code>check</code>/<code>revision</code>... → <code>{ code, lines, warnings? }</code>.</td>
 </tr>
 </tbody>
 </table>

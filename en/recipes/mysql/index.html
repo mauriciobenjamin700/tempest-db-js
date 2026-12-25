@@ -1824,6 +1824,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#dates-and-large-integers" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Dates and large integers
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#ddl-differences" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2461,6 +2472,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#dates-and-large-integers" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Dates and large integers
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#ddl-differences" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2593,6 +2615,20 @@ run a <code>SELECT</code> yourself.</p>
 <li><strong>Plain upsert</strong> via <code>ON DUPLICATE KEY UPDATE</code>.</li>
 <li><strong><a href="../naming/">Column names</a></strong> and the naming strategy.</li>
 </ul>
+<h2 id="dates-and-large-integers">Dates and large integers<a class="headerlink" href="#dates-and-large-integers" title="Permanent link">&para;</a></h2>
+<p><code>mysql2</code> delivers a <code>DATE</code> as midnight in the process's zone, and rounds a <code>BIGINT</code>
+beyond 2^53. Here both arrive as on the other databases: the date is midnight <strong>UTC</strong> of
+its day, and the integer is exact, a <code>bigint</code> when a <code>number</code> cannot hold it. The same
+goes for <code>session.raw</code>.</p>
+<p>If you asked the driver for text (<code>driverOptions: { dateStrings: true }</code> or
+<code>bigNumberStrings: true</code>), you still get text. A <code>typeCast</code> of your own replaces all of
+this.</p>
+<div class="admonition warning">
+<p class="admonition-title">Dates written by earlier versions</p>
+<p>A <code>Date</code> was stored as the day it has in the process's zone. West of Greenwich,
+midnight UTC became the day <strong>before</strong>. Those rows are not corrected: check the ones
+that came from a process outside UTC.</p>
+</div>
 <h2 id="ddl-differences">DDL differences<a class="headerlink" href="#ddl-differences" title="Permanent link">&para;</a></h2>
 <p>The renderer emits <code>INT</code>/<code>BIGINT</code>, <code>VARCHAR(n)</code>, <code>DATETIME</code>, <code>TINYINT(1)</code> for
 boolean, <code>JSON</code>, <code>CHAR(36)</code> for uuid, a native <code>ENUM</code>, <code>AUTO_INCREMENT</code> for a lone

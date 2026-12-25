@@ -2510,12 +2510,14 @@ become a validation error.</p>
 <li><code>toDict(Model, row)</code> returns the <strong>native values</strong>, restricted to the known columns
   (no coercion) — handy for passing along inside TS.</li>
 <li><code>toJSON(Model, row)</code> returns a <strong>JSON-safe</strong> version (<code>Date</code>→ISO, <code>bigint</code>→string,
-  <code>Uint8Array</code>→base64) — ready for <code>JSON.stringify</code> / an HTTP response.</li>
+  <code>Uint8Array</code>→base64) — ready for <code>JSON.stringify</code> / an HTTP response. The items of an
+  array column are converted one by one, so a <code>bigint[]</code> goes out as strings.</li>
 </ul>
 </div>
 <h2 id="input-jsondict-validated-row">Input: JSON/dict → validated row<a class="headerlink" href="#input-jsondict-validated-row" title="Permanent link">&para;</a></h2>
 <p><code>fromDict</code> coerces each field back into its native type (string→<code>Date</code>/<code>bigint</code>/<code>Uint8Array</code>,
-<code>JSON.parse</code> on json columns) and <strong>validates required ones</strong>:</p>
+the text of an object or an array to that object on json columns) and <strong>validates required
+ones</strong>:</p>
 <div class="language-ts highlight"><pre><span></span><code><span id="__span-1-1"><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="k">import</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">fromDict</span><span class="p">,</span><span class="w"> </span><span class="nx">parse</span><span class="p">,</span><span class="w"> </span><span class="nx">ValidationError</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="kr">from</span><span class="w"> </span><span class="s2">&quot;tempest-db-js&quot;</span><span class="p">;</span>
 </span><span id="__span-1-2"><a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a>
 </span><span id="__span-1-3"><a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a><span class="kd">const</span><span class="w"> </span><span class="nx">row</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">fromDict</span><span class="p">(</span><span class="nx">Event</span><span class="p">,</span><span class="w"> </span><span class="p">{</span>

@@ -2438,7 +2438,8 @@ conversão pertence à <strong>coluna</strong>, não a todo call site que esquec
 </span></code></pre></div>
 <ol>
 <li><strong>Fábrica</strong>, não coluna pronta: cada declaração precisa da própria instância.</li>
-<li>Compõe com <code>.notNull()</code>, <code>.default()</code>, <code>.unique()</code> como qualquer coluna.</li>
+<li>Compõe com <code>.notNull()</code>, <code>.default()</code>, <code>.unique()</code> como qualquer coluna. O valor de
+   <code>.default()</code> é o de <strong>domínio</strong>: <code>money().default(new Money(0n))</code>.</li>
 </ol>
 <h2 id="onde-a-conversao-acontece">Onde a conversão acontece<a class="headerlink" href="#onde-a-conversao-acontece" title="Permanent link">&para;</a></h2>
 <table>
@@ -2462,6 +2463,18 @@ conversão pertence à <strong>coluna</strong>, não a todo call site que esquec
 <td><code>toDb</code> no operando</td>
 </tr>
 <tr>
+<td><code>col("total").eq(valor)</code>, condição de <code>caseWhen</code>, <code>updateWhere</code></td>
+<td><code>toDb</code> no operando</td>
+</tr>
+<tr>
+<td><code>having</code> sobre coluna agrupada, <code>min</code>, <code>max</code> ou <code>firstOf</code></td>
+<td><code>toDb</code> no operando</td>
+</tr>
+<tr>
+<td><code>.default(valor)</code> / <code>.onUpdate(valor)</code></td>
+<td><code>toDb</code>, uma vez, quando o modelo é declarado</td>
+</tr>
+<tr>
 <td>DDL e IR de migração</td>
 <td><strong>nada</strong> — o schema usa o tipo <code>base</code></td>
 </tr>
@@ -2469,6 +2482,21 @@ conversão pertence à <strong>coluna</strong>, não a todo call site que esquec
 </table>
 <div class="language-ts highlight"><pre><span></span><code><span id="__span-1-1"><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="k">await</span><span class="w"> </span><span class="nx">orders</span><span class="p">.</span><span class="nx">list</span><span class="p">({</span><span class="w"> </span><span class="nx">total</span><span class="o">:</span><span class="w"> </span><span class="kt">new</span><span class="w"> </span><span class="nx">Money</span><span class="p">(</span><span class="mi">900n</span><span class="p">)</span><span class="w"> </span><span class="p">});</span><span class="w">   </span><span class="c1">// compara em centavos, no banco</span>
 </span></code></pre></div>
+<div class="admonition note">
+<p class="admonition-title">O operando é valor de domínio em todo lugar</p>
+<p><code>col("total").gt(new Money(900n))</code> converte do mesmo jeito que <code>{ total: … }</code> — passe
+o valor de domínio, não o armazenado. O que <strong>não</strong> é convertido é um valor comparado
+com outra coisa que não a própria coluna: <code>fn.abs("total").gt(900n)</code> compara o
+resultado de uma função, e <code>having({ sum: { gt: 900 } })</code> um número que o banco
+calculou.</p>
+</div>
+<div class="admonition note">
+<p class="admonition-title">Um padrão é um texto, não um valor de domínio</p>
+<p><code>like</code>, <code>ilike</code> e <code>iContains</code> procuram um texto <strong>no que a coluna guarda</strong>, então o
+padrão não passa pelo <code>toDb</code>. O mesmo vale para uma coluna JSON:
+<code>{ data: { like: "%abc%" } }</code> procura no texto do documento. O PostgreSQL não tem
+<code>LIKE</code> sobre <code>jsonb</code>: lá, escreva <code>cast("data", "text").like("%abc%")</code>.</p>
+</div>
 <div class="admonition info">
 <p class="admonition-title">O schema não sabe do tipo custom — e é por isso que não gera drift</p>
 <p>O DDL emite o tipo <code>base</code> (<code>BIGINT</code>), então introspecção e <code>tempest-db check</code> veem uma

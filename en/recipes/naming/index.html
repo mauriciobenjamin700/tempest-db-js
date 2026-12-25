@@ -2580,8 +2580,9 @@ reaches SQL, and the property name in everything that comes back to TypeScript:<
 </span></code></pre></div>
 <p>Full coverage: <code>select</code> (projection, <code>where</code>, <code>orderBy</code>, <code>groupBy</code>, aggregates),
 <code>insert</code> (columns, <code>ON CONFLICT</code> target and predicate, <code>returning</code>), <code>update</code>
-(<code>set</code> and <code>where</code>), <code>del</code>, joins (<code>"alias"."column"</code> qualification),
-<code>BaseRepository</code>, active-record, and the <strong>migration IR</strong>.</p>
+(<code>set</code> and <code>where</code>), <code>del</code>, joins (<code>"alias"."column"</code> qualification), a dotted
+reference to another table (<code>col("users.createdAt")</code> in a correlated subquery, the
+columns of <code>UPDATE ... FROM</code>), <code>BaseRepository</code>, active-record, and the <strong>migration IR</strong>.</p>
 <div class="admonition check">
 <p class="admonition-title">No false drift</p>
 <p>The migration IR is produced in <strong>column-name</strong> space, the same space

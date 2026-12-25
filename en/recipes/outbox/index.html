@@ -1533,6 +1533,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#a-claim-is-a-lease" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A claim is a lease
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#recap" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2428,6 +2439,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#a-claim-is-a-lease" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A claim is a lease
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#recap" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2511,16 +2533,36 @@ be a second way to do the same thing.</p>
 <strong>disjoint</strong> batches instead of fighting over the same rows. The <code>attempts</code> counter is
 incremented <strong>on claim</strong>, so a row carries its own history — which is what a dead-letter
 policy reads.</p>
+<h2 id="a-claim-is-a-lease">A claim is a lease<a class="headerlink" href="#a-claim-is-a-lease" title="Permanent link">&para;</a></h2>
+<p>A relay that dies with a batch in hand calls neither <code>markSent</code> nor <code>markFailed</code>. So a
+claim holds for a while: once the lease (<code>leaseMs</code>, 5 minutes by default) runs out with
+no answer, the next <code>claim</code> hands the event out again.</p>
+<div class="language-ts highlight"><pre><span></span><code><span id="__span-3-1"><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="k">await</span><span class="w"> </span><span class="nx">outbox</span><span class="p">.</span><span class="nx">claim</span><span class="p">(</span><span class="mf">50</span><span class="p">,</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">leaseMs</span><span class="o">:</span><span class="w"> </span><span class="kt">60_000</span><span class="w"> </span><span class="p">});</span><span class="w">   </span><span class="c1">// one minute for the whole batch</span>
+</span></code></pre></div>
+<div class="admonition warning">
+<p class="admonition-title">The lease covers the batch, not the event</p>
+<p>It starts at the <code>claim</code> and holds for all of its events. Pick a value longer than
+publishing the whole batch takes: a relay that is merely slow loses its events to
+another one, and they go out twice.</p>
+</div>
+<p><code>markFailed</code> only changes an event in <code>pending</code> or <code>sending</code>, and returns <code>0</code> otherwise.
+A late failure from a relay that lost its lease therefore does not bring back an event
+another relay has already published.</p>
 <div class="admonition warning">
 <p class="admonition-title"><code>claim</code> does not exist on SQLite</p>
 <p>SQLite has no row locking, so <code>forUpdate</code> throws there — the project's policy is an
 explicit error, not a silent fallback. In a single-process relay, use <code>pending()</code> and
 your own <code>update</code>.</p>
+<p><code>pending()</code> returns <strong>only</strong> <code>pending</code> events: without <code>claim</code> there is no lease to
+bring back what was left in <code>sending</code>. When your relay starts, nothing else is being
+sent, so that is the moment to recover it:</p>
+<div class="language-ts highlight"><pre><span></span><code><span id="__span-4-1"><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="k">await</span><span class="w"> </span><span class="nx">outbox</span><span class="p">.</span><span class="nx">update</span><span class="p">({</span><span class="w"> </span><span class="nx">status</span><span class="o">:</span><span class="w"> </span><span class="s2">&quot;sending&quot;</span><span class="w"> </span><span class="p">},</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">status</span><span class="o">:</span><span class="w"> </span><span class="s2">&quot;pending&quot;</span><span class="w"> </span><span class="p">});</span>
+</span></code></pre></div>
 </div>
 <div class="admonition danger">
 <p class="admonition-title">Publishing is <em>at least once</em></p>
-<p>The relay can publish and die before <code>markSent</code>. The event goes out again on the next
-round. Consumers must be <strong>idempotent</strong> — that is a property of the pattern, not a
+<p>The relay can publish and die before <code>markSent</code>. The event goes out again when the
+lease runs out. Consumers must be <strong>idempotent</strong> — that is a property of the pattern, not a
 limitation of this implementation.</p>
 </div>
 <div class="admonition tip">
@@ -2534,7 +2576,8 @@ the row, <code>WHERE attempts &gt;= 10</code> is your dead-letter queue.</p>
 <li><code>outboxModel(table)</code> gives the schema; <code>OutboxRepository</code> gives the relay.</li>
 <li>Write the event and the business row in the same <code>transaction()</code>.</li>
 <li><code>claim</code> → publish → <code>markSent</code>, or <code>markFailed</code> with backoff.</li>
-<li>Two concurrent relays take disjoint batches (PostgreSQL). 🚀</li>
+<li>Two concurrent relays take disjoint batches (PostgreSQL).</li>
+<li>A claim runs out after <code>leaseMs</code>, and a dead relay's event is handed out again. 🚀</li>
 </ul>
 
 

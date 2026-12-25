@@ -2578,8 +2578,10 @@ ao SQL, e o nome da propriedade em tudo que volta para o TypeScript:</p>
 </span></code></pre></div>
 <p>Cobertura completa: <code>select</code> (projeção, <code>where</code>, <code>orderBy</code>, <code>groupBy</code>,
 agregações), <code>insert</code> (colunas, <code>ON CONFLICT</code> target e predicado, <code>returning</code>),
-<code>update</code> (<code>set</code> e <code>where</code>), <code>del</code>, joins (qualificação <code>"alias"."coluna"</code>),
-<code>BaseRepository</code>, active-record, e o <strong>IR das migrações</strong>.</p>
+<code>update</code> (<code>set</code> e <code>where</code>), <code>del</code>, joins (qualificação <code>"alias"."coluna"</code>), a
+referência com ponto a outra tabela (<code>col("users.createdAt")</code> numa subquery
+correlacionada, as colunas de um <code>UPDATE ... FROM</code>), <code>BaseRepository</code>, active-record,
+e o <strong>IR das migrações</strong>.</p>
 <div class="admonition check">
 <p class="admonition-title">Sem drift falso</p>
 <p>O IR de migração é gerado em espaço de <strong>nome de coluna</strong>, igual ao que a

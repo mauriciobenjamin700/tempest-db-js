@@ -1790,6 +1790,28 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#um-fragmento-sql-como-operando" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Um fragmento sql.* como operando
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#undefined-e-erro-nao-null" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        undefined é erro, não NULL
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#subquery-escalar" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2628,6 +2650,28 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#um-fragmento-sql-como-operando" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Um fragmento sql.* como operando
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#undefined-e-erro-nao-null" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        undefined é erro, não NULL
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#subquery-escalar" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2865,30 +2909,67 @@ menos uma?", <code>EXISTS</code> é a forma que o planner otimiza melhor.</p>
 forma objeto era ligado como parâmetro — a subquery comparava a coluna com a string
 <code>"users.id"</code>. Agora o <code>where</code> aceita expressão tanto no valor solto quanto dentro do
 operador (<code>{ total: { gt: col("orders.paid") } }</code>).</p>
+<p>O nome com ponto passa pelo <a href="../naming/">mapa de nomes</a> e pelos
+<a href="../custom-types/">tipos próprios</a> da tabela de fora: escreva a propriedade,
+<code>col("users.createdAt")</code>, seja qual for o nome da coluna no banco.</p>
+<h2 id="um-fragmento-sql-como-operando">Um fragmento <code>sql.*</code> como operando<a class="headerlink" href="#um-fragmento-sql-como-operando" title="Permanent link">&para;</a></h2>
+<p>O que <code>set()</code> e <code>values()</code> aceitam, uma condição também aceita — como valor solto, dentro
+de um operador, numa lista de <code>in</code> ou no <code>between</code>:</p>
+<div class="language-ts highlight"><pre><span></span><code><span id="__span-13-1"><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a><span class="k">import</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">select</span><span class="p">,</span><span class="w"> </span><span class="nx">sql</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="kr">from</span><span class="w"> </span><span class="s2">&quot;tempest-db-js&quot;</span><span class="p">;</span>
+</span><span id="__span-13-2"><a id="__codelineno-13-2" name="__codelineno-13-2" href="#__codelineno-13-2"></a>
+</span><span id="__span-13-3"><a id="__codelineno-13-3" name="__codelineno-13-3" href="#__codelineno-13-3"></a><span class="nx">select</span><span class="p">(</span><span class="nx">Session</span><span class="p">).</span><span class="nx">where</span><span class="p">({</span><span class="w"> </span><span class="nx">expiresAt</span><span class="o">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">lt</span><span class="o">:</span><span class="w"> </span><span class="kt">sql.now</span><span class="p">()</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="p">});</span>
+</span><span id="__span-13-4"><a id="__codelineno-13-4" name="__codelineno-13-4" href="#__codelineno-13-4"></a><span class="c1">// WHERE &quot;expiresAt&quot; &lt; now()</span>
+</span><span id="__span-13-5"><a id="__codelineno-13-5" name="__codelineno-13-5" href="#__codelineno-13-5"></a>
+</span><span id="__span-13-6"><a id="__codelineno-13-6" name="__codelineno-13-6" href="#__codelineno-13-6"></a><span class="nx">select</span><span class="p">(</span><span class="nx">Session</span><span class="p">).</span><span class="nx">where</span><span class="p">({</span><span class="w"> </span><span class="nx">expiresAt</span><span class="o">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">gt</span><span class="o">:</span><span class="w"> </span><span class="kt">sql.expr</span><span class="sb">`now() - </span><span class="si">${</span><span class="s2">&quot;1 hour&quot;</span><span class="si">}</span><span class="sb">::interval`</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="p">});</span>
+</span><span id="__span-13-7"><a id="__codelineno-13-7" name="__codelineno-13-7" href="#__codelineno-13-7"></a><span class="c1">// WHERE &quot;expiresAt&quot; &gt; now() - $1::interval</span>
+</span></code></pre></div>
+<p>Vale também para argumento de <code>fn.*</code>, para <code>val()</code> e para os ramos do <code>caseWhen</code>. Uma
+interpolação de <code>sql.expr</code> que já é uma expressão é renderizada, não ligada:
+<code>sql.expr`${col("hits")} + ${1}`</code> vira <code>"hits" + $1</code>.</p>
+<h2 id="undefined-e-erro-nao-null"><code>undefined</code> é erro, não <code>NULL</code><a class="headerlink" href="#undefined-e-erro-nao-null" title="Permanent link">&para;</a></h2>
+<div class="language-ts highlight"><pre><span></span><code><span id="__span-14-1"><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a><span class="nx">select</span><span class="p">(</span><span class="nx">User</span><span class="p">).</span><span class="nx">where</span><span class="p">({</span><span class="w"> </span><span class="nx">email</span><span class="o">:</span><span class="w"> </span><span class="kt">input.email</span><span class="w"> </span><span class="p">});</span>
+</span><span id="__span-14-2"><a id="__codelineno-14-2" name="__codelineno-14-2" href="#__codelineno-14-2"></a><span class="c1">// input.email é undefined → ❌ &quot;email&quot; is compared with undefined. …</span>
+</span></code></pre></div>
+<p>O driver liga <code>undefined</code> como <code>NULL</code>, e <code>= NULL</code> não casa com nenhuma linha: a query
+responderia "ninguém" por causa de uma variável que nunca foi preenchida. Omita a chave
+quando não há o que filtrar, e use <code>null</code> para casar com <code>NULL</code>.</p>
 <h2 id="subquery-escalar">Subquery escalar<a class="headerlink" href="#subquery-escalar" title="Permanent link">&para;</a></h2>
-<div class="language-ts highlight"><pre><span></span><code><span id="__span-13-1"><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a><span class="kd">const</span><span class="w"> </span><span class="nx">maior</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">select</span><span class="p">(</span><span class="nx">Order</span><span class="p">,</span><span class="w"> </span><span class="p">[</span><span class="s2">&quot;total&quot;</span><span class="p">])</span>
-</span><span id="__span-13-2"><a id="__codelineno-13-2" name="__codelineno-13-2" href="#__codelineno-13-2"></a><span class="w">  </span><span class="p">.</span><span class="nx">where</span><span class="p">({</span><span class="w"> </span><span class="nx">userId</span><span class="o">:</span><span class="w"> </span><span class="kt">col</span><span class="p">(</span><span class="s2">&quot;users.id&quot;</span><span class="p">)</span><span class="w"> </span><span class="p">})</span>
-</span><span id="__span-13-3"><a id="__codelineno-13-3" name="__codelineno-13-3" href="#__codelineno-13-3"></a><span class="w">  </span><span class="p">.</span><span class="nx">orderBy</span><span class="p">(</span><span class="s2">&quot;total&quot;</span><span class="p">,</span><span class="w"> </span><span class="s2">&quot;desc&quot;</span><span class="p">)</span>
-</span><span id="__span-13-4"><a id="__codelineno-13-4" name="__codelineno-13-4" href="#__codelineno-13-4"></a><span class="w">  </span><span class="p">.</span><span class="nx">limit</span><span class="p">(</span><span class="mf">1</span><span class="p">)</span>
-</span><span id="__span-13-5"><a id="__codelineno-13-5" name="__codelineno-13-5" href="#__codelineno-13-5"></a><span class="w">  </span><span class="p">.</span><span class="nx">asSubquery</span><span class="p">(</span><span class="s2">&quot;total&quot;</span><span class="p">);</span>
-</span><span id="__span-13-6"><a id="__codelineno-13-6" name="__codelineno-13-6" href="#__codelineno-13-6"></a>
-</span><span id="__span-13-7"><a id="__codelineno-13-7" name="__codelineno-13-7" href="#__codelineno-13-7"></a><span class="nx">select</span><span class="p">(</span><span class="nx">User</span><span class="p">).</span><span class="nx">where</span><span class="p">(</span><span class="nx">scalar</span><span class="p">(</span><span class="nx">maior</span><span class="p">).</span><span class="nx">gt</span><span class="p">(</span><span class="mf">100</span><span class="p">));</span>
+<div class="language-ts highlight"><pre><span></span><code><span id="__span-15-1"><a id="__codelineno-15-1" name="__codelineno-15-1" href="#__codelineno-15-1"></a><span class="kd">const</span><span class="w"> </span><span class="nx">maior</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">select</span><span class="p">(</span><span class="nx">Order</span><span class="p">,</span><span class="w"> </span><span class="p">[</span><span class="s2">&quot;total&quot;</span><span class="p">])</span>
+</span><span id="__span-15-2"><a id="__codelineno-15-2" name="__codelineno-15-2" href="#__codelineno-15-2"></a><span class="w">  </span><span class="p">.</span><span class="nx">where</span><span class="p">({</span><span class="w"> </span><span class="nx">userId</span><span class="o">:</span><span class="w"> </span><span class="kt">col</span><span class="p">(</span><span class="s2">&quot;users.id&quot;</span><span class="p">)</span><span class="w"> </span><span class="p">})</span>
+</span><span id="__span-15-3"><a id="__codelineno-15-3" name="__codelineno-15-3" href="#__codelineno-15-3"></a><span class="w">  </span><span class="p">.</span><span class="nx">orderBy</span><span class="p">(</span><span class="s2">&quot;total&quot;</span><span class="p">,</span><span class="w"> </span><span class="s2">&quot;desc&quot;</span><span class="p">)</span>
+</span><span id="__span-15-4"><a id="__codelineno-15-4" name="__codelineno-15-4" href="#__codelineno-15-4"></a><span class="w">  </span><span class="p">.</span><span class="nx">limit</span><span class="p">(</span><span class="mf">1</span><span class="p">)</span>
+</span><span id="__span-15-5"><a id="__codelineno-15-5" name="__codelineno-15-5" href="#__codelineno-15-5"></a><span class="w">  </span><span class="p">.</span><span class="nx">asSubquery</span><span class="p">(</span><span class="s2">&quot;total&quot;</span><span class="p">);</span>
+</span><span id="__span-15-6"><a id="__codelineno-15-6" name="__codelineno-15-6" href="#__codelineno-15-6"></a>
+</span><span id="__span-15-7"><a id="__codelineno-15-7" name="__codelineno-15-7" href="#__codelineno-15-7"></a><span class="nx">select</span><span class="p">(</span><span class="nx">User</span><span class="p">).</span><span class="nx">where</span><span class="p">(</span><span class="nx">scalar</span><span class="p">(</span><span class="nx">maior</span><span class="p">).</span><span class="nx">gt</span><span class="p">(</span><span class="mf">100</span><span class="p">));</span>
 </span></code></pre></div>
 <p><code>scalar()</code> recebe o resultado de <code>.asSubquery(coluna)</code>, não um builder solto — é o que
 fixa a projeção em <strong>uma</strong> coluna. Subquery escalar devolvendo duas colunas é erro de
 runtime em todo banco; aqui é erro de compilação.</p>
+<p>Numa query agrupada, cite uma coluna agrupada ou uma das agregações — só ela é projetada,
+seja qual for o filtro ou a ordenação da subquery:</p>
+<div class="language-ts highlight"><pre><span></span><code><span id="__span-16-1"><a id="__codelineno-16-1" name="__codelineno-16-1" href="#__codelineno-16-1"></a><span class="kd">const</span><span class="w"> </span><span class="nx">ativos</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">select</span><span class="p">(</span><span class="nx">Order</span><span class="p">)</span>
+</span><span id="__span-16-2"><a id="__codelineno-16-2" name="__codelineno-16-2" href="#__codelineno-16-2"></a><span class="w">  </span><span class="p">.</span><span class="nx">aggregate</span><span class="p">([</span><span class="s2">&quot;userId&quot;</span><span class="p">],</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">n</span><span class="o">:</span><span class="w"> </span><span class="kt">count</span><span class="p">()</span><span class="w"> </span><span class="p">})</span>
+</span><span id="__span-16-3"><a id="__codelineno-16-3" name="__codelineno-16-3" href="#__codelineno-16-3"></a><span class="w">  </span><span class="p">.</span><span class="nx">having</span><span class="p">({</span><span class="w"> </span><span class="nx">n</span><span class="o">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">gt</span><span class="o">:</span><span class="w"> </span><span class="kt">10</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="p">})</span>
+</span><span id="__span-16-4"><a id="__codelineno-16-4" name="__codelineno-16-4" href="#__codelineno-16-4"></a><span class="w">  </span><span class="p">.</span><span class="nx">asSubquery</span><span class="p">(</span><span class="s2">&quot;userId&quot;</span><span class="p">);</span>
+</span><span id="__span-16-5"><a id="__codelineno-16-5" name="__codelineno-16-5" href="#__codelineno-16-5"></a>
+</span><span id="__span-16-6"><a id="__codelineno-16-6" name="__codelineno-16-6" href="#__codelineno-16-6"></a><span class="nx">select</span><span class="p">(</span><span class="nx">User</span><span class="p">).</span><span class="nx">where</span><span class="p">({</span><span class="w"> </span><span class="nx">id</span><span class="o">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">in</span><span class="o">:</span><span class="w"> </span><span class="kt">ativos</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="p">});</span>
+</span><span id="__span-16-7"><a id="__codelineno-16-7" name="__codelineno-16-7" href="#__codelineno-16-7"></a><span class="c1">// WHERE &quot;id&quot; IN (SELECT &quot;userId&quot; FROM &quot;orders&quot; GROUP BY &quot;userId&quot; HAVING COUNT(*) &gt; $1)</span>
+</span><span id="__span-16-8"><a id="__codelineno-16-8" name="__codelineno-16-8" href="#__codelineno-16-8"></a>
+</span><span id="__span-16-9"><a id="__codelineno-16-9" name="__codelineno-16-9" href="#__codelineno-16-9"></a><span class="kd">const</span><span class="w"> </span><span class="nx">maior</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">select</span><span class="p">(</span><span class="nx">Order</span><span class="p">).</span><span class="nx">aggregate</span><span class="p">([],</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">maior</span><span class="o">:</span><span class="w"> </span><span class="kt">max</span><span class="p">(</span><span class="s2">&quot;total&quot;</span><span class="p">)</span><span class="w"> </span><span class="p">}).</span><span class="nx">asSubquery</span><span class="p">(</span><span class="s2">&quot;maior&quot;</span><span class="p">);</span>
+</span><span id="__span-16-10"><a id="__codelineno-16-10" name="__codelineno-16-10" href="#__codelineno-16-10"></a><span class="nx">select</span><span class="p">(</span><span class="nx">Order</span><span class="p">).</span><span class="nx">where</span><span class="p">(</span><span class="nx">col</span><span class="p">(</span><span class="s2">&quot;total&quot;</span><span class="p">).</span><span class="nx">eq</span><span class="p">(</span><span class="nx">scalar</span><span class="p">(</span><span class="nx">maior</span><span class="p">)));</span>
+</span></code></pre></div>
 <h2 id="alias-de-tabela-fora-do-join">Alias de tabela fora do join<a class="headerlink" href="#alias-de-tabela-fora-do-join" title="Permanent link">&para;</a></h2>
 <p><code>join(Model, "a")</code> sempre exigiu alias, então self-join funciona lá. Um <code>select()</code> comum
 não tinha como nomear a própria tabela — e é disso que uma subquery correlacionada sobre a
 <strong>mesma</strong> tabela precisa: sem alias, o <code>users</code> de dentro e o de fora são o mesmo nome.</p>
-<div class="language-ts highlight"><pre><span></span><code><span id="__span-14-1"><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a><span class="k">import</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">aliased</span><span class="p">,</span><span class="w"> </span><span class="nx">col</span><span class="p">,</span><span class="w"> </span><span class="nx">exists</span><span class="p">,</span><span class="w"> </span><span class="nx">select</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="kr">from</span><span class="w"> </span><span class="s2">&quot;tempest-db-js&quot;</span><span class="p">;</span>
-</span><span id="__span-14-2"><a id="__codelineno-14-2" name="__codelineno-14-2" href="#__codelineno-14-2"></a>
-</span><span id="__span-14-3"><a id="__codelineno-14-3" name="__codelineno-14-3" href="#__codelineno-14-3"></a><span class="kd">const</span><span class="w"> </span><span class="nx">sub</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">aliased</span><span class="p">(</span><span class="nx">Employee</span><span class="p">,</span><span class="w"> </span><span class="s2">&quot;sub&quot;</span><span class="p">);</span>
-</span><span id="__span-14-4"><a id="__codelineno-14-4" name="__codelineno-14-4" href="#__codelineno-14-4"></a>
-</span><span id="__span-14-5"><a id="__codelineno-14-5" name="__codelineno-14-5" href="#__codelineno-14-5"></a><span class="nx">select</span><span class="p">(</span><span class="nx">Employee</span><span class="p">).</span><span class="nx">where</span><span class="p">(</span>
-</span><span id="__span-14-6"><a id="__codelineno-14-6" name="__codelineno-14-6" href="#__codelineno-14-6"></a><span class="w">  </span><span class="nx">exists</span><span class="p">(</span><span class="nx">select</span><span class="p">(</span><span class="nx">sub</span><span class="p">).</span><span class="nx">where</span><span class="p">({</span><span class="w"> </span><span class="nx">managerId</span><span class="o">:</span><span class="w"> </span><span class="kt">col</span><span class="p">(</span><span class="s2">&quot;employees.id&quot;</span><span class="p">)</span><span class="w"> </span><span class="p">})),</span>
-</span><span id="__span-14-7"><a id="__codelineno-14-7" name="__codelineno-14-7" href="#__codelineno-14-7"></a><span class="p">);</span>
-</span><span id="__span-14-8"><a id="__codelineno-14-8" name="__codelineno-14-8" href="#__codelineno-14-8"></a><span class="c1">// WHERE EXISTS (SELECT * FROM &quot;employees&quot; AS &quot;sub&quot; WHERE &quot;managerId&quot; = &quot;employees&quot;.&quot;id&quot;)</span>
+<div class="language-ts highlight"><pre><span></span><code><span id="__span-17-1"><a id="__codelineno-17-1" name="__codelineno-17-1" href="#__codelineno-17-1"></a><span class="k">import</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">aliased</span><span class="p">,</span><span class="w"> </span><span class="nx">col</span><span class="p">,</span><span class="w"> </span><span class="nx">exists</span><span class="p">,</span><span class="w"> </span><span class="nx">select</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="kr">from</span><span class="w"> </span><span class="s2">&quot;tempest-db-js&quot;</span><span class="p">;</span>
+</span><span id="__span-17-2"><a id="__codelineno-17-2" name="__codelineno-17-2" href="#__codelineno-17-2"></a>
+</span><span id="__span-17-3"><a id="__codelineno-17-3" name="__codelineno-17-3" href="#__codelineno-17-3"></a><span class="kd">const</span><span class="w"> </span><span class="nx">sub</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">aliased</span><span class="p">(</span><span class="nx">Employee</span><span class="p">,</span><span class="w"> </span><span class="s2">&quot;sub&quot;</span><span class="p">);</span>
+</span><span id="__span-17-4"><a id="__codelineno-17-4" name="__codelineno-17-4" href="#__codelineno-17-4"></a>
+</span><span id="__span-17-5"><a id="__codelineno-17-5" name="__codelineno-17-5" href="#__codelineno-17-5"></a><span class="nx">select</span><span class="p">(</span><span class="nx">Employee</span><span class="p">).</span><span class="nx">where</span><span class="p">(</span>
+</span><span id="__span-17-6"><a id="__codelineno-17-6" name="__codelineno-17-6" href="#__codelineno-17-6"></a><span class="w">  </span><span class="nx">exists</span><span class="p">(</span><span class="nx">select</span><span class="p">(</span><span class="nx">sub</span><span class="p">).</span><span class="nx">where</span><span class="p">({</span><span class="w"> </span><span class="nx">managerId</span><span class="o">:</span><span class="w"> </span><span class="kt">col</span><span class="p">(</span><span class="s2">&quot;employees.id&quot;</span><span class="p">)</span><span class="w"> </span><span class="p">})),</span>
+</span><span id="__span-17-7"><a id="__codelineno-17-7" name="__codelineno-17-7" href="#__codelineno-17-7"></a><span class="p">);</span>
+</span><span id="__span-17-8"><a id="__codelineno-17-8" name="__codelineno-17-8" href="#__codelineno-17-8"></a><span class="c1">// WHERE EXISTS (SELECT * FROM &quot;employees&quot; AS &quot;sub&quot; WHERE &quot;managerId&quot; = &quot;employees&quot;.&quot;id&quot;)</span>
 </span></code></pre></div>
 <p><code>aliased(Model, "x")</code> devolve um <strong>model de verdade</strong>: mesmas colunas, mesma estratégia
 de nome, mesmos codecs. Serve em <code>select</code>, em <code>join</code>, em <code>col("x.coluna")</code> e na coerção de

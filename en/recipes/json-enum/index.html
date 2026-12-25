@@ -1371,6 +1371,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#any-json-value-not-only-objects" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Any JSON value, not only objects
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#enum-literal-union" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2406,6 +2417,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#any-json-value-not-only-objects" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Any JSON value, not only objects
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#enum-literal-union" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2506,29 +2528,75 @@ infers a <strong>literal union</strong> from the values you pass.</p>
 <p>Use <code>column.jsonb&lt;T&gt;()</code> to render <code>JSONB</code> (binary, indexable) on PostgreSQL.
 The API and the inference are identical — only the generated SQL type changes.</p>
 </div>
-<h2 id="enum-literal-union">Enum: literal union<a class="headerlink" href="#enum-literal-union" title="Permanent link">&para;</a></h2>
-<p><code>column.enum(...)</code> accepts the values as <code>const</code> arguments and infers the union:</p>
-<div class="language-ts highlight"><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="kd">class</span><span class="w"> </span><span class="nx">Ticket</span><span class="w"> </span><span class="k">extends</span><span class="w"> </span><span class="nx">Model</span><span class="w"> </span><span class="p">{</span>
-</span><span id="__span-2-2"><a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="w">  </span><span class="k">static</span><span class="w"> </span><span class="nx">tablename</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">&quot;tickets&quot;</span><span class="p">;</span>
-</span><span id="__span-2-3"><a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="w">  </span><span class="nx">id</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">column</span><span class="p">.</span><span class="nx">integer</span><span class="p">().</span><span class="nx">primaryKey</span><span class="p">();</span>
-</span><span id="__span-2-4"><a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a><span class="w">  </span><span class="nx">status</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">column</span><span class="p">.</span><span class="kd">enum</span><span class="p">(</span><span class="s2">&quot;open&quot;</span><span class="p">,</span><span class="w"> </span><span class="s2">&quot;pending&quot;</span><span class="p">,</span><span class="w"> </span><span class="s2">&quot;closed&quot;</span><span class="p">).</span><span class="nx">notNull</span><span class="p">();</span>
+<h2 id="any-json-value-not-only-objects">Any JSON value, not only objects<a class="headerlink" href="#any-json-value-not-only-objects" title="Permanent link">&para;</a></h2>
+<p>A JSON column holds a string, a number, a boolean or an array just as well, and gives back
+the value that was written — <code>"123"</code> stays a string:</p>
+<div class="language-ts highlight"><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="kd">class</span><span class="w"> </span><span class="nx">Setting</span><span class="w"> </span><span class="k">extends</span><span class="w"> </span><span class="nx">Model</span><span class="w"> </span><span class="p">{</span>
+</span><span id="__span-2-2"><a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="w">  </span><span class="k">static</span><span class="w"> </span><span class="nx">tablename</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">&quot;settings&quot;</span><span class="p">;</span>
+</span><span id="__span-2-3"><a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="w">  </span><span class="nx">key</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">column</span><span class="p">.</span><span class="nx">text</span><span class="p">().</span><span class="nx">primaryKey</span><span class="p">();</span>
+</span><span id="__span-2-4"><a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a><span class="w">  </span><span class="nx">value</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">column</span><span class="p">.</span><span class="nx">json</span><span class="o">&lt;</span><span class="nx">unknown</span><span class="o">&gt;</span><span class="p">();</span>
 </span><span id="__span-2-5"><a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a><span class="p">}</span>
 </span><span id="__span-2-6"><a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a>
-</span><span id="__span-2-7"><a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a><span class="kr">type</span><span class="w"> </span><span class="nx">TicketRow</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">InferModel</span><span class="o">&lt;</span><span class="ow">typeof</span><span class="w"> </span><span class="nx">Ticket</span><span class="o">&gt;</span><span class="p">;</span>
-</span><span id="__span-2-8"><a id="__codelineno-2-8" name="__codelineno-2-8" href="#__codelineno-2-8"></a><span class="c1">// { id: number; status: &quot;open&quot; | &quot;pending&quot; | &quot;closed&quot; }</span>
+</span><span id="__span-2-7"><a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a><span class="k">await</span><span class="w"> </span><span class="nx">session</span><span class="p">.</span><span class="nx">execute</span><span class="p">(</span><span class="nx">insert</span><span class="p">(</span><span class="nx">Setting</span><span class="p">).</span><span class="nx">values</span><span class="p">([</span>
+</span><span id="__span-2-8"><a id="__codelineno-2-8" name="__codelineno-2-8" href="#__codelineno-2-8"></a><span class="w">  </span><span class="p">{</span><span class="w"> </span><span class="nx">key</span><span class="o">:</span><span class="w"> </span><span class="s2">&quot;greeting&quot;</span><span class="p">,</span><span class="w"> </span><span class="nx">value</span><span class="o">:</span><span class="w"> </span><span class="s2">&quot;hello&quot;</span><span class="w"> </span><span class="p">},</span><span class="w">   </span><span class="c1">// stored as &quot;hello&quot;, with the quotes</span>
+</span><span id="__span-2-9"><a id="__codelineno-2-9" name="__codelineno-2-9" href="#__codelineno-2-9"></a><span class="w">  </span><span class="p">{</span><span class="w"> </span><span class="nx">key</span><span class="o">:</span><span class="w"> </span><span class="s2">&quot;code&quot;</span><span class="p">,</span><span class="w"> </span><span class="nx">value</span><span class="o">:</span><span class="w"> </span><span class="s2">&quot;123&quot;</span><span class="w"> </span><span class="p">},</span><span class="w">         </span><span class="c1">// read back as &quot;123&quot;, not as 123</span>
+</span><span id="__span-2-10"><a id="__codelineno-2-10" name="__codelineno-2-10" href="#__codelineno-2-10"></a><span class="w">  </span><span class="p">{</span><span class="w"> </span><span class="nx">key</span><span class="o">:</span><span class="w"> </span><span class="s2">&quot;active&quot;</span><span class="p">,</span><span class="w"> </span><span class="nx">value</span><span class="o">:</span><span class="w"> </span><span class="kt">true</span><span class="w"> </span><span class="p">},</span>
+</span><span id="__span-2-11"><a id="__codelineno-2-11" name="__codelineno-2-11" href="#__codelineno-2-11"></a><span class="p">])).</span><span class="nx">rowsAffected</span><span class="p">();</span>
+</span><span id="__span-2-12"><a id="__codelineno-2-12" name="__codelineno-2-12" href="#__codelineno-2-12"></a>
+</span><span id="__span-2-13"><a id="__codelineno-2-13" name="__codelineno-2-13" href="#__codelineno-2-13"></a><span class="nx">select</span><span class="p">(</span><span class="nx">Setting</span><span class="p">).</span><span class="nx">where</span><span class="p">({</span><span class="w"> </span><span class="nx">value</span><span class="o">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">eq</span><span class="o">:</span><span class="w"> </span><span class="s2">&quot;hello&quot;</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="p">});</span>
+</span></code></pre></div>
+<p>An operand is converted the same way, <code>eq</code> and <code>in</code> included. Pass an object to <code>eq</code>: on its
+own, one with a key such as <code>in</code> or <code>contains</code> reads as operators.</p>
+<div class="admonition danger">
+<p class="admonition-title">Pass the value, not its text</p>
+<p><code>values({ value: JSON.stringify(settings) })</code> stores a JSON <strong>string</strong> that has JSON
+inside, and reads back as that string. Hand over the object: the library writes the
+text.</p>
+</div>
+<div class="admonition note">
+<p class="admonition-title"><code>null</code> is the absence of a value</p>
+<p><code>null</code> in the column itself is SQL's <code>NULL</code>, which <code>isNull</code> finds. A JSON <code>null</code> lives
+inside a value (<code>[null]</code>, <code>{ a: null }</code>).</p>
+</div>
+<details class="info">
+<summary>Texts an older version stored on SQLite</summary>
+<p>Up to 0.11.3, a string went into a SQLite JSON column without quotes. A text that is not
+JSON is still read as that string, and <code>eq</code>, <code>ne</code>, <code>in</code> and <code>notIn</code> find it in either
+form. The same goes for a number stored as <code>42.0</code>. What cannot be told apart: a stored
+<code>123</code> or <code>true</code> that was a string reads as a number or a boolean, and <code>1.0</code> reads as the
+number even when it was <code>true</code> (<code>eq: true</code> finds it, and so does <code>eq: 1</code>). To convert
+the strings that are not JSON:</p>
+<div class="language-sql highlight"><pre><span></span><code><span id="__span-3-1"><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="k">UPDATE</span><span class="w"> </span><span class="n">settings</span><span class="w"> </span><span class="k">SET</span><span class="w"> </span><span class="n">value</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">json_quote</span><span class="p">(</span><span class="n">value</span><span class="p">)</span><span class="w"> </span><span class="k">WHERE</span><span class="w"> </span><span class="k">NOT</span><span class="w"> </span><span class="n">json_valid</span><span class="p">(</span><span class="n">value</span><span class="p">);</span>
+</span></code></pre></div>
+</details>
+<h2 id="enum-literal-union">Enum: literal union<a class="headerlink" href="#enum-literal-union" title="Permanent link">&para;</a></h2>
+<p><code>column.enum(...)</code> accepts the values as <code>const</code> arguments and infers the union:</p>
+<div class="language-ts highlight"><pre><span></span><code><span id="__span-4-1"><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="kd">class</span><span class="w"> </span><span class="nx">Ticket</span><span class="w"> </span><span class="k">extends</span><span class="w"> </span><span class="nx">Model</span><span class="w"> </span><span class="p">{</span>
+</span><span id="__span-4-2"><a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a><span class="w">  </span><span class="k">static</span><span class="w"> </span><span class="nx">tablename</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">&quot;tickets&quot;</span><span class="p">;</span>
+</span><span id="__span-4-3"><a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a><span class="w">  </span><span class="nx">id</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">column</span><span class="p">.</span><span class="nx">integer</span><span class="p">().</span><span class="nx">primaryKey</span><span class="p">();</span>
+</span><span id="__span-4-4"><a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a><span class="w">  </span><span class="nx">status</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">column</span><span class="p">.</span><span class="kd">enum</span><span class="p">(</span><span class="s2">&quot;open&quot;</span><span class="p">,</span><span class="w"> </span><span class="s2">&quot;pending&quot;</span><span class="p">,</span><span class="w"> </span><span class="s2">&quot;closed&quot;</span><span class="p">).</span><span class="nx">notNull</span><span class="p">();</span>
+</span><span id="__span-4-5"><a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a><span class="p">}</span>
+</span><span id="__span-4-6"><a id="__codelineno-4-6" name="__codelineno-4-6" href="#__codelineno-4-6"></a>
+</span><span id="__span-4-7"><a id="__codelineno-4-7" name="__codelineno-4-7" href="#__codelineno-4-7"></a><span class="kr">type</span><span class="w"> </span><span class="nx">TicketRow</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">InferModel</span><span class="o">&lt;</span><span class="ow">typeof</span><span class="w"> </span><span class="nx">Ticket</span><span class="o">&gt;</span><span class="p">;</span>
+</span><span id="__span-4-8"><a id="__codelineno-4-8" name="__codelineno-4-8" href="#__codelineno-4-8"></a><span class="c1">// { id: number; status: &quot;open&quot; | &quot;pending&quot; | &quot;closed&quot; }</span>
 </span></code></pre></div>
 <p>The type blocks values outside the set <strong>at compile time</strong>:</p>
-<div class="language-ts highlight"><pre><span></span><code><span id="__span-3-1"><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="nx">session</span><span class="p">.</span><span class="nx">execute</span><span class="p">(</span><span class="nx">insert</span><span class="p">(</span><span class="nx">Ticket</span><span class="p">).</span><span class="nx">values</span><span class="p">({</span><span class="w"> </span><span class="nx">status</span><span class="o">:</span><span class="w"> </span><span class="s2">&quot;open&quot;</span><span class="w"> </span><span class="p">}));</span><span class="w">     </span><span class="c1">// ✅</span>
-</span><span id="__span-3-2"><a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="c1">// session.execute(insert(Ticket).values({ status: &quot;urgent&quot; })); // ❌ won&#39;t compile</span>
-</span><span id="__span-3-3"><a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a>
-</span><span id="__span-3-4"><a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a><span class="c1">// and in the filter too:</span>
-</span><span id="__span-3-5"><a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a><span class="nx">session</span><span class="p">.</span><span class="nx">execute</span><span class="p">(</span><span class="nx">select</span><span class="p">(</span><span class="nx">Ticket</span><span class="p">).</span><span class="nx">where</span><span class="p">({</span><span class="w"> </span><span class="nx">status</span><span class="o">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="ow">in</span><span class="o">:</span><span class="w"> </span><span class="p">[</span><span class="s2">&quot;open&quot;</span><span class="p">,</span><span class="w"> </span><span class="s2">&quot;pending&quot;</span><span class="p">]</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="p">})).</span><span class="nx">all</span><span class="p">();</span>
+<div class="language-ts highlight"><pre><span></span><code><span id="__span-5-1"><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="nx">session</span><span class="p">.</span><span class="nx">execute</span><span class="p">(</span><span class="nx">insert</span><span class="p">(</span><span class="nx">Ticket</span><span class="p">).</span><span class="nx">values</span><span class="p">({</span><span class="w"> </span><span class="nx">status</span><span class="o">:</span><span class="w"> </span><span class="s2">&quot;open&quot;</span><span class="w"> </span><span class="p">}));</span><span class="w">     </span><span class="c1">// ✅</span>
+</span><span id="__span-5-2"><a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a><span class="c1">// session.execute(insert(Ticket).values({ status: &quot;urgent&quot; })); // ❌ won&#39;t compile</span>
+</span><span id="__span-5-3"><a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a>
+</span><span id="__span-5-4"><a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a><span class="c1">// and in the filter too:</span>
+</span><span id="__span-5-5"><a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a><span class="nx">session</span><span class="p">.</span><span class="nx">execute</span><span class="p">(</span><span class="nx">select</span><span class="p">(</span><span class="nx">Ticket</span><span class="p">).</span><span class="nx">where</span><span class="p">({</span><span class="w"> </span><span class="nx">status</span><span class="o">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="ow">in</span><span class="o">:</span><span class="w"> </span><span class="p">[</span><span class="s2">&quot;open&quot;</span><span class="p">,</span><span class="w"> </span><span class="s2">&quot;pending&quot;</span><span class="p">]</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="p">})).</span><span class="nx">all</span><span class="p">();</span>
 </span></code></pre></div>
 <div class="admonition info">
 <p class="admonition-title">Named enum on PostgreSQL</p>
 <p>On SQLite the enum becomes a <code>TEXT</code> checked at the type level. On PostgreSQL, the
 migration generates a real named <strong><code>CREATE TYPE ... AS ENUM</code></strong>. Same model, idiomatic
 DDL per dialect.</p>
+<p>Changing the values in the model changes the type in the next migration, and a <code>text</code>
+column can become an enum with the rows it has, as long as each one is a value of it.</p>
+<p>The type is called <code>&lt;table&gt;_&lt;column&gt;</code> and is renamed along with them. When it already
+has another name, a migration uses the type the column has, and <code>check</code> says so.
+Dropping the column or the table drops the type too, unless another table uses it.</p>
 </div>
 <h2 id="coercion-on-serialization">Coercion on serialization<a class="headerlink" href="#coercion-on-serialization" title="Permanent link">&para;</a></h2>
 <p><code>toJSON</code>/<code>fromDict</code> respect these types: JSON is serialized/parsed, and the enum is
@@ -2536,6 +2604,7 @@ validated as a string. See the <a href="../../reference/#serialization">Referenc
 <h2 id="recap">Recap<a class="headerlink" href="#recap" title="Permanent link">&para;</a></h2>
 <ul>
 <li><code>column.json&lt;T&gt;()</code> (or <code>jsonb&lt;T&gt;()</code>) carries the content type — typed reads and writes.</li>
+<li>Strings, numbers and booleans are JSON values too, and come back as they went in.</li>
 <li><code>column.enum("a", "b")</code> infers the literal union <code>"a" | "b"</code>; an out-of-set value won't compile.</li>
 <li>Enum becomes a named <code>CREATE TYPE</code> on PostgreSQL; checked <code>TEXT</code> on SQLite.</li>
 </ul>

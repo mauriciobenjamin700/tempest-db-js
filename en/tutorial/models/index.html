@@ -717,6 +717,28 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#decimals-on-sqlite" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Decimals on SQLite
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#a-date-is-a-day" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A date is a day
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#a-column-the-database-numbers-identity" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2457,6 +2479,28 @@
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
+  <a href="#decimals-on-sqlite" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Decimals on SQLite
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#a-date-is-a-day" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        A date is a day
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
   <a href="#a-column-the-database-numbers-identity" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2545,7 +2589,7 @@
 <p>Every table in tempest-db-js is a <strong>class</strong> that extends <code>Model</code>. The class fields are
 <strong>columns</strong>, created by the <code>column</code> factory. Let's model our first table: users.</p>
 <h2 id="step-1-declare-the-table">Step 1 — Declare the table<a class="headerlink" href="#step-1-declare-the-table" title="Permanent link">&para;</a></h2>
-<div class="language-ts highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="k">import</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">Model</span><span class="p">,</span><span class="w"> </span><span class="nx">column</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="kr">from</span><span class="w"> </span><span class="s2">&quot;tempest-db-js&quot;</span><span class="p">;</span>
+<div class="language-ts highlight"><pre><span></span><code><span id="__span-0-1"><a id="__codelineno-0-1" name="__codelineno-0-1" href="#__codelineno-0-1"></a><span class="k">import</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">Model</span><span class="p">,</span><span class="w"> </span><span class="nx">column</span><span class="p">,</span><span class="w"> </span><span class="nx">sql</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="kr">from</span><span class="w"> </span><span class="s2">&quot;tempest-db-js&quot;</span><span class="p">;</span>
 </span><span id="__span-0-2"><a id="__codelineno-0-2" name="__codelineno-0-2" href="#__codelineno-0-2"></a>
 </span><span id="__span-0-3"><a id="__codelineno-0-3" name="__codelineno-0-3" href="#__codelineno-0-3"></a><span class="kd">class</span><span class="w"> </span><span class="nx">User</span><span class="w"> </span><span class="k">extends</span><span class="w"> </span><span class="nx">Model</span><span class="w"> </span><span class="p">{</span>
 </span><span id="__span-0-4"><a id="__codelineno-0-4" name="__codelineno-0-4" href="#__codelineno-0-4"></a><span class="w">  </span><span class="k">static</span><span class="w"> </span><span class="nx">tablename</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">&quot;users&quot;</span><span class="p">;</span>
@@ -2553,7 +2597,7 @@
 </span><span id="__span-0-6"><a id="__codelineno-0-6" name="__codelineno-0-6" href="#__codelineno-0-6"></a><span class="w">  </span><span class="nx">name</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">column</span><span class="p">.</span><span class="nx">text</span><span class="p">().</span><span class="nx">notNull</span><span class="p">();</span>
 </span><span id="__span-0-7"><a id="__codelineno-0-7" name="__codelineno-0-7" href="#__codelineno-0-7"></a><span class="w">  </span><span class="nx">age</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">column</span><span class="p">.</span><span class="nx">integer</span><span class="p">().</span><span class="nx">notNull</span><span class="p">();</span>
 </span><span id="__span-0-8"><a id="__codelineno-0-8" name="__codelineno-0-8" href="#__codelineno-0-8"></a><span class="w">  </span><span class="nx">nickname</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">column</span><span class="p">.</span><span class="nx">text</span><span class="p">();</span><span class="w">                  </span><span class="c1">// no .notNull() → nullable</span>
-</span><span id="__span-0-9"><a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a><span class="w">  </span><span class="nx">createdAt</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">column</span><span class="p">.</span><span class="nx">timestamp</span><span class="p">().</span><span class="k">default</span><span class="p">(</span><span class="ow">new</span><span class="w"> </span><span class="nb">Date</span><span class="p">());</span>
+</span><span id="__span-0-9"><a id="__codelineno-0-9" name="__codelineno-0-9" href="#__codelineno-0-9"></a><span class="w">  </span><span class="nx">createdAt</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">column</span><span class="p">.</span><span class="nx">timestamp</span><span class="p">().</span><span class="k">default</span><span class="p">(</span><span class="nx">sql</span><span class="p">.</span><span class="nx">now</span><span class="p">());</span>
 </span><span id="__span-0-10"><a id="__codelineno-0-10" name="__codelineno-0-10" href="#__codelineno-0-10"></a><span class="p">}</span>
 </span></code></pre></div>
 <p>Three things to notice:</p>
@@ -2687,9 +2731,11 @@ generic types. Each one is a <strong>distinct SQL type</strong> mapped to the ri
 <li><code>varchar(n)</code> is bounded (<code>VARCHAR(n)</code>); <code>text</code> is unbounded (<code>TEXT</code>) — distinct
   SQL types, just like in SQLAlchemy.</li>
 <li><code>bigInteger</code> maps to <strong><code>bigint</code></strong> (not <code>number</code>) to preserve 64 bits without
-  losing precision.</li>
+  losing precision. An <code>integer</code> column that holds a value beyond 2^53 throws when
+  read: a <code>number</code> could only round it.</li>
 <li><code>numeric</code>/<code>decimal</code> map to <strong><code>string</code></strong> — JS has no exact decimal, and
-  stringifying preserves precision instead of throwing it into a float.</li>
+  stringifying preserves precision instead of throwing it into a float. Declare the
+  scale: see <a href="#decimals-on-sqlite">Decimals on SQLite</a>.</li>
 <li><code>enum("admin", "user")</code> infers the <strong>literal union</strong> <code>"admin" | "user"</code>.</li>
 </ul>
 </div>
@@ -2724,15 +2770,59 @@ generic types. Each one is a <strong>distinct SQL type</strong> mapped to the ri
 </tr>
 </tbody>
 </table>
+<h3 id="decimals-on-sqlite">Decimals on SQLite<a class="headerlink" href="#decimals-on-sqlite" title="Permanent link">&para;</a></h3>
+<p>PostgreSQL and MySQL store the exact decimal. SQLite has no such type: it stores <code>10.50</code>
+as the number <code>10.5</code>, with 15 significant digits. tempest-db-js covers the difference at
+both ends:</p>
+<div class="language-ts highlight"><pre><span></span><code><span id="__span-1-1"><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="kd">class</span><span class="w"> </span><span class="nx">Product</span><span class="w"> </span><span class="k">extends</span><span class="w"> </span><span class="nx">Model</span><span class="w"> </span><span class="p">{</span>
+</span><span id="__span-1-2"><a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="w">  </span><span class="k">static</span><span class="w"> </span><span class="kd">override</span><span class="w"> </span><span class="nx">tablename</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">&quot;products&quot;</span><span class="p">;</span>
+</span><span id="__span-1-3"><a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a><span class="w">  </span><span class="nx">id</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">column</span><span class="p">.</span><span class="nx">integer</span><span class="p">().</span><span class="nx">primaryKey</span><span class="p">();</span>
+</span><span id="__span-1-4"><a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a><span class="w">  </span><span class="nx">price</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">column</span><span class="p">.</span><span class="nx">numeric</span><span class="p">(</span><span class="mf">10</span><span class="p">,</span><span class="w"> </span><span class="mf">2</span><span class="p">);</span>
+</span><span id="__span-1-5"><a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a><span class="p">}</span>
+</span><span id="__span-1-6"><a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a>
+</span><span id="__span-1-7"><a id="__codelineno-1-7" name="__codelineno-1-7" href="#__codelineno-1-7"></a><span class="k">await</span><span class="w"> </span><span class="nx">session</span><span class="p">.</span><span class="nx">execute</span><span class="p">(</span><span class="nx">insert</span><span class="p">(</span><span class="nx">Product</span><span class="p">).</span><span class="nx">values</span><span class="p">({</span><span class="w"> </span><span class="nx">id</span><span class="o">:</span><span class="w"> </span><span class="kt">1</span><span class="p">,</span><span class="w"> </span><span class="nx">price</span><span class="o">:</span><span class="w"> </span><span class="s2">&quot;10.50&quot;</span><span class="w"> </span><span class="p">}));</span>
+</span><span id="__span-1-8"><a id="__codelineno-1-8" name="__codelineno-1-8" href="#__codelineno-1-8"></a><span class="p">(</span><span class="k">await</span><span class="w"> </span><span class="nx">session</span><span class="p">.</span><span class="nx">execute</span><span class="p">(</span><span class="nx">select</span><span class="p">(</span><span class="nx">Product</span><span class="p">))).</span><span class="nx">one</span><span class="p">().</span><span class="nx">price</span><span class="p">;</span><span class="w"> </span><span class="c1">// &quot;10.50&quot;</span>
+</span></code></pre></div>
+<ul>
+<li><strong>On read</strong>, the value comes out with the declared scale, rounded to it the way
+  PostgreSQL does when it stores one.</li>
+<li><strong>On write</strong>, a decimal with more than 15 significant digits throws
+  <code>ValidationError</code> instead of being silently rounded.</li>
+</ul>
+<div class="admonition warning">
+<p class="admonition-title">Without a scale, SQLite loses the trailing zeros</p>
+<p><code>column.numeric()</code> does not say how many decimals to show: <code>"10.50"</code> comes back as
+<code>"10.5"</code> on SQLite, and as <code>"10.50"</code> on PostgreSQL. On MySQL, <code>DECIMAL</code> without a
+scale keeps no decimals at all. Declare <code>column.numeric(10, 2)</code>.</p>
+</div>
+<h3 id="a-date-is-a-day">A <code>date</code> is a day<a class="headerlink" href="#a-date-is-a-day" title="Permanent link">&para;</a></h3>
+<p><code>column.date()</code> stores the <strong>day</strong> of the <code>Date</code>, in UTC, and gives it back as midnight
+UTC. A time that comes with it is dropped on write, on every database:</p>
+<div class="language-ts highlight"><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="kd">const</span><span class="w"> </span><span class="nx">noon</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="ow">new</span><span class="w"> </span><span class="nb">Date</span><span class="p">(</span><span class="s2">&quot;2026-01-15T12:00:00Z&quot;</span><span class="p">);</span>
+</span><span id="__span-2-2"><a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="k">await</span><span class="w"> </span><span class="nx">holidays</span><span class="p">.</span><span class="nx">create</span><span class="p">({</span><span class="w"> </span><span class="nx">id</span><span class="o">:</span><span class="w"> </span><span class="kt">1</span><span class="p">,</span><span class="w"> </span><span class="nx">day</span><span class="o">:</span><span class="w"> </span><span class="kt">noon</span><span class="w"> </span><span class="p">});</span>
+</span><span id="__span-2-3"><a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a>
+</span><span id="__span-2-4"><a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a><span class="p">(</span><span class="k">await</span><span class="w"> </span><span class="nx">holidays</span><span class="p">.</span><span class="nx">getById</span><span class="p">(</span><span class="mf">1</span><span class="p">)).</span><span class="nx">day</span><span class="p">;</span><span class="w">            </span><span class="c1">// 2026-01-15T00:00:00.000Z</span>
+</span><span id="__span-2-5"><a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a><span class="k">await</span><span class="w"> </span><span class="nx">holidays</span><span class="p">.</span><span class="nx">list</span><span class="p">({</span><span class="w"> </span><span class="nx">day</span><span class="o">:</span><span class="w"> </span><span class="kt">noon</span><span class="w"> </span><span class="p">});</span><span class="w">         </span><span class="c1">// finds it: an equality compares the day</span>
+</span><span id="__span-2-6"><a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a><span class="k">await</span><span class="w"> </span><span class="nx">holidays</span><span class="p">.</span><span class="nx">list</span><span class="p">({</span><span class="w"> </span><span class="nx">day</span><span class="o">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">lt</span><span class="o">:</span><span class="w"> </span><span class="kt">noon</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="p">});</span><span class="w"> </span><span class="c1">// finds it: midnight comes before noon</span>
+</span></code></pre></div>
+<p><code>eq</code>, <code>ne</code>, <code>in</code> and <code>notIn</code> ask for the day. <code>lt</code>, <code>lte</code>, <code>gt</code>, <code>gte</code> and <code>between</code> take
+the time of the operand into account, so <code>{ lt: new Date() }</code> includes today.</p>
+<div class="admonition info">
+<p class="admonition-title">Older SQLite rows with a time</p>
+<p>Up to 0.11.3, SQLite stored the time as well. Those rows are read as their day and
+found by it, in every comparison. What needs them normalized is a unique key, an
+upsert, <code>orderBy</code> and grouping:
+<a href="../../recipes/timestamps/#dates-written-by-011-on-sqlite">Dates written by 0.11</a>.</p>
+</div>
 <h3 id="a-column-the-database-numbers-identity">A column the database numbers (<code>identity</code>)<a class="headerlink" href="#a-column-the-database-numbers-identity" title="Permanent link">&para;</a></h3>
 <p>For a sequence that is <strong>not</strong> the primary key — a message's order of arrival, for
 instance:</p>
-<div class="language-ts highlight"><pre><span></span><code><span id="__span-1-1"><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="kd">class</span><span class="w"> </span><span class="nx">Message</span><span class="w"> </span><span class="k">extends</span><span class="w"> </span><span class="nx">Model</span><span class="w"> </span><span class="p">{</span>
-</span><span id="__span-1-2"><a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="w">  </span><span class="k">static</span><span class="w"> </span><span class="kd">override</span><span class="w"> </span><span class="nx">tablename</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">&quot;messages&quot;</span><span class="p">;</span>
-</span><span id="__span-1-3"><a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a><span class="w">  </span><span class="nx">id</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">column</span><span class="p">.</span><span class="nx">uuid</span><span class="p">().</span><span class="nx">primaryKey</span><span class="p">().</span><span class="k">default</span><span class="p">(</span><span class="nx">sql</span><span class="p">.</span><span class="nx">uuidv4</span><span class="p">());</span>
-</span><span id="__span-1-4"><a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a><span class="w">  </span><span class="nx">seq</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">column</span><span class="p">.</span><span class="nx">bigInteger</span><span class="p">().</span><span class="nx">identity</span><span class="p">().</span><span class="nx">unique</span><span class="p">();</span>
-</span><span id="__span-1-5"><a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a><span class="p">}</span>
-</span><span id="__span-1-6"><a id="__codelineno-1-6" name="__codelineno-1-6" href="#__codelineno-1-6"></a><span class="c1">// &quot;seq&quot; BIGINT NOT NULL GENERATED BY DEFAULT AS IDENTITY UNIQUE</span>
+<div class="language-ts highlight"><pre><span></span><code><span id="__span-3-1"><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="kd">class</span><span class="w"> </span><span class="nx">Message</span><span class="w"> </span><span class="k">extends</span><span class="w"> </span><span class="nx">Model</span><span class="w"> </span><span class="p">{</span>
+</span><span id="__span-3-2"><a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="w">  </span><span class="k">static</span><span class="w"> </span><span class="kd">override</span><span class="w"> </span><span class="nx">tablename</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">&quot;messages&quot;</span><span class="p">;</span>
+</span><span id="__span-3-3"><a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="w">  </span><span class="nx">id</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">column</span><span class="p">.</span><span class="nx">uuid</span><span class="p">().</span><span class="nx">primaryKey</span><span class="p">().</span><span class="k">default</span><span class="p">(</span><span class="nx">sql</span><span class="p">.</span><span class="nx">uuidv4</span><span class="p">());</span>
+</span><span id="__span-3-4"><a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a><span class="w">  </span><span class="nx">seq</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">column</span><span class="p">.</span><span class="nx">bigInteger</span><span class="p">().</span><span class="nx">identity</span><span class="p">().</span><span class="nx">unique</span><span class="p">();</span>
+</span><span id="__span-3-5"><a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a><span class="p">}</span>
+</span><span id="__span-3-6"><a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a><span class="c1">// &quot;seq&quot; BIGINT NOT NULL GENERATED BY DEFAULT AS IDENTITY UNIQUE</span>
 </span></code></pre></div>
 <p><code>.identity({ always: true })</code> refuses a value sent by the application. A migration adds,
 changes and drops the identity, and <code>tempest-db check</code> reports a database that differs from
@@ -2744,35 +2834,41 @@ the model.</p>
 </div>
 <h3 id="portable-defaults-sql">Portable defaults (<code>sql</code>)<a class="headerlink" href="#portable-defaults-sql" title="Permanent link">&para;</a></h3>
 <p>Beyond constant values, <code>.default()</code> accepts <strong>portable expressions</strong> from the
-<code>sql</code> namespace — the dialect renders the right SQL (<code>CURRENT_TIMESTAMP</code> on SQLite,
+<code>sql</code> namespace — the dialect renders the right SQL (<code>strftime(...)</code> on SQLite,
 <code>now()</code> on Postgres). It's the equivalent of SQLAlchemy's <code>func.now()</code>/<code>server_default</code>.</p>
-<div class="language-ts highlight"><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="k">import</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">Model</span><span class="p">,</span><span class="w"> </span><span class="nx">column</span><span class="p">,</span><span class="w"> </span><span class="nx">sql</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="kr">from</span><span class="w"> </span><span class="s2">&quot;tempest-db-js&quot;</span><span class="p">;</span>
-</span><span id="__span-2-2"><a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a>
-</span><span id="__span-2-3"><a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="kd">class</span><span class="w"> </span><span class="nx">Post</span><span class="w"> </span><span class="k">extends</span><span class="w"> </span><span class="nx">Model</span><span class="w"> </span><span class="p">{</span>
-</span><span id="__span-2-4"><a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a><span class="w">  </span><span class="k">static</span><span class="w"> </span><span class="nx">tablename</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">&quot;posts&quot;</span><span class="p">;</span>
-</span><span id="__span-2-5"><a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a><span class="w">  </span><span class="nx">id</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">column</span><span class="p">.</span><span class="nx">uuid</span><span class="p">().</span><span class="nx">primaryKey</span><span class="p">().</span><span class="k">default</span><span class="p">(</span><span class="nx">sql</span><span class="p">.</span><span class="nx">uuidv4</span><span class="p">());</span><span class="w">     </span><span class="c1">// generates the UUID in the DB</span>
-</span><span id="__span-2-6"><a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a><span class="w">  </span><span class="nx">title</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">column</span><span class="p">.</span><span class="nx">varchar</span><span class="p">(</span><span class="mf">120</span><span class="p">).</span><span class="nx">notNull</span><span class="p">();</span>
-</span><span id="__span-2-7"><a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a><span class="w">  </span><span class="nx">views</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">column</span><span class="p">.</span><span class="nx">integer</span><span class="p">().</span><span class="nx">notNull</span><span class="p">().</span><span class="k">default</span><span class="p">(</span><span class="mf">0</span><span class="p">);</span><span class="w">             </span><span class="c1">// literal</span>
-</span><span id="__span-2-8"><a id="__codelineno-2-8" name="__codelineno-2-8" href="#__codelineno-2-8"></a><span class="w">  </span><span class="nx">createdAt</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">column</span><span class="p">.</span><span class="nx">datetime</span><span class="p">().</span><span class="nx">notNull</span><span class="p">().</span><span class="k">default</span><span class="p">(</span><span class="nx">sql</span><span class="p">.</span><span class="nx">now</span><span class="p">());</span><span class="w">           </span><span class="c1">// filled on insert</span>
-</span><span id="__span-2-9"><a id="__codelineno-2-9" name="__codelineno-2-9" href="#__codelineno-2-9"></a><span class="w">  </span><span class="nx">updatedAt</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">column</span><span class="p">.</span><span class="nx">datetime</span><span class="p">().</span><span class="nx">notNull</span><span class="p">().</span><span class="k">default</span><span class="p">(</span><span class="nx">sql</span><span class="p">.</span><span class="nx">now</span><span class="p">()).</span><span class="nx">onUpdate</span><span class="p">(</span><span class="nx">sql</span><span class="p">.</span><span class="nx">now</span><span class="p">());</span><span class="w"> </span><span class="c1">// and on every update</span>
-</span><span id="__span-2-10"><a id="__codelineno-2-10" name="__codelineno-2-10" href="#__codelineno-2-10"></a><span class="p">}</span>
+<div class="language-ts highlight"><pre><span></span><code><span id="__span-4-1"><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="k">import</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">Model</span><span class="p">,</span><span class="w"> </span><span class="nx">column</span><span class="p">,</span><span class="w"> </span><span class="nx">sql</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="kr">from</span><span class="w"> </span><span class="s2">&quot;tempest-db-js&quot;</span><span class="p">;</span>
+</span><span id="__span-4-2"><a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a>
+</span><span id="__span-4-3"><a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a><span class="kd">class</span><span class="w"> </span><span class="nx">Post</span><span class="w"> </span><span class="k">extends</span><span class="w"> </span><span class="nx">Model</span><span class="w"> </span><span class="p">{</span>
+</span><span id="__span-4-4"><a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a><span class="w">  </span><span class="k">static</span><span class="w"> </span><span class="nx">tablename</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="s2">&quot;posts&quot;</span><span class="p">;</span>
+</span><span id="__span-4-5"><a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a><span class="w">  </span><span class="nx">id</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">column</span><span class="p">.</span><span class="nx">uuid</span><span class="p">().</span><span class="nx">primaryKey</span><span class="p">().</span><span class="k">default</span><span class="p">(</span><span class="nx">sql</span><span class="p">.</span><span class="nx">uuidv4</span><span class="p">());</span><span class="w">     </span><span class="c1">// generates the UUID in the DB</span>
+</span><span id="__span-4-6"><a id="__codelineno-4-6" name="__codelineno-4-6" href="#__codelineno-4-6"></a><span class="w">  </span><span class="nx">title</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">column</span><span class="p">.</span><span class="nx">varchar</span><span class="p">(</span><span class="mf">120</span><span class="p">).</span><span class="nx">notNull</span><span class="p">();</span>
+</span><span id="__span-4-7"><a id="__codelineno-4-7" name="__codelineno-4-7" href="#__codelineno-4-7"></a><span class="w">  </span><span class="nx">views</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">column</span><span class="p">.</span><span class="nx">integer</span><span class="p">().</span><span class="nx">notNull</span><span class="p">().</span><span class="k">default</span><span class="p">(</span><span class="mf">0</span><span class="p">);</span><span class="w">             </span><span class="c1">// literal</span>
+</span><span id="__span-4-8"><a id="__codelineno-4-8" name="__codelineno-4-8" href="#__codelineno-4-8"></a><span class="w">  </span><span class="nx">createdAt</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">column</span><span class="p">.</span><span class="nx">datetime</span><span class="p">().</span><span class="nx">notNull</span><span class="p">().</span><span class="k">default</span><span class="p">(</span><span class="nx">sql</span><span class="p">.</span><span class="nx">now</span><span class="p">());</span><span class="w">           </span><span class="c1">// filled on insert</span>
+</span><span id="__span-4-9"><a id="__codelineno-4-9" name="__codelineno-4-9" href="#__codelineno-4-9"></a><span class="w">  </span><span class="nx">updatedAt</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">column</span><span class="p">.</span><span class="nx">datetime</span><span class="p">().</span><span class="nx">notNull</span><span class="p">().</span><span class="k">default</span><span class="p">(</span><span class="nx">sql</span><span class="p">.</span><span class="nx">now</span><span class="p">()).</span><span class="nx">onUpdate</span><span class="p">(</span><span class="nx">sql</span><span class="p">.</span><span class="nx">now</span><span class="p">());</span><span class="w"> </span><span class="c1">// and on every update</span>
+</span><span id="__span-4-10"><a id="__codelineno-4-10" name="__codelineno-4-10" href="#__codelineno-4-10"></a><span class="p">}</span>
 </span></code></pre></div>
 <p>Available expressions: <code>sql.now()</code>, <code>sql.currentDate()</code>, <code>sql.currentTime()</code>,
 <code>sql.uuidv4()</code>, and <code>sql.raw("...")</code> (escape hatch). The default is <strong>stored on the
 column</strong> (<code>column.createdAt.defaultValue</code>) — it's what feeds the migration IR in
 Phase 6.</p>
+<div class="admonition warning">
+<p class="admonition-title"><code>.default(new Date())</code> is not the time of the insert</p>
+<p>The model is read once, when the process starts, and its date goes into every row. It is
+also another one in every process, so each <code>revision --autogenerate</code> finds a different
+default and <code>check</code> never passes; both warn about it. Use <code>sql.now()</code>.</p>
+</div>
 <h2 id="step-3-infer-the-row-type-select">Step 3 — Infer the row type (SELECT)<a class="headerlink" href="#step-3-infer-the-row-type-select" title="Permanent link">&para;</a></h2>
 <p>Here's the payoff. Use <code>InferModel</code> to extract the shape of a <strong>read row</strong>:</p>
-<div class="language-ts highlight"><pre><span></span><code><span id="__span-3-1"><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="k">import</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="kr">type</span><span class="w"> </span><span class="nx">InferModel</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="kr">from</span><span class="w"> </span><span class="s2">&quot;tempest-db-js&quot;</span><span class="p">;</span>
-</span><span id="__span-3-2"><a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>
-</span><span id="__span-3-3"><a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="kr">type</span><span class="w"> </span><span class="nx">UserRow</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">InferModel</span><span class="o">&lt;</span><span class="ow">typeof</span><span class="w"> </span><span class="nx">User</span><span class="o">&gt;</span><span class="p">;</span>
-</span><span id="__span-3-4"><a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a><span class="c1">// {</span>
-</span><span id="__span-3-5"><a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a><span class="c1">//   id: number;</span>
-</span><span id="__span-3-6"><a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a><span class="c1">//   name: string;</span>
-</span><span id="__span-3-7"><a id="__codelineno-3-7" name="__codelineno-3-7" href="#__codelineno-3-7"></a><span class="c1">//   age: number;</span>
-</span><span id="__span-3-8"><a id="__codelineno-3-8" name="__codelineno-3-8" href="#__codelineno-3-8"></a><span class="c1">//   nickname: string | null;   // nullable → becomes `| null`</span>
-</span><span id="__span-3-9"><a id="__codelineno-3-9" name="__codelineno-3-9" href="#__codelineno-3-9"></a><span class="c1">//   createdAt: Date | null;</span>
-</span><span id="__span-3-10"><a id="__codelineno-3-10" name="__codelineno-3-10" href="#__codelineno-3-10"></a><span class="c1">// }</span>
+<div class="language-ts highlight"><pre><span></span><code><span id="__span-5-1"><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="k">import</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="kr">type</span><span class="w"> </span><span class="nx">InferModel</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="kr">from</span><span class="w"> </span><span class="s2">&quot;tempest-db-js&quot;</span><span class="p">;</span>
+</span><span id="__span-5-2"><a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>
+</span><span id="__span-5-3"><a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a><span class="kr">type</span><span class="w"> </span><span class="nx">UserRow</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">InferModel</span><span class="o">&lt;</span><span class="ow">typeof</span><span class="w"> </span><span class="nx">User</span><span class="o">&gt;</span><span class="p">;</span>
+</span><span id="__span-5-4"><a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a><span class="c1">// {</span>
+</span><span id="__span-5-5"><a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a><span class="c1">//   id: number;</span>
+</span><span id="__span-5-6"><a id="__codelineno-5-6" name="__codelineno-5-6" href="#__codelineno-5-6"></a><span class="c1">//   name: string;</span>
+</span><span id="__span-5-7"><a id="__codelineno-5-7" name="__codelineno-5-7" href="#__codelineno-5-7"></a><span class="c1">//   age: number;</span>
+</span><span id="__span-5-8"><a id="__codelineno-5-8" name="__codelineno-5-8" href="#__codelineno-5-8"></a><span class="c1">//   nickname: string | null;   // nullable → becomes `| null`</span>
+</span><span id="__span-5-9"><a id="__codelineno-5-9" name="__codelineno-5-9" href="#__codelineno-5-9"></a><span class="c1">//   createdAt: Date | null;</span>
+</span><span id="__span-5-10"><a id="__codelineno-5-10" name="__codelineno-5-10" href="#__codelineno-5-10"></a><span class="c1">// }</span>
 </span></code></pre></div>
 <p>Notice the nullability: <code>name</code> and <code>age</code> have <code>.notNull()</code>, so they are
 <code>string</code>/<code>number</code>. <code>nickname</code> and <code>createdAt</code> don't — so tempest-db-js infers <code>| null</code>,
@@ -2787,16 +2883,16 @@ never drift apart.</p>
 <p>Inserting is different from reading. A column is <strong>optional</strong> on insert when the
 database knows what to do without you: it has a <strong>default</strong> (or is a primary
 key), <strong>or</strong> it accepts <code>NULL</code>. Use <code>InferInsert</code>:</p>
-<div class="language-ts highlight"><pre><span></span><code><span id="__span-4-1"><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="k">import</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="kr">type</span><span class="w"> </span><span class="nx">InferInsert</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="kr">from</span><span class="w"> </span><span class="s2">&quot;tempest-db-js&quot;</span><span class="p">;</span>
-</span><span id="__span-4-2"><a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a>
-</span><span id="__span-4-3"><a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a><span class="kr">type</span><span class="w"> </span><span class="nx">UserInsert</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">InferInsert</span><span class="o">&lt;</span><span class="ow">typeof</span><span class="w"> </span><span class="nx">User</span><span class="o">&gt;</span><span class="p">;</span>
-</span><span id="__span-4-4"><a id="__codelineno-4-4" name="__codelineno-4-4" href="#__codelineno-4-4"></a><span class="c1">// {</span>
-</span><span id="__span-4-5"><a id="__codelineno-4-5" name="__codelineno-4-5" href="#__codelineno-4-5"></a><span class="c1">//   name: string;              // required (notNull, no default)</span>
-</span><span id="__span-4-6"><a id="__codelineno-4-6" name="__codelineno-4-6" href="#__codelineno-4-6"></a><span class="c1">//   age: number;               // required (notNull, no default)</span>
-</span><span id="__span-4-7"><a id="__codelineno-4-7" name="__codelineno-4-7" href="#__codelineno-4-7"></a><span class="c1">//   id?: number;               // optional (PK)</span>
-</span><span id="__span-4-8"><a id="__codelineno-4-8" name="__codelineno-4-8" href="#__codelineno-4-8"></a><span class="c1">//   createdAt?: Date | null;   // optional (has a default)</span>
-</span><span id="__span-4-9"><a id="__codelineno-4-9" name="__codelineno-4-9" href="#__codelineno-4-9"></a><span class="c1">//   nickname?: string | null;  // optional (nullable → NULL is SQL&#39;s default)</span>
-</span><span id="__span-4-10"><a id="__codelineno-4-10" name="__codelineno-4-10" href="#__codelineno-4-10"></a><span class="c1">// }</span>
+<div class="language-ts highlight"><pre><span></span><code><span id="__span-6-1"><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="k">import</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="kr">type</span><span class="w"> </span><span class="nx">InferInsert</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="kr">from</span><span class="w"> </span><span class="s2">&quot;tempest-db-js&quot;</span><span class="p">;</span>
+</span><span id="__span-6-2"><a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a>
+</span><span id="__span-6-3"><a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a><span class="kr">type</span><span class="w"> </span><span class="nx">UserInsert</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">InferInsert</span><span class="o">&lt;</span><span class="ow">typeof</span><span class="w"> </span><span class="nx">User</span><span class="o">&gt;</span><span class="p">;</span>
+</span><span id="__span-6-4"><a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a><span class="c1">// {</span>
+</span><span id="__span-6-5"><a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a><span class="c1">//   name: string;              // required (notNull, no default)</span>
+</span><span id="__span-6-6"><a id="__codelineno-6-6" name="__codelineno-6-6" href="#__codelineno-6-6"></a><span class="c1">//   age: number;               // required (notNull, no default)</span>
+</span><span id="__span-6-7"><a id="__codelineno-6-7" name="__codelineno-6-7" href="#__codelineno-6-7"></a><span class="c1">//   id?: number;               // optional (PK)</span>
+</span><span id="__span-6-8"><a id="__codelineno-6-8" name="__codelineno-6-8" href="#__codelineno-6-8"></a><span class="c1">//   createdAt?: Date | null;   // optional (has a default)</span>
+</span><span id="__span-6-9"><a id="__codelineno-6-9" name="__codelineno-6-9" href="#__codelineno-6-9"></a><span class="c1">//   nickname?: string | null;  // optional (nullable → NULL is SQL&#39;s default)</span>
+</span><span id="__span-6-10"><a id="__codelineno-6-10" name="__codelineno-6-10" href="#__codelineno-6-10"></a><span class="c1">// }</span>
 </span></code></pre></div>
 <p>The only thing left required is what the database <strong>cannot</strong> fill in: a <code>notNull</code>
 column with no default.</p>
@@ -2815,8 +2911,8 @@ every existing insert at compile time while having nothing to say about it.</p>
 others is written as <code>NULL</code> for the rows that omit it. For a nullable column
 that is the same as omitting it; for a column <strong>with a default</strong> it is not, so
 the builder refuses rather than writing <code>NULL</code> in place of the default:</p>
-<div class="language-text highlight"><pre><span></span><code><span id="__span-5-1"><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a>values: &quot;tier&quot; has a default but is missing from some rows of this
-</span><span id="__span-5-2"><a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a>multi-row insert — ...
+<div class="language-text highlight"><pre><span></span><code><span id="__span-7-1"><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a>values: &quot;tier&quot; has a default but is missing from some rows of this
+</span><span id="__span-7-2"><a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a>multi-row insert — ...
 </span></code></pre></div>
 <p>Give the column in every row, or insert them separately.</p>
 </div>

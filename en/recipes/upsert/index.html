@@ -1152,6 +1152,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#reading-the-stored-row-and-the-incoming-one" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reading the stored row and the incoming one
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#portability" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2461,6 +2472,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#reading-the-stored-row-and-the-incoming-one" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reading the stored row and the incoming one
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#portability" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2539,6 +2561,11 @@ rejects it. Often you want to either <strong>ignore</strong> it (keep the existi
 </span></code></pre></div>
 <p>The first argument is the conflicting column(s) (a unique/PK constraint). The
 second is what to overwrite on conflict.</p>
+<p>The patch is a write like <code>update().set()</code>: a <a href="../custom-types/">custom type</a> is converted,
+a column with <a href="../timestamps/"><code>.onUpdate(...)</code></a> that the patch does not name takes that
+value — an upsert that hits a stored row refreshes its <code>updatedAt</code> — and a key whose value
+is <code>undefined</code> is left out. A patch with no column throws; <code>onConflictDoNothing</code> is the one
+that keeps the row.</p>
 <div class="admonition tip">
 <p class="admonition-title">Combine with RETURNING</p>
 <p><code>.returning()</code> works alongside — grab the final row (inserted or updated):</p>
@@ -2584,10 +2611,31 @@ different places of the clause:</p>
 </span><span id="__span-5-10"><a id="__codelineno-5-10" name="__codelineno-5-10" href="#__codelineno-5-10"></a><span class="w">  </span><span class="p">);</span>
 </span></code></pre></div>
 <p>See the <a href="../queue/">durable queue recipe</a> for the full use case.</p>
+<h2 id="reading-the-stored-row-and-the-incoming-one">Reading the stored row and the incoming one<a class="headerlink" href="#reading-the-stored-row-and-the-incoming-one" title="Permanent link">&para;</a></h2>
+<p>Two rows meet in a <code>DO UPDATE</code>. A bare column is the <strong>stored</strong> one; <code>sql.excluded</code> is the
+one being inserted — in the patch and in <code>updateWhere</code> alike:</p>
+<div class="language-ts highlight"><pre><span></span><code><span id="__span-6-1"><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="k">import</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">col</span><span class="p">,</span><span class="w"> </span><span class="nx">sql</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="kr">from</span><span class="w"> </span><span class="s2">&quot;tempest-db-js&quot;</span><span class="p">;</span>
+</span><span id="__span-6-2"><a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a>
+</span><span id="__span-6-3"><a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a><span class="nx">insert</span><span class="p">(</span><span class="nx">Reading</span><span class="p">)</span>
+</span><span id="__span-6-4"><a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a><span class="w">  </span><span class="p">.</span><span class="nx">values</span><span class="p">(</span><span class="nx">readings</span><span class="p">)</span>
+</span><span id="__span-6-5"><a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a><span class="w">  </span><span class="p">.</span><span class="nx">onConflictDoUpdate</span><span class="p">(</span>
+</span><span id="__span-6-6"><a id="__codelineno-6-6" name="__codelineno-6-6" href="#__codelineno-6-6"></a><span class="w">    </span><span class="p">[</span><span class="s2">&quot;sensor&quot;</span><span class="p">],</span>
+</span><span id="__span-6-7"><a id="__codelineno-6-7" name="__codelineno-6-7" href="#__codelineno-6-7"></a><span class="w">    </span><span class="p">{</span>
+</span><span id="__span-6-8"><a id="__codelineno-6-8" name="__codelineno-6-8" href="#__codelineno-6-8"></a><span class="w">      </span><span class="nx">value</span><span class="o">:</span><span class="w"> </span><span class="kt">sql.excluded</span><span class="p">(</span><span class="s2">&quot;value&quot;</span><span class="p">),</span>
+</span><span id="__span-6-9"><a id="__codelineno-6-9" name="__codelineno-6-9" href="#__codelineno-6-9"></a><span class="w">      </span><span class="nx">samples</span><span class="o">:</span><span class="w"> </span><span class="kt">sql.expr</span><span class="sb">`</span><span class="si">${</span><span class="nx">col</span><span class="p">(</span><span class="s2">&quot;samples&quot;</span><span class="p">)</span><span class="si">}</span><span class="sb"> + 1`</span><span class="p">,</span>
+</span><span id="__span-6-10"><a id="__codelineno-6-10" name="__codelineno-6-10" href="#__codelineno-6-10"></a><span class="w">    </span><span class="p">},</span>
+</span><span id="__span-6-11"><a id="__codelineno-6-11" name="__codelineno-6-11" href="#__codelineno-6-11"></a><span class="w">    </span><span class="p">{</span><span class="w"> </span><span class="nx">updateWhere</span><span class="o">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">readAt</span><span class="o">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">lt</span><span class="o">:</span><span class="w"> </span><span class="kt">sql.excluded</span><span class="p">(</span><span class="s2">&quot;readAt&quot;</span><span class="p">)</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="p">},</span><span class="w">  </span><span class="c1">// newer readings only</span>
+</span><span id="__span-6-12"><a id="__codelineno-6-12" name="__codelineno-6-12" href="#__codelineno-6-12"></a><span class="w">  </span><span class="p">);</span>
+</span><span id="__span-6-13"><a id="__codelineno-6-13" name="__codelineno-6-13" href="#__codelineno-6-13"></a><span class="c1">// DO UPDATE SET &quot;value&quot; = excluded.&quot;value&quot;, &quot;samples&quot; = &quot;readings&quot;.&quot;samples&quot; + 1</span>
+</span><span id="__span-6-14"><a id="__codelineno-6-14" name="__codelineno-6-14" href="#__codelineno-6-14"></a><span class="c1">//  WHERE &quot;readings&quot;.&quot;readAt&quot; &lt; excluded.&quot;readAt&quot;</span>
+</span></code></pre></div>
 <h2 id="portability">Portability<a class="headerlink" href="#portability" title="Permanent link">&para;</a></h2>
 <p><code>ON CONFLICT</code> works identically on <strong>SQLite</strong> and <strong>PostgreSQL</strong> — the dialect
 emits the same clause, predicate included. The <code>SET</code> values are parameterized
 (bound after the row values), never interpolated.</p>
+<p>The index predicate is the exception: a value in <code>where</code>/<code>indexWhere</code> is written into the
+statement, quoted, the way <code>CREATE INDEX</code> writes it. The database has to recognize the
+predicate of an index in it, and SQLite does not recognize one with a parameter.</p>
 <div class="admonition warning">
 <p class="admonition-title">MySQL</p>
 <p>MySQL uses <code>ON DUPLICATE KEY UPDATE</code>, which has no conflict target. A plain

@@ -2591,8 +2591,18 @@ dois juntos, mais os metadados que o front precisa.</p>
 <p>Um erro de digitação no campo de ordenação vira erro de compilação, não um
 <code>500</code> em produção.</p>
 </div>
+<div class="admonition info">
+<p class="admonition-title">A chave primária desempata</p>
+<p>Ordenar por <code>price</code> com vários produtos do mesmo preço deixa o banco livre para
+devolvê-los numa ordem diferente a cada página, e aí um aparece duas vezes e outro
+nunca. Por isso a chave primária entra sempre no fim do <code>ORDER BY</code>, na mesma direção,
+e é a ordem usada quando você não passa <code>orderBy</code>. Só fica de fora quando a coluna é
+<code>unique().notNull()</code>, que não empata.</p>
+</div>
 <h2 id="servindo-numa-rota-http">Servindo numa rota HTTP<a class="headerlink" href="#servindo-numa-rota-http" title="Permanent link">&para;</a></h2>
 <p>Como o <code>PaginationResult</code> é JSON-safe na estrutura, dá pra devolver direto:</p>
+<p><code>page</code> e <code>pageSize</code> podem vir direto da query string: <code>NaN</code> e infinito viram o default (1
+e 20), fração é truncada e o mínimo é 1.</p>
 <div class="language-ts highlight"><pre><span></span><code><span id="__span-3-1"><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="c1">// pseudo-rota (veja o exemplo REST API pra um app completo)</span>
 </span><span id="__span-3-2"><a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="k">async</span><span class="w"> </span><span class="kd">function</span><span class="w"> </span><span class="nx">listProducts</span><span class="p">(</span><span class="nx">query</span><span class="o">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">page?</span><span class="o">:</span><span class="w"> </span><span class="kt">number</span><span class="p">;</span><span class="w"> </span><span class="nx">size?</span><span class="o">:</span><span class="w"> </span><span class="kt">number</span><span class="w"> </span><span class="p">})</span><span class="w"> </span><span class="p">{</span>
 </span><span id="__span-3-3"><a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="nx">products</span><span class="p">.</span><span class="nx">paginate</span><span class="p">({</span>
@@ -2674,6 +2684,13 @@ cita uma coluna <code>unique().notNull()</code>: ela desempata sozinha, e a PK f
 isso, várias linhas gravadas no mesmo <code>now()</code> cairiam antes ou depois da fronteira, e a
 paginação repetiria a página ou pularia o resto.</p>
 </div>
+<div class="admonition info">
+<p class="admonition-title">Coluna que aceita nulo</p>
+<p>Pode ordenar por ela: cada linha aparece uma vez. Os nulos ficam onde o banco os
+ordena. No PostgreSQL, por último na ordem crescente; no SQLite, primeiro. Numa tabela
+grande, prefira ordenar por coluna <code>notNull</code>, porque a condição extra dos nulos pode
+impedir o banco de ir direto ao ponto do índice.</p>
+</div>
 <h3 id="ordenar-por-mais-de-uma-coluna">Ordenar por mais de uma coluna<a class="headerlink" href="#ordenar-por-mais-de-uma-coluna" title="Permanent link">&para;</a></h3>
 <p><code>orderBy</code> aceita uma lista, da mais significativa para a menos:</p>
 <div class="language-ts highlight"><pre><span></span><code><span id="__span-5-1"><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="k">await</span><span class="w"> </span><span class="nx">messages</span><span class="p">.</span><span class="nx">cursorPaginate</span><span class="p">({</span>
@@ -2702,6 +2719,7 @@ corrompido, de outra versão, ou gerado com <strong>outro <code>orderBy</code></
 <ul>
 <li><code>repository.paginate({ page, pageSize, orderBy, ascending, filters })</code>.</li>
 <li><code>orderBy</code> é uma coluna tipada do modelo — typo = erro de compilação.</li>
+<li>A chave primária completa a ordenação, então nenhuma linha se repete ou some entre páginas.</li>
 <li>Resultado: <code>{ items, total, page, pageSize, pages }</code>.</li>
 <li>Estrutura idêntica ao <code>BasePaginationSchema&lt;T&gt;</code> do <code>tempest-fastapi-sdk</code>.</li>
 <li><code>cursorPaginate</code> para tabela grande: sem <code>COUNT(*)</code>, fronteira estável, cursor opaco.</li>

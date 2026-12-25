@@ -2668,25 +2668,36 @@ constraint foi <strong>adicionado</strong>, <strong>removido</strong> ou <strong
 <p>Como tudo vira IR, o diff sabe emitir operações <strong>reversíveis</strong> quando um constraint muda:</p>
 <div class="language-ts highlight"><pre><span></span><code><span id="__span-6-1"><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="k">import</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">diffSchema</span><span class="p">,</span><span class="w"> </span><span class="nx">reflectSchema</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="kr">from</span><span class="w"> </span><span class="s2">&quot;tempest-db-js/migrations&quot;</span><span class="p">;</span>
 </span><span id="__span-6-2"><a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a>
-</span><span id="__span-6-3"><a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a><span class="kd">const</span><span class="w"> </span><span class="nx">ops</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">diffSchema</span><span class="p">(</span><span class="nx">reflectSchema</span><span class="p">([</span><span class="nx">MembershipV1</span><span class="p">]),</span><span class="w"> </span><span class="nx">reflectSchema</span><span class="p">([</span><span class="nx">MembershipV2</span><span class="p">]));</span>
-</span><span id="__span-6-4"><a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a><span class="c1">// → [{ kind: &quot;add_constraint&quot;, ... }] ou [{ kind: &quot;drop_constraint&quot;, ... }]</span>
+</span><span id="__span-6-3"><a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a><span class="kd">const</span><span class="w"> </span><span class="nx">ops</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">diffSchema</span><span class="p">(</span><span class="nx">reflectSchema</span><span class="p">([</span><span class="nx">MembershipV1</span><span class="p">]),</span><span class="w"> </span><span class="nx">reflectSchema</span><span class="p">([</span><span class="nx">MembershipV2</span><span class="p">]),</span><span class="w"> </span><span class="p">{</span>
+</span><span id="__span-6-4"><a id="__codelineno-6-4" name="__codelineno-6-4" href="#__codelineno-6-4"></a><span class="w">  </span><span class="nx">dialect</span><span class="o">:</span><span class="w"> </span><span class="s2">&quot;postgresql&quot;</span><span class="p">,</span>
+</span><span id="__span-6-5"><a id="__codelineno-6-5" name="__codelineno-6-5" href="#__codelineno-6-5"></a><span class="p">});</span>
+</span><span id="__span-6-6"><a id="__codelineno-6-6" name="__codelineno-6-6" href="#__codelineno-6-6"></a><span class="c1">// → [{ kind: &quot;add_constraint&quot;, ... }] ou [{ kind: &quot;drop_constraint&quot;, ... }]</span>
 </span></code></pre></div>
 <ul>
 <li><strong>PostgreSQL / MySQL:</strong> viram <code>ALTER TABLE ... ADD CONSTRAINT</code> / <code>DROP CONSTRAINT</code>
   (no MySQL, <code>DROP INDEX</code> / <code>DROP FOREIGN KEY</code>).</li>
 <li><strong>SQLite:</strong> não suporta <code>ALTER</code> de constraint — o diff direciona pra um <em>rebuild</em> de
   tabela (<code>recreate_table</code>), o mesmo caminho que o SQLite usa pra qualquer mudança que não
-  seja um <code>ADD COLUMN</code>.</li>
+  seja acrescentar ou apagar uma coluna simples.</li>
 </ul>
+<p>Trocar a ação de uma chave estrangeira (<code>cascade</code> por <code>set null</code>) ou pôr <code>.unique()</code> numa
+coluna que já existe também é mudança de constraint: a antiga sai e a nova entra, sem
+tocar no resto da coluna.</p>
+<div class="admonition info">
+<p class="admonition-title">A mesma chave dita duas vezes é uma só</p>
+<p><code>.primaryKey().unique()</code>, ou <code>.unique()</code> numa coluna que o <code>tableArgs</code> também lista,
+criam uma constraint. É o que o <code>CREATE TABLE</code> faz, e a migração segue a mesma conta.</p>
+</div>
 <h2 id="drift">Drift<a class="headerlink" href="#drift" title="Permanent link">&para;</a></h2>
 <p>O <code>checkDrift</code> compara o modelo contra o banco vivo e enxerga FK/UNIQUE de forma
 <strong>normalizada</strong> — não importa se você declarou por coluna ou por <code>tableArgs</code>, ele compara
-pelas colunas/tabela-alvo:</p>
+pelas colunas, pela tabela-alvo e pelas ações. O que sobra no banco também aparece:</p>
 <div class="language-ts highlight"><pre><span></span><code><span id="__span-7-1"><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="k">import</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">checkDrift</span><span class="p">,</span><span class="w"> </span><span class="nx">NodeSqliteDriver</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="kr">from</span><span class="w"> </span><span class="s2">&quot;tempest-db-js&quot;</span><span class="p">;</span>
 </span><span id="__span-7-2"><a id="__codelineno-7-2" name="__codelineno-7-2" href="#__codelineno-7-2"></a>
 </span><span id="__span-7-3"><a id="__codelineno-7-3" name="__codelineno-7-3" href="#__codelineno-7-3"></a><span class="kd">const</span><span class="w"> </span><span class="nx">issues</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">checkDrift</span><span class="p">(</span><span class="nx">driver</span><span class="p">,</span><span class="w"> </span><span class="p">[</span><span class="nx">User</span><span class="p">,</span><span class="w"> </span><span class="nx">Post</span><span class="p">,</span><span class="w"> </span><span class="nx">Membership</span><span class="p">]);</span>
 </span><span id="__span-7-4"><a id="__codelineno-7-4" name="__codelineno-7-4" href="#__codelineno-7-4"></a><span class="c1">// [] = sem drift; senão, mensagens do tipo:</span>
-</span><span id="__span-7-5"><a id="__codelineno-7-5" name="__codelineno-7-5" href="#__codelineno-7-5"></a><span class="c1">// &#39;foreign key &quot;posts: authorId=&gt;users(id)&quot; is missing from the database&#39;</span>
+</span><span id="__span-7-5"><a id="__codelineno-7-5" name="__codelineno-7-5" href="#__codelineno-7-5"></a><span class="c1">// &#39;foreign key &quot;posts: authorId=&gt;users(id) on delete cascade&quot; is missing from the database&#39;</span>
+</span><span id="__span-7-6"><a id="__codelineno-7-6" name="__codelineno-7-6" href="#__codelineno-7-6"></a><span class="c1">// &#39;unique constraint &quot;users: (email)&quot; exists in the database but not in the model&#39;</span>
 </span></code></pre></div>
 <h2 id="check-e-indices"><code>CHECK</code> e índices<a class="headerlink" href="#check-e-indices" title="Permanent link">&para;</a></h2>
 <p><code>tableArgs</code> conhece quatro coisas: <code>unique</code>, <code>foreignKey</code>, <strong><code>check</code></strong> e <strong><code>index</code></strong>.</p>
@@ -2714,22 +2725,30 @@ pelas colunas/tabela-alvo:</p>
 <p><code>check(col("total").gte(0))</code> usa a <strong>mesma</strong> linguagem do <code>where</code>. Uma string crua
 teria de ser comparada textualmente para decidir se o schema mudou — e duas grafias da
 mesma regra apareceriam como mudança a cada diff.</p>
-</div>
-<div class="admonition danger">
-<p class="admonition-title">Índice não declarado é invisível — e some no rebuild</p>
-<p>Índice criado à mão por fora não entra no IR, então a migração nunca o cria; pior, no
-SQLite uma mudança de coluna <strong>reconstrói a tabela</strong>, e o índice ligado à tabela
-antiga vai junto. Declarar no <code>tableArgs</code> põe o índice no mesmo lugar das colunas que
-ele cobre — e o rebuild o recria.</p>
+<p>Os valores passam pela mesma conversão de uma query: num <code>customType</code> que guarda
+centavos, <code>{ price: { gte: 1 } }</code> vira <code>"price" &gt;= 100</code> no banco.</p>
 </div>
 <div class="admonition warning">
-<p class="admonition-title">Drift enxerga índice, não <code>CHECK</code></p>
-<p><code>tempest-db check</code> compara os índices explícitos (nome, colunas, unicidade) nos dois
-bancos. <strong><code>CHECK</code> fica de fora</strong>: o banco devolve a expressão como texto SQL, e
-comparar texto com a árvore de condição acusaria diferença a cada diferença de grafia.
-O <code>CHECK</code> continua sendo criado e derrubado pelas migrações — ele só não é comparado.</p>
-<p>Índice <strong>parcial</strong> também fica fora da comparação, pelo mesmo motivo (o predicado
-volta como texto).</p>
+<p class="admonition-title">Índice não declarado aparece como drift</p>
+<p>Índice criado à mão por fora não entra no IR, então nenhuma migração o cria no próximo
+banco, e o <code>check</code> o reporta como sobrando. O rebuild do SQLite o recria, mas declarar
+no <code>tableArgs</code> põe o índice no mesmo lugar das colunas que ele cobre. A exceção é o
+índice sobre uma expressão, que o modelo não sabe declarar: esse o <code>check</code> ignora.</p>
+</div>
+<div class="admonition info">
+<p class="admonition-title">O que o drift enxerga de um índice e de um <code>CHECK</code></p>
+<p><code>tempest-db check</code> compara nome, colunas, unicidade e se o índice é <strong>parcial</strong>. O
+predicado em si volta do banco como texto SQL, e comparar texto com a árvore de
+condição acusaria cada diferença de grafia. Pelo mesmo motivo, um <code>CHECK</code> é comparado
+só pelo nome no PostgreSQL e não é comparado no SQLite. As migrações criam, trocam e
+derrubam os dois normalmente.</p>
+</div>
+<div class="admonition info">
+<p class="admonition-title">Nome com mais de 63 bytes no PostgreSQL</p>
+<p>O PostgreSQL corta o nome sem erro, e dois índices de uma tabela de nome longo virariam
+o mesmo. A migração corta antes e termina o nome com um código de 8 dígitos
+(<code>ix_…_configura_1f3870be</code>). O nome só cortado, de um banco criado por uma versão
+anterior, continua aceito.</p>
 </div>
 <table>
 <thead>

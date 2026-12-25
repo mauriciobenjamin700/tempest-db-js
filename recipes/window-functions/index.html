@@ -2463,6 +2463,9 @@ ocupa na região dela".</p>
 </span></code></pre></div>
 <p><code>compute()</code> projeta expressões por alias — e, ao contrário do <code>aggregate()</code>, <strong>não
 agrupa</strong>: toda linha continua lá.</p>
+<p>Um valor que vem de uma coluna é lido como essa coluna: <code>lag("createdAt")</code> é um <code>Date</code> e
+<code>lag("active")</code> um booleano, em qualquer banco, e o mesmo vale para um simples
+<code>col("createdAt")</code> com alias. Contagens, somas e posições são números.</p>
 <h2 id="as-funcoes">As funções<a class="headerlink" href="#as-funcoes" title="Permanent link">&para;</a></h2>
 <table>
 <thead>

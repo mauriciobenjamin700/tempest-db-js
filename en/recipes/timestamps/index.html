@@ -1029,6 +1029,34 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#dates-written-by-011-on-sqlite" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Dates written by 0.11 on SQLite
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Dates written by 0.11 on SQLite">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#when-the-update-answers-unique-constraint-failed" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        When the UPDATE answers UNIQUE constraint failed
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#useful-variations" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2439,6 +2467,34 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#dates-written-by-011-on-sqlite" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Dates written by 0.11 on SQLite
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Dates written by 0.11 on SQLite">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#when-the-update-answers-unique-constraint-failed" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        When the UPDATE answers UNIQUE constraint failed
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#useful-variations" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2490,12 +2546,13 @@
 last updated — but setting that by hand on every <code>insert</code>/<code>update</code> is easy to forget and
 easy to get wrong.</p>
 <p><strong>Solution:</strong> let the <strong>database</strong> fill it in, with portable defaults (<code>sql.now()</code>) and
-<code>onUpdate(...)</code>. tempest-db-js renders the right SQL per dialect (<code>CURRENT_TIMESTAMP</code>
-on SQLite, <code>now()</code> on PostgreSQL).</p>
+<code>onUpdate(...)</code>. tempest-db-js renders the right SQL per dialect (<code>strftime(...)</code> on
+SQLite, <code>now()</code> on PostgreSQL).</p>
 <h2 id="the-theory-in-one-sentence">The theory in one sentence<a class="headerlink" href="#the-theory-in-one-sentence" title="Permanent link">&para;</a></h2>
 <ul>
 <li><code>.default(sql.now())</code> → the value is filled in <strong>on INSERT</strong> if you don't pass anything.</li>
-<li><code>.onUpdate(sql.now())</code> → the value is <strong>reapplied on every UPDATE</strong>, automatically.</li>
+<li><code>.onUpdate(sql.now())</code> → the value is <strong>reapplied on every UPDATE</strong>, automatically —
+  including the <code>DO UPDATE</code> of an <a href="../upsert/">upsert</a>.</li>
 </ul>
 <p>It's the same model as SQLAlchemy's <code>server_default</code> + <code>onupdate</code>.</p>
 <div class="admonition tip">
@@ -2555,20 +2612,86 @@ the process. The zone that counts is the one the pool opens with: do not use
 changing the server's <code>TimeZone</code> changes what the old rows mean.
 <code>column.datetime({ timezone: true })</code> (<code>TIMESTAMPTZ</code>) has neither problem.</p>
 </div>
+<div class="admonition info">
+<p class="admonition-title">On SQLite, a date is a text</p>
+<p>SQLite has no type for a date and time: the column holds the text
+<code>2026-01-31T10:00:00.000Z</code>, and <code>sql.now()</code> writes in that same format.
+<code>sql.currentDate()</code> writes the day the way a <code>date</code> column holds it,
+<code>2026-01-31T00:00:00.000Z</code>.</p>
+<p>A table created outside the package often has <code>DEFAULT CURRENT_TIMESTAMP</code>, which
+writes <code>2026-01-31 10:00:00</code>, in UTC. The package reads that text as UTC, and a filter
+(<code>eq</code>, <code>gt</code>, <code>in</code>, <code>between</code>…) on the column gets the rows of both formats right,
+still using the index. What the database does with the text on its own stays wrong
+within one day: <code>orderBy</code>, <code>min</code>/<code>max</code>, a comparison between two columns and raw SQL.
+If the table mixes both formats, convert the old rows and change the default:</p>
+<div class="language-sql highlight"><pre><span></span><code><span id="__span-3-1"><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="k">UPDATE</span><span class="w"> </span><span class="n">articles</span>
+</span><span id="__span-3-2"><a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="k">SET</span><span class="w"> </span><span class="ss">&quot;createdAt&quot;</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">strftime</span><span class="p">(</span><span class="s1">&#39;%Y-%m-%dT%H:%M:%fZ&#39;</span><span class="p">,</span><span class="w"> </span><span class="ss">&quot;createdAt&quot;</span><span class="p">)</span>
+</span><span id="__span-3-3"><a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="k">WHERE</span><span class="w"> </span><span class="ss">&quot;createdAt&quot;</span><span class="w"> </span><span class="k">NOT</span><span class="w"> </span><span class="k">LIKE</span><span class="w"> </span><span class="s1">&#39;%T%&#39;</span><span class="p">;</span>
+</span></code></pre></div>
+</div>
+<h2 id="dates-written-by-011-on-sqlite">Dates written by 0.11 on SQLite<a class="headerlink" href="#dates-written-by-011-on-sqlite" title="Permanent link">&para;</a></h2>
+<p>Up to 0.11.3, a <code>column.date()</code> on SQLite stored the time of the <code>Date</code> it was given:
+<code>2026-01-31T15:30:00.000Z</code>. The package now writes midnight, and reads an old row as its
+day. A comparison (<code>eq</code>, <code>ne</code>, <code>in</code>, <code>lt</code>, <code>between</code>, a <code>join</code>…) finds the rows of both
+kinds. If you use the column only as a day, your filters need no change.</p>
+<div class="admonition danger">
+<p class="admonition-title">If you filtered by the time, change the column before you upgrade</p>
+<p>An old row now counts as the <strong>midnight</strong> of its day, so <code>lt</code>, <code>lte</code>, <code>gt</code>, <code>gte</code> and
+<code>between</code> may pick other rows. With a row written on January 31 at 15:00,
+<code>delete({ day: { lt: new Date("2026-01-31T12:00:00Z") } })</code> left it alone on 0.11 and
+deletes it now. If the time matters, declare the column as <code>column.datetime()</code> before you
+upgrade, and do not run the <code>UPDATE</code> below: it drops the time.</p>
+</div>
+<p>What SQLite does with the text on its own still sees two different values for one day:</p>
+<ul>
+<li>a <strong>unique key</strong>, and with it <code>bulkUpsert</code> and <code>onConflictDoUpdate</code>: an old row is not
+  recognized as the same one, and a second row goes in;</li>
+<li><code>groupBy</code>, <code>distinct</code>, and the order of two rows of the same day.</li>
+</ul>
+<p>If the column is in one of those, normalize it once, with a backup at hand:</p>
+<div class="language-sql highlight"><pre><span></span><code><span id="__span-4-1"><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="k">UPDATE</span><span class="w"> </span><span class="n">bookings</span>
+</span><span id="__span-4-2"><a id="__codelineno-4-2" name="__codelineno-4-2" href="#__codelineno-4-2"></a><span class="k">SET</span><span class="w"> </span><span class="k">day</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="n">substr</span><span class="p">(</span><span class="k">day</span><span class="p">,</span><span class="w"> </span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="mi">10</span><span class="p">)</span><span class="w"> </span><span class="o">||</span><span class="w"> </span><span class="s1">&#39;T00:00:00.000Z&#39;</span>
+</span><span id="__span-4-3"><a id="__codelineno-4-3" name="__codelineno-4-3" href="#__codelineno-4-3"></a><span class="k">WHERE</span><span class="w"> </span><span class="k">day</span><span class="w"> </span><span class="k">NOT</span><span class="w"> </span><span class="k">LIKE</span><span class="w"> </span><span class="s1">&#39;%T00:00:00.000Z&#39;</span><span class="p">;</span>
+</span></code></pre></div>
+<div class="admonition tip">
+<p class="admonition-title">Index a day that joins two tables</p>
+<p>On SQLite, a <code>join</code> compares two <code>date</code> columns by a range, so that it finds the rows of
+both kinds. SQLite uses an index of the table for that, but does not make a temporary
+one as it does for <code>=</code>. If the day is the <strong>only</strong> key of the join, create an index on it
+in one of the two tables: without one, two tables of 5,000 rows take seconds.</p>
+</div>
+<h3 id="when-the-update-answers-unique-constraint-failed">When the UPDATE answers <code>UNIQUE constraint failed</code><a class="headerlink" href="#when-the-update-answers-unique-constraint-failed" title="Permanent link">&para;</a></h3>
+<p>The table already has two rows for the same day, told apart by the time alone. The
+<code>UPDATE</code> changes nothing when it fails. List them first, here for a unique key over
+<code>(room, day)</code>:</p>
+<div class="language-sql highlight"><pre><span></span><code><span id="__span-5-1"><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="k">SELECT</span><span class="w"> </span><span class="n">room</span><span class="p">,</span><span class="w"> </span><span class="n">substr</span><span class="p">(</span><span class="k">day</span><span class="p">,</span><span class="w"> </span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="mi">10</span><span class="p">)</span><span class="w"> </span><span class="k">AS</span><span class="w"> </span><span class="k">day</span><span class="p">,</span><span class="w"> </span><span class="n">group_concat</span><span class="p">(</span><span class="n">id</span><span class="p">)</span><span class="w"> </span><span class="k">AS</span><span class="w"> </span><span class="n">ids</span>
+</span><span id="__span-5-2"><a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a><span class="k">FROM</span><span class="w"> </span><span class="n">bookings</span>
+</span><span id="__span-5-3"><a id="__codelineno-5-3" name="__codelineno-5-3" href="#__codelineno-5-3"></a><span class="k">WHERE</span><span class="w"> </span><span class="n">room</span><span class="w"> </span><span class="k">IS</span><span class="w"> </span><span class="k">NOT</span><span class="w"> </span><span class="k">NULL</span><span class="w"> </span><span class="k">AND</span><span class="w"> </span><span class="k">day</span><span class="w"> </span><span class="k">IS</span><span class="w"> </span><span class="k">NOT</span><span class="w"> </span><span class="k">NULL</span>
+</span><span id="__span-5-4"><a id="__codelineno-5-4" name="__codelineno-5-4" href="#__codelineno-5-4"></a><span class="k">GROUP</span><span class="w"> </span><span class="k">BY</span><span class="w"> </span><span class="n">room</span><span class="p">,</span><span class="w"> </span><span class="n">substr</span><span class="p">(</span><span class="k">day</span><span class="p">,</span><span class="w"> </span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="mi">10</span><span class="p">)</span>
+</span><span id="__span-5-5"><a id="__codelineno-5-5" name="__codelineno-5-5" href="#__codelineno-5-5"></a><span class="k">HAVING</span><span class="w"> </span><span class="k">count</span><span class="p">(</span><span class="o">*</span><span class="p">)</span><span class="w"> </span><span class="o">&gt;</span><span class="w"> </span><span class="mi">1</span><span class="p">;</span>
+</span></code></pre></div>
+<p>Which one stays is up to the application: merge what matters into it, and delete the rest.
+To keep the newest one of each day, by <code>id</code>:</p>
+<div class="language-sql highlight"><pre><span></span><code><span id="__span-6-1"><a id="__codelineno-6-1" name="__codelineno-6-1" href="#__codelineno-6-1"></a><span class="k">DELETE</span><span class="w"> </span><span class="k">FROM</span><span class="w"> </span><span class="n">bookings</span>
+</span><span id="__span-6-2"><a id="__codelineno-6-2" name="__codelineno-6-2" href="#__codelineno-6-2"></a><span class="k">WHERE</span><span class="w"> </span><span class="n">room</span><span class="w"> </span><span class="k">IS</span><span class="w"> </span><span class="k">NOT</span><span class="w"> </span><span class="k">NULL</span><span class="w"> </span><span class="k">AND</span><span class="w"> </span><span class="k">day</span><span class="w"> </span><span class="k">IS</span><span class="w"> </span><span class="k">NOT</span><span class="w"> </span><span class="k">NULL</span>
+</span><span id="__span-6-3"><a id="__codelineno-6-3" name="__codelineno-6-3" href="#__codelineno-6-3"></a><span class="w">  </span><span class="k">AND</span><span class="w"> </span><span class="n">id</span><span class="w"> </span><span class="k">NOT</span><span class="w"> </span><span class="k">IN</span><span class="w"> </span><span class="p">(</span><span class="k">SELECT</span><span class="w"> </span><span class="k">max</span><span class="p">(</span><span class="n">id</span><span class="p">)</span><span class="w"> </span><span class="k">FROM</span><span class="w"> </span><span class="n">bookings</span><span class="w"> </span><span class="k">GROUP</span><span class="w"> </span><span class="k">BY</span><span class="w"> </span><span class="n">room</span><span class="p">,</span><span class="w"> </span><span class="n">substr</span><span class="p">(</span><span class="k">day</span><span class="p">,</span><span class="w"> </span><span class="mi">1</span><span class="p">,</span><span class="w"> </span><span class="mi">10</span><span class="p">));</span>
+</span></code></pre></div>
+<p>Then run the <code>UPDATE</code> again. Do it all in one transaction, and look at what the <code>SELECT</code>
+returns before the <code>DELETE</code>: it cannot be undone after the commit.</p>
 <h2 id="useful-variations">Useful variations<a class="headerlink" href="#useful-variations" title="Permanent link">&para;</a></h2>
 <div class="tabbed-set tabbed-alternate" data-tabs="1:3"><input checked="checked" id="__tabbed_1_1" name="__tabbed_1" type="radio" /><input id="__tabbed_1_2" name="__tabbed_1" type="radio" /><input id="__tabbed_1_3" name="__tabbed_1" type="radio" /><div class="tabbed-labels"><label for="__tabbed_1_1">created_at only</label><label for="__tabbed_1_2">UUID as PK</label><label for="__tabbed_1_3">With timezone (PostgreSQL)</label></div>
 <div class="tabbed-content">
 <div class="tabbed-block">
-<div class="language-ts highlight"><pre><span></span><code><span id="__span-3-1"><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="nx">createdAt</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">column</span><span class="p">.</span><span class="nx">datetime</span><span class="p">().</span><span class="nx">notNull</span><span class="p">().</span><span class="k">default</span><span class="p">(</span><span class="nx">sql</span><span class="p">.</span><span class="nx">now</span><span class="p">());</span>
+<div class="language-ts highlight"><pre><span></span><code><span id="__span-7-1"><a id="__codelineno-7-1" name="__codelineno-7-1" href="#__codelineno-7-1"></a><span class="nx">createdAt</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">column</span><span class="p">.</span><span class="nx">datetime</span><span class="p">().</span><span class="nx">notNull</span><span class="p">().</span><span class="k">default</span><span class="p">(</span><span class="nx">sql</span><span class="p">.</span><span class="nx">now</span><span class="p">());</span>
 </span></code></pre></div>
 </div>
 <div class="tabbed-block">
-<div class="language-ts highlight"><pre><span></span><code><span id="__span-4-1"><a id="__codelineno-4-1" name="__codelineno-4-1" href="#__codelineno-4-1"></a><span class="nx">id</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">column</span><span class="p">.</span><span class="nx">uuid</span><span class="p">().</span><span class="nx">primaryKey</span><span class="p">().</span><span class="k">default</span><span class="p">(</span><span class="nx">sql</span><span class="p">.</span><span class="nx">uuidv4</span><span class="p">());</span><span class="w"> </span><span class="c1">// generated in the database</span>
+<div class="language-ts highlight"><pre><span></span><code><span id="__span-8-1"><a id="__codelineno-8-1" name="__codelineno-8-1" href="#__codelineno-8-1"></a><span class="nx">id</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">column</span><span class="p">.</span><span class="nx">uuid</span><span class="p">().</span><span class="nx">primaryKey</span><span class="p">().</span><span class="k">default</span><span class="p">(</span><span class="nx">sql</span><span class="p">.</span><span class="nx">uuidv4</span><span class="p">());</span><span class="w"> </span><span class="c1">// generated in the database</span>
 </span></code></pre></div>
 </div>
 <div class="tabbed-block">
-<div class="language-ts highlight"><pre><span></span><code><span id="__span-5-1"><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="nx">createdAt</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">column</span><span class="p">.</span><span class="nx">datetime</span><span class="p">({</span><span class="w"> </span><span class="nx">timezone</span><span class="o">:</span><span class="w"> </span><span class="kt">true</span><span class="w"> </span><span class="p">}).</span><span class="nx">notNull</span><span class="p">().</span><span class="k">default</span><span class="p">(</span><span class="nx">sql</span><span class="p">.</span><span class="nx">now</span><span class="p">());</span>
-</span><span id="__span-5-2"><a id="__codelineno-5-2" name="__codelineno-5-2" href="#__codelineno-5-2"></a><span class="c1">// → TIMESTAMP WITH TIME ZONE</span>
+<div class="language-ts highlight"><pre><span></span><code><span id="__span-9-1"><a id="__codelineno-9-1" name="__codelineno-9-1" href="#__codelineno-9-1"></a><span class="nx">createdAt</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">column</span><span class="p">.</span><span class="nx">datetime</span><span class="p">({</span><span class="w"> </span><span class="nx">timezone</span><span class="o">:</span><span class="w"> </span><span class="kt">true</span><span class="w"> </span><span class="p">}).</span><span class="nx">notNull</span><span class="p">().</span><span class="k">default</span><span class="p">(</span><span class="nx">sql</span><span class="p">.</span><span class="nx">now</span><span class="p">());</span>
+</span><span id="__span-9-2"><a id="__codelineno-9-2" name="__codelineno-9-2" href="#__codelineno-9-2"></a><span class="c1">// → TIMESTAMP WITH TIME ZONE</span>
 </span></code></pre></div>
 </div>
 </div>

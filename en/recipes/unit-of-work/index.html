@@ -1186,6 +1186,28 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#after-a-flush-the-object-holds-what-the-database-stored" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        After a flush, the object holds what the database stored
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#changing-the-primary-key" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Changing the primary key
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#recap" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2406,6 +2428,28 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#after-a-flush-the-object-holds-what-the-database-stored" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        After a flush, the object holds what the database stored
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#changing-the-primary-key" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Changing the primary key
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#recap" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2495,10 +2539,35 @@ single <code>flush()</code> work out the statements.</p>
 </span></code></pre></div>
 <div class="admonition info">
 <p class="admonition-title">The diff is by value, not by reference</p>
-<p><code>Date</code> and <code>Uint8Array</code> are compared by <strong>content</strong>: reassigning the same instant is
-not a change. Comparing by reference would rewrite every row holding a <code>Date</code> on every
-flush.</p>
+<p>Each column is compared by what it <strong>stores</strong>: reassigning the same instant is not a
+change, and changing an object from the inside (<code>doc.meta.tags.push("x")</code>,
+<code>doc.seenAt.setTime(0)</code>) is one. The same goes for a <code>customType</code>, compared by the
+value of its <code>toDb</code>.</p>
 </div>
+<h2 id="after-a-flush-the-object-holds-what-the-database-stored">After a flush, the object holds what the database stored<a class="headerlink" href="#after-a-flush-the-object-holds-what-the-database-stored" title="Permanent link">&para;</a></h2>
+<p>The columns you did not give are filled in: the database's default on an insert, a
+refreshed <code>updatedAt</code> on an update, the result of a SQL expression.</p>
+<div class="language-ts highlight"><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="kd">const</span><span class="w"> </span><span class="nx">post</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">uow</span><span class="p">.</span><span class="nx">add</span><span class="p">(</span><span class="nx">Post</span><span class="p">,</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">id</span><span class="o">:</span><span class="w"> </span><span class="kt">10</span><span class="p">,</span><span class="w"> </span><span class="nx">userId</span><span class="o">:</span><span class="w"> </span><span class="kt">1</span><span class="p">,</span><span class="w"> </span><span class="nx">title</span><span class="o">:</span><span class="w"> </span><span class="s2">&quot;new&quot;</span><span class="w"> </span><span class="p">});</span>
+</span><span id="__span-2-2"><a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="k">await</span><span class="w"> </span><span class="nx">uow</span><span class="p">.</span><span class="nx">flush</span><span class="p">();</span>
+</span><span id="__span-2-3"><a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="nx">post</span><span class="p">.</span><span class="nx">createdAt</span><span class="p">;</span><span class="w">                          </span><span class="c1">// the database&#39;s default</span>
+</span><span id="__span-2-4"><a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a>
+</span><span id="__span-2-5"><a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a><span class="nx">post</span><span class="p">.</span><span class="nx">views</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">sql</span><span class="p">.</span><span class="nx">raw</span><span class="p">(</span><span class="s2">&quot;views + 1&quot;</span><span class="p">)</span><span class="w"> </span><span class="kr">as</span><span class="w"> </span><span class="nx">never</span><span class="p">;</span>
+</span><span id="__span-2-6"><a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a><span class="k">await</span><span class="w"> </span><span class="nx">uow</span><span class="p">.</span><span class="nx">flush</span><span class="p">();</span>
+</span><span id="__span-2-7"><a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a><span class="nx">post</span><span class="p">.</span><span class="nx">views</span><span class="p">;</span><span class="w">                              </span><span class="c1">// 1, not the expression</span>
+</span></code></pre></div>
+<p>What gets written is decided <strong>when <code>flush()</code> starts</strong>. Whatever you change while it runs
+stays on the object and goes out with the next one. A second <code>flush()</code> of the same unit
+of work before the first one ends throws, and so does a second <code>add</code> under a key that is
+still waiting to be written: one of the two rows would be lost.</p>
+<h2 id="changing-the-primary-key">Changing the primary key<a class="headerlink" href="#changing-the-primary-key" title="Permanent link">&para;</a></h2>
+<p>It works like any column: the <code>UPDATE</code> finds the row by the key it was loaded with, and
+after the flush <code>get()</code> finds it by the new one.</p>
+<div class="language-ts highlight"><pre><span></span><code><span id="__span-3-1"><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="nx">ana</span><span class="p">.</span><span class="nx">id</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mf">7</span><span class="p">;</span>
+</span><span id="__span-3-2"><a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="k">await</span><span class="w"> </span><span class="nx">uow</span><span class="p">.</span><span class="nx">flush</span><span class="p">();</span><span class="w">                       </span><span class="c1">// UPDATE ... SET id = 7 WHERE id = 1</span>
+</span><span id="__span-3-3"><a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="k">await</span><span class="w"> </span><span class="nx">uow</span><span class="p">.</span><span class="nx">get</span><span class="p">(</span><span class="nx">User</span><span class="p">,</span><span class="w"> </span><span class="mf">7</span><span class="p">)</span><span class="w"> </span><span class="o">===</span><span class="w"> </span><span class="nx">ana</span><span class="p">;</span><span class="w">          </span><span class="c1">// true</span>
+</span></code></pre></div>
+<p>To swap a row for another one under the same key, <code>remove()</code> the old one and <code>add()</code> the
+new one: the flush deletes before it inserts.</p>
 <div class="admonition warning">
 <p class="admonition-title">The order is inserts → updates → deletes, not a topological sort</p>
 <p>That order keeps a foreign key satisfied when a new parent and its children are
@@ -2510,6 +2579,12 @@ flushed in stages.</p>
 <p>Everything runs in one transaction. A failing statement rolls the set back, and the
 tracked state is left <strong>untouched</strong> — fix it and call <code>flush()</code> again.</p>
 </div>
+<div class="admonition warning">
+<p class="admonition-title">A rollback after the flush</p>
+<p>A <code>flush()</code> inside a <code>transaction()</code> of yours joins it. If that transaction rolls back
+<strong>after</strong> the flush, the objects are ahead of the database: call <code>clear()</code> and load
+them again.</p>
+</div>
 <div class="admonition tip">
 <p class="admonition-title">Explicit scope</p>
 <p>One <code>unitOfWork()</code> per request, per job, per use case. Nothing global, nothing shared
@@ -2520,6 +2595,7 @@ between requests. <code>clear()</code> forgets everything without writing.</p>
 <li><code>session.unitOfWork()</code> → an identity map plus a change log.</li>
 <li><code>get</code>/<code>track</code>/<code>add</code>/<code>remove</code>, and one <code>flush()</code> in a transaction.</li>
 <li>An update writes <strong>only</strong> what changed; nothing changed ⇒ no statement.</li>
+<li>After a flush, the object holds the stored values, defaults included.</li>
 <li>The plain-object default path is untouched. 🚀</li>
 </ul>
 

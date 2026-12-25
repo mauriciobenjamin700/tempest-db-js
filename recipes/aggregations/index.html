@@ -2765,8 +2765,8 @@ não tem <code>FILTER</code> e o dialeto lança — lá, use <code>sum(caseWhen(
 <div class="admonition note">
 <p class="admonition-title">Onde funciona</p>
 <p>PostgreSQL e SQLite 3.44+ (a primeira versão com <code>ORDER BY</code> dentro de agregação). No
-SQLite o valor passa por JSON, então coluna <code>blob</code> é recusada pelo banco. No MySQL o
-dialeto lança.</p>
+SQLite o valor passa por JSON — com todos os dígitos de um <code>real</code> —, então coluna <code>blob</code>
+é recusada pelo banco. No MySQL o dialeto lança.</p>
 </div>
 <h2 id="having-filtrar-pelo-resultado-da-agregacao">HAVING — filtrar pelo resultado da agregação<a class="headerlink" href="#having-filtrar-pelo-resultado-da-agregacao" title="Permanent link">&para;</a></h2>
 <p><code>where</code> filtra <strong>linhas</strong>, antes do agrupamento. Para filtrar <strong>grupos</strong>, pelo que

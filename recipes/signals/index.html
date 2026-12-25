@@ -1259,6 +1259,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#o-que-mudou-previous" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        O que mudou: previous
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#vetar-uma-escrita" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2406,6 +2417,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#o-que-mudou-previous" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        O que mudou: previous
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#vetar-uma-escrita" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2501,34 +2523,55 @@ alguém esquecer é o bug.</p>
 <tr>
 <td><code>postDelete</code></td>
 <td>depois</td>
-<td>a mesma imagem de antes</td>
+<td>a mesma imagem, para cada linha que o DELETE removeu</td>
 </tr>
 </tbody>
 </table>
 <p>Disparam em <code>create</code>, <code>createMany</code>, <code>update</code> e <code>delete</code> do <code>BaseRepository</code> — <strong>por
 linha</strong>, mesmo num lote.</p>
+<h2 id="o-que-mudou-previous">O que mudou: <code>previous</code><a class="headerlink" href="#o-que-mudou-previous" title="Permanent link">&para;</a></h2>
+<p>Num <code>update</code>, o payload de <code>preSave</code> e de <code>postSave</code> traz também <code>previous</code>: a linha
+como ela era. Comparar os dois lados não exige um <code>SELECT</code> seu:</p>
+<div class="language-ts highlight"><pre><span></span><code><span id="__span-1-1"><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="nx">onSignal</span><span class="p">(</span><span class="nx">Order</span><span class="p">,</span><span class="w"> </span><span class="s2">&quot;postSave&quot;</span><span class="p">,</span><span class="w"> </span><span class="k">async</span><span class="w"> </span><span class="p">({</span><span class="w"> </span><span class="nx">row</span><span class="p">,</span><span class="w"> </span><span class="nx">previous</span><span class="w"> </span><span class="p">})</span><span class="w"> </span><span class="p">=&gt;</span><span class="w"> </span><span class="p">{</span>
+</span><span id="__span-1-2"><a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="nx">previous</span><span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span><span class="nx">previous</span><span class="p">.</span><span class="nx">status</span><span class="w"> </span><span class="o">!==</span><span class="w"> </span><span class="nx">row</span><span class="p">.</span><span class="nx">status</span><span class="p">)</span><span class="w"> </span><span class="p">{</span>
+</span><span id="__span-1-3"><a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a><span class="w">    </span><span class="k">await</span><span class="w"> </span><span class="nx">notify</span><span class="p">(</span><span class="nx">row</span><span class="p">.</span><span class="nx">id</span><span class="p">,</span><span class="w"> </span><span class="nx">previous</span><span class="p">.</span><span class="nx">status</span><span class="p">,</span><span class="w"> </span><span class="nx">row</span><span class="p">.</span><span class="nx">status</span><span class="p">);</span>
+</span><span id="__span-1-4"><a id="__codelineno-1-4" name="__codelineno-1-4" href="#__codelineno-1-4"></a><span class="w">  </span><span class="p">}</span>
+</span><span id="__span-1-5"><a id="__codelineno-1-5" name="__codelineno-1-5" href="#__codelineno-1-5"></a><span class="p">});</span>
+</span></code></pre></div>
+<p><code>postSave</code> dispara para as linhas que o <code>UPDATE</code> <strong>gravou</strong>, mesmo que elas não casem
+mais com o filtro: <code>update({ status: "open" }, { status: "closed" })</code> avisa sobre cada
+pedido fechado.</p>
+<div class="admonition note">
+<p class="admonition-title">Quando <code>previous</code> não vem</p>
+<p>Em insert e delete não existe. Num update ele é lido num <code>SELECT</code> antes da escrita e
+pareado pela chave primária — também quando a chave muda para um valor literal. Em
+<code>postSave</code> ele falta quando a linha só passou a casar com o filtro entre a leitura e
+a escrita, ou quando a chave foi alterada por uma expressão SQL.</p>
+</div>
 <h2 id="vetar-uma-escrita">Vetar uma escrita<a class="headerlink" href="#vetar-uma-escrita" title="Permanent link">&para;</a></h2>
-<div class="language-ts highlight"><pre><span></span><code><span id="__span-1-1"><a id="__codelineno-1-1" name="__codelineno-1-1" href="#__codelineno-1-1"></a><span class="nx">onSignal</span><span class="p">(</span><span class="nx">Order</span><span class="p">,</span><span class="w"> </span><span class="s2">&quot;preSave&quot;</span><span class="p">,</span><span class="w"> </span><span class="p">({</span><span class="w"> </span><span class="nx">row</span><span class="w"> </span><span class="p">})</span><span class="w"> </span><span class="p">=&gt;</span><span class="w"> </span><span class="p">{</span>
-</span><span id="__span-1-2"><a id="__codelineno-1-2" name="__codelineno-1-2" href="#__codelineno-1-2"></a><span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="nx">row</span><span class="p">.</span><span class="nx">total</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="mf">0</span><span class="p">)</span><span class="w"> </span><span class="k">throw</span><span class="w"> </span><span class="ow">new</span><span class="w"> </span><span class="nx">ValidationError</span><span class="p">(</span><span class="s2">&quot;total negativo&quot;</span><span class="p">);</span>
-</span><span id="__span-1-3"><a id="__codelineno-1-3" name="__codelineno-1-3" href="#__codelineno-1-3"></a><span class="p">});</span>
+<div class="language-ts highlight"><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="nx">onSignal</span><span class="p">(</span><span class="nx">Order</span><span class="p">,</span><span class="w"> </span><span class="s2">&quot;preSave&quot;</span><span class="p">,</span><span class="w"> </span><span class="p">({</span><span class="w"> </span><span class="nx">row</span><span class="w"> </span><span class="p">})</span><span class="w"> </span><span class="p">=&gt;</span><span class="w"> </span><span class="p">{</span>
+</span><span id="__span-2-2"><a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="nx">row</span><span class="p">.</span><span class="nx">total</span><span class="w"> </span><span class="o">&lt;</span><span class="w"> </span><span class="mf">0</span><span class="p">)</span><span class="w"> </span><span class="k">throw</span><span class="w"> </span><span class="ow">new</span><span class="w"> </span><span class="nx">ValidationError</span><span class="p">(</span><span class="s2">&quot;total negativo&quot;</span><span class="p">);</span>
+</span><span id="__span-2-3"><a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="p">});</span>
 </span></code></pre></div>
 <p>Handler que lança em <code>preSave</code>/<code>preDelete</code> <strong>impede a escrita</strong>: o erro sobe para quem
 chamou. Não é sugestão — um veto que pudesse ser engolido não seria veto.</p>
 <h2 id="o-handler-roda-dentro-da-sua-transacao">O handler roda dentro da sua transação<a class="headerlink" href="#o-handler-roda-dentro-da-sua-transacao" title="Permanent link">&para;</a></h2>
 <p>O payload traz a <strong>mesma</strong> <code>session</code> da escrita. Handler que escreve comita junto:</p>
-<div class="language-ts highlight"><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="nx">onSignal</span><span class="p">(</span><span class="nx">Order</span><span class="p">,</span><span class="w"> </span><span class="s2">&quot;postSave&quot;</span><span class="p">,</span><span class="w"> </span><span class="k">async</span><span class="w"> </span><span class="p">({</span><span class="w"> </span><span class="nx">row</span><span class="p">,</span><span class="w"> </span><span class="nx">session</span><span class="w"> </span><span class="p">})</span><span class="w"> </span><span class="p">=&gt;</span><span class="w"> </span><span class="p">{</span>
-</span><span id="__span-2-2"><a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="w">  </span><span class="k">await</span><span class="w"> </span><span class="ow">new</span><span class="w"> </span><span class="nx">BaseRepository</span><span class="p">(</span><span class="nx">OutboxEvent</span><span class="p">,</span><span class="w"> </span><span class="nx">session</span><span class="p">).</span><span class="nx">create</span><span class="p">({</span><span class="w"> </span><span class="nx">topic</span><span class="o">:</span><span class="w"> </span><span class="s2">&quot;order.created&quot;</span><span class="p">,</span><span class="w"> </span><span class="p">...</span><span class="w"> </span><span class="p">});</span>
-</span><span id="__span-2-3"><a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="p">});</span>
-</span><span id="__span-2-4"><a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a>
-</span><span id="__span-2-5"><a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a><span class="k">await</span><span class="w"> </span><span class="nx">session</span><span class="p">.</span><span class="nx">transaction</span><span class="p">(</span><span class="k">async</span><span class="w"> </span><span class="p">()</span><span class="w"> </span><span class="p">=&gt;</span><span class="w"> </span><span class="p">{</span>
-</span><span id="__span-2-6"><a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a><span class="w">  </span><span class="k">await</span><span class="w"> </span><span class="nx">orders</span><span class="p">.</span><span class="nx">create</span><span class="p">(</span><span class="nx">order</span><span class="p">);</span><span class="w">   </span><span class="c1">// linha + evento, ou nenhum dos dois</span>
-</span><span id="__span-2-7"><a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a><span class="p">});</span>
+<div class="language-ts highlight"><pre><span></span><code><span id="__span-3-1"><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="nx">onSignal</span><span class="p">(</span><span class="nx">Order</span><span class="p">,</span><span class="w"> </span><span class="s2">&quot;postSave&quot;</span><span class="p">,</span><span class="w"> </span><span class="k">async</span><span class="w"> </span><span class="p">({</span><span class="w"> </span><span class="nx">row</span><span class="p">,</span><span class="w"> </span><span class="nx">session</span><span class="w"> </span><span class="p">})</span><span class="w"> </span><span class="p">=&gt;</span><span class="w"> </span><span class="p">{</span>
+</span><span id="__span-3-2"><a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="w">  </span><span class="k">await</span><span class="w"> </span><span class="ow">new</span><span class="w"> </span><span class="nx">BaseRepository</span><span class="p">(</span><span class="nx">OutboxEvent</span><span class="p">,</span><span class="w"> </span><span class="nx">session</span><span class="p">).</span><span class="nx">create</span><span class="p">({</span><span class="w"> </span><span class="nx">topic</span><span class="o">:</span><span class="w"> </span><span class="s2">&quot;order.created&quot;</span><span class="p">,</span><span class="w"> </span><span class="p">...</span><span class="w"> </span><span class="p">});</span>
+</span><span id="__span-3-3"><a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="p">});</span>
+</span><span id="__span-3-4"><a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a>
+</span><span id="__span-3-5"><a id="__codelineno-3-5" name="__codelineno-3-5" href="#__codelineno-3-5"></a><span class="k">await</span><span class="w"> </span><span class="nx">session</span><span class="p">.</span><span class="nx">transaction</span><span class="p">(</span><span class="k">async</span><span class="w"> </span><span class="p">()</span><span class="w"> </span><span class="p">=&gt;</span><span class="w"> </span><span class="p">{</span>
+</span><span id="__span-3-6"><a id="__codelineno-3-6" name="__codelineno-3-6" href="#__codelineno-3-6"></a><span class="w">  </span><span class="k">await</span><span class="w"> </span><span class="nx">orders</span><span class="p">.</span><span class="nx">create</span><span class="p">(</span><span class="nx">order</span><span class="p">);</span><span class="w">   </span><span class="c1">// linha + evento, ou nenhum dos dois</span>
+</span><span id="__span-3-7"><a id="__codelineno-3-7" name="__codelineno-3-7" href="#__codelineno-3-7"></a><span class="p">});</span>
 </span></code></pre></div>
 <div class="admonition info">
 <p class="admonition-title">Sem handler, sem custo</p>
 <p><code>update</code>/<code>delete</code> recebem <strong>filtro</strong>, não linha — para entregar a linha ao handler é
 preciso lê-la antes. Esse <code>SELECT</code> extra só acontece quando há handler registrado
-(<code>hasHandlers</code>), então quem não usa signals não paga nada.</p>
+(<code>hasHandlers</code>), então quem não usa signals não paga nada. O lado de depois vem do
+<code>RETURNING</code> da própria escrita; no MySQL, que não tem, as linhas são relidas pela
+chave.</p>
 </div>
 <div class="admonition warning">
 <p class="admonition-title"><code>activeRecord</code> não dispara</p>
@@ -2545,6 +2588,7 @@ observável passar pelo repository.</p>
 <ul>
 <li><code>onSignal(Model, signal, handler)</code> devolve a função que desregistra.</li>
 <li><code>preSave</code>/<code>preDelete</code> que lançam <strong>vetam</strong> a escrita.</li>
+<li>Num update, <code>previous</code> é a linha como era.</li>
 <li>O handler recebe a session da escrita, então participa da transação.</li>
 <li><code>hasHandlers</code> é o que mantém o custo em zero para quem não usa. 🚀</li>
 </ul>

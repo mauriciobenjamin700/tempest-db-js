@@ -2792,6 +2792,15 @@ query per relation</strong> (no N+1). The result type is widened: <code>hasMany<
 </span><span id="__span-5-12"><a id="__codelineno-5-12" name="__codelineno-5-12" href="#__codelineno-5-12"></a><span class="p">});</span>
 </span><span id="__span-5-13"><a id="__codelineno-5-13" name="__codelineno-5-13" href="#__codelineno-5-13"></a><span class="nx">withAuthor</span><span class="p">[</span><span class="mf">0</span><span class="p">].</span><span class="nx">author</span><span class="p">;</span><span class="w"> </span><span class="c1">// UserRow | null</span>
 </span></code></pre></div>
+<div class="admonition info">
+<p class="admonition-title">How keys are compared</p>
+<p>By the stored value, not by <code>===</code>: an <code>integer</code> pointing at a <code>bigInteger</code> matches, and
+so do equal dates and bytes. A null key has no relation: it gives <code>[]</code> or <code>null</code>, with
+no query.</p>
+</div>
+<p>The rows have to carry the <code>localKey</code> column. If your projection left it out,
+<code>loadRelations</code> throws, naming the one that is missing. Over 32 000 distinct keys the read
+is split into more than one query, because of the driver's parameter limit.</p>
 <h2 id="composite-primary-keys">Composite primary keys<a class="headerlink" href="#composite-primary-keys" title="Permanent link">&para;</a></h2>
 <p>A model with more than one <code>primaryKey()</code> column is identified by <strong>all</strong> of them.
 <code>getById</code> takes an object carrying the whole key:</p>
@@ -2835,7 +2844,7 @@ row whenever the order had more than one line.</p>
 </tr>
 <tr>
 <td><code>bulkUpsert(rows, { conflictColumns, update? })</code></td>
-<td>batch <code>ON CONFLICT</code>, one statement</td>
+<td>batch <code>ON CONFLICT</code>; each row overwrites only the columns it carries</td>
 </tr>
 <tr>
 <td><code>bulkInsertIgnore(rows, { conflictColumns })</code></td>
@@ -2847,7 +2856,7 @@ row whenever the order had more than one line.</p>
 </tr>
 <tr>
 <td><code>deleteBatch(keys)</code></td>
-<td><code>DELETE ... WHERE id IN (...)</code>, returning the count</td>
+<td><code>DELETE ... WHERE id IN (...)</code>, returning the count; a long list is split, in one transaction</td>
 </tr>
 <tr>
 <td><code>changesSince({ since, cursor, limit })</code></td>
@@ -2866,12 +2875,50 @@ row whenever the order had more than one line.</p>
 </span></code></pre></div>
 <p>Writing N rows, the new value cannot be a literal — each row has its own. So the <code>SET</code>
 references the incoming row: <code>sql.excluded("col")</code>, which becomes <code>excluded."col"</code> on
-PostgreSQL and SQLite and <code>VALUES(col)</code> on MySQL. <code>update:</code> restricts which columns get
-overwritten.</p>
+PostgreSQL and SQLite and <code>VALUES(col)</code> on MySQL.</p>
+<p><strong>Each row overwrites only the columns it carries.</strong> The rows of a batch do not have to
+share one shape:</p>
+<div class="language-ts highlight"><pre><span></span><code><span id="__span-10-1"><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a><span class="k">await</span><span class="w"> </span><span class="nx">users</span><span class="p">.</span><span class="nx">bulkUpsert</span><span class="p">(</span>
+</span><span id="__span-10-2"><a id="__codelineno-10-2" name="__codelineno-10-2" href="#__codelineno-10-2"></a><span class="w">  </span><span class="p">[</span>
+</span><span id="__span-10-3"><a id="__codelineno-10-3" name="__codelineno-10-3" href="#__codelineno-10-3"></a><span class="w">    </span><span class="p">{</span><span class="w"> </span><span class="nx">id</span><span class="o">:</span><span class="w"> </span><span class="kt">1</span><span class="p">,</span><span class="w"> </span><span class="nx">name</span><span class="o">:</span><span class="w"> </span><span class="s2">&quot;Ana&quot;</span><span class="w"> </span><span class="p">},</span><span class="w">   </span><span class="c1">// writes the name; the age stays as it is</span>
+</span><span id="__span-10-4"><a id="__codelineno-10-4" name="__codelineno-10-4" href="#__codelineno-10-4"></a><span class="w">    </span><span class="p">{</span><span class="w"> </span><span class="nx">id</span><span class="o">:</span><span class="w"> </span><span class="kt">2</span><span class="p">,</span><span class="w"> </span><span class="nx">age</span><span class="o">:</span><span class="w"> </span><span class="kt">41</span><span class="w"> </span><span class="p">},</span><span class="w">       </span><span class="c1">// writes the age; the name stays as it is</span>
+</span><span id="__span-10-5"><a id="__codelineno-10-5" name="__codelineno-10-5" href="#__codelineno-10-5"></a><span class="w">  </span><span class="p">],</span>
+</span><span id="__span-10-6"><a id="__codelineno-10-6" name="__codelineno-10-6" href="#__codelineno-10-6"></a><span class="w">  </span><span class="p">{</span><span class="w"> </span><span class="nx">conflictColumns</span><span class="o">:</span><span class="w"> </span><span class="p">[</span><span class="s2">&quot;id&quot;</span><span class="p">]</span><span class="w"> </span><span class="p">},</span>
+</span><span id="__span-10-7"><a id="__codelineno-10-7" name="__codelineno-10-7" href="#__codelineno-10-7"></a><span class="p">);</span>
+</span></code></pre></div>
+<p><strong>The result is the one of writing the rows one by one, in the order you passed them.</strong> When
+a key comes more than once in the batch, the last row wins, column by column:</p>
+<div class="language-ts highlight"><pre><span></span><code><span id="__span-11-1"><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a><span class="k">await</span><span class="w"> </span><span class="nx">users</span><span class="p">.</span><span class="nx">bulkUpsert</span><span class="p">(</span>
+</span><span id="__span-11-2"><a id="__codelineno-11-2" name="__codelineno-11-2" href="#__codelineno-11-2"></a><span class="w">  </span><span class="p">[</span>
+</span><span id="__span-11-3"><a id="__codelineno-11-3" name="__codelineno-11-3" href="#__codelineno-11-3"></a><span class="w">    </span><span class="p">{</span><span class="w"> </span><span class="nx">id</span><span class="o">:</span><span class="w"> </span><span class="kt">1</span><span class="p">,</span><span class="w"> </span><span class="nx">name</span><span class="o">:</span><span class="w"> </span><span class="s2">&quot;Ana&quot;</span><span class="w"> </span><span class="p">},</span>
+</span><span id="__span-11-4"><a id="__codelineno-11-4" name="__codelineno-11-4" href="#__codelineno-11-4"></a><span class="w">    </span><span class="p">{</span><span class="w"> </span><span class="nx">id</span><span class="o">:</span><span class="w"> </span><span class="kt">1</span><span class="p">,</span><span class="w"> </span><span class="nx">age</span><span class="o">:</span><span class="w"> </span><span class="kt">41</span><span class="w"> </span><span class="p">},</span>
+</span><span id="__span-11-5"><a id="__codelineno-11-5" name="__codelineno-11-5" href="#__codelineno-11-5"></a><span class="w">    </span><span class="p">{</span><span class="w"> </span><span class="nx">id</span><span class="o">:</span><span class="w"> </span><span class="kt">1</span><span class="p">,</span><span class="w"> </span><span class="nx">name</span><span class="o">:</span><span class="w"> </span><span class="s2">&quot;Ana Lima&quot;</span><span class="w"> </span><span class="p">},</span>
+</span><span id="__span-11-6"><a id="__codelineno-11-6" name="__codelineno-11-6" href="#__codelineno-11-6"></a><span class="w">  </span><span class="p">],</span>
+</span><span id="__span-11-7"><a id="__codelineno-11-7" name="__codelineno-11-7" href="#__codelineno-11-7"></a><span class="w">  </span><span class="p">{</span><span class="w"> </span><span class="nx">conflictColumns</span><span class="o">:</span><span class="w"> </span><span class="p">[</span><span class="s2">&quot;id&quot;</span><span class="p">]</span><span class="w"> </span><span class="p">},</span>
+</span><span id="__span-11-8"><a id="__codelineno-11-8" name="__codelineno-11-8" href="#__codelineno-11-8"></a><span class="p">);</span>
+</span><span id="__span-11-9"><a id="__codelineno-11-9" name="__codelineno-11-9" href="#__codelineno-11-9"></a><span class="c1">// one row stored: { id: 1, name: &quot;Ana Lima&quot;, age: 41 }</span>
+</span></code></pre></div>
+<p>Two keys are the same when the database stores the same value for both: <code>5</code> and <code>5n</code>,
+<code>"1.5"</code> and <code>"1.50"</code>, two times of one day in a <code>date</code> column. A key with a <code>NULL</code> never
+repeats. The list you get back has one row per row passed, in the same order, as it is once
+the batch is written: in the example, all three are equal.</p>
+<p>Underneath, one statement goes out per set of columns. A repeated key starts another one,
+and so does the driver's parameter limit. More than one statement runs inside a transaction:
+all of it is stored, or nothing.</p>
+<div class="admonition tip">
+<p class="admonition-title">A key only the database knows</p>
+<p>A key written as a SQL expression, or left out with a default such as <code>sql.now()</code>, may
+equal any other, so its column does not count when rows are told apart. When it is the
+only conflict column, one statement goes out per row. Pass the value itself to go back
+to a few statements.</p>
+</div>
+<p><code>update:</code> restricts which columns get overwritten, still within what each row carries.
+Naming a column there that <strong>no</strong> row of the batch carries resets it to its default. A row
+with nothing to overwrite comes back as it was stored.</p>
 <h3 id="bulkinsertignore"><code>bulkInsertIgnore</code><a class="headerlink" href="#bulkinsertignore" title="Permanent link">&para;</a></h3>
-<div class="language-ts highlight"><pre><span></span><code><span id="__span-10-1"><a id="__codelineno-10-1" name="__codelineno-10-1" href="#__codelineno-10-1"></a><span class="kd">const</span><span class="w"> </span><span class="nx">added</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">await</span><span class="w"> </span><span class="nx">messages</span><span class="p">.</span><span class="nx">bulkInsertIgnore</span><span class="p">(</span><span class="nx">rows</span><span class="p">,</span><span class="w"> </span><span class="p">{</span>
-</span><span id="__span-10-2"><a id="__codelineno-10-2" name="__codelineno-10-2" href="#__codelineno-10-2"></a><span class="w">  </span><span class="nx">conflictColumns</span><span class="o">:</span><span class="w"> </span><span class="p">[</span><span class="s2">&quot;session&quot;</span><span class="p">,</span><span class="w"> </span><span class="s2">&quot;messageId&quot;</span><span class="p">],</span>
-</span><span id="__span-10-3"><a id="__codelineno-10-3" name="__codelineno-10-3" href="#__codelineno-10-3"></a><span class="p">});</span>
+<div class="language-ts highlight"><pre><span></span><code><span id="__span-12-1"><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a><span class="kd">const</span><span class="w"> </span><span class="nx">added</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">await</span><span class="w"> </span><span class="nx">messages</span><span class="p">.</span><span class="nx">bulkInsertIgnore</span><span class="p">(</span><span class="nx">rows</span><span class="p">,</span><span class="w"> </span><span class="p">{</span>
+</span><span id="__span-12-2"><a id="__codelineno-12-2" name="__codelineno-12-2" href="#__codelineno-12-2"></a><span class="w">  </span><span class="nx">conflictColumns</span><span class="o">:</span><span class="w"> </span><span class="p">[</span><span class="s2">&quot;session&quot;</span><span class="p">,</span><span class="w"> </span><span class="s2">&quot;messageId&quot;</span><span class="p">],</span>
+</span><span id="__span-12-3"><a id="__codelineno-12-3" name="__codelineno-12-3" href="#__codelineno-12-3"></a><span class="p">});</span>
 </span></code></pre></div>
 <p>For an importer or a webhook receiver, where seeing the same row twice is expected and the
 first copy wins. The batch is split into statements that fit the driver's parameter limit,
@@ -2884,30 +2931,53 @@ or overwrote each row, and the repository does not know which ones.</p>
 <h3 id="a-composed-filter-in-any-method">A composed filter in any method<a class="headerlink" href="#a-composed-filter-in-any-method" title="Permanent link">&para;</a></h3>
 <p>Every method that takes a filter accepts the object form <strong>or</strong> the result of
 <code>and</code>/<code>or</code>/<code>not</code>/<code>col(...)</code>:</p>
-<div class="language-ts highlight"><pre><span></span><code><span id="__span-11-1"><a id="__codelineno-11-1" name="__codelineno-11-1" href="#__codelineno-11-1"></a><span class="k">await</span><span class="w"> </span><span class="nx">users</span><span class="p">.</span><span class="nx">count</span><span class="p">(</span><span class="nx">or</span><span class="o">&lt;</span><span class="nx">UserRow</span><span class="o">&gt;</span><span class="p">({</span><span class="w"> </span><span class="nx">role</span><span class="o">:</span><span class="w"> </span><span class="s2">&quot;admin&quot;</span><span class="w"> </span><span class="p">},</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">age</span><span class="o">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">gt</span><span class="o">:</span><span class="w"> </span><span class="kt">65</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="p">}));</span>
+<div class="language-ts highlight"><pre><span></span><code><span id="__span-13-1"><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a><span class="k">await</span><span class="w"> </span><span class="nx">users</span><span class="p">.</span><span class="nx">count</span><span class="p">(</span><span class="nx">or</span><span class="o">&lt;</span><span class="nx">UserRow</span><span class="o">&gt;</span><span class="p">({</span><span class="w"> </span><span class="nx">role</span><span class="o">:</span><span class="w"> </span><span class="s2">&quot;admin&quot;</span><span class="w"> </span><span class="p">},</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">age</span><span class="o">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">gt</span><span class="o">:</span><span class="w"> </span><span class="kt">65</span><span class="w"> </span><span class="p">}</span><span class="w"> </span><span class="p">}));</span>
 </span></code></pre></div>
 <h3 id="softdelete-restore"><code>softDelete</code> / <code>restore</code><a class="headerlink" href="#softdelete-restore" title="Permanent link">&para;</a></h3>
 <p>They require the <code>deletedAt</code> column (from <code>withSoftDelete</code>). Without it they <strong>throw</strong>,
 naming the mixin — rather than emitting SQL against a column that does not exist.</p>
 <h3 id="changessince-delta-sync"><code>changesSince</code> — delta sync<a class="headerlink" href="#changessince-delta-sync" title="Permanent link">&para;</a></h3>
-<div class="language-ts highlight"><pre><span></span><code><span id="__span-12-1"><a id="__codelineno-12-1" name="__codelineno-12-1" href="#__codelineno-12-1"></a><span class="kd">let</span><span class="w"> </span><span class="nx">cursor</span><span class="o">:</span><span class="w"> </span><span class="kt">string</span><span class="w"> </span><span class="o">|</span><span class="w"> </span><span class="kc">null</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kc">null</span><span class="p">;</span>
-</span><span id="__span-12-2"><a id="__codelineno-12-2" name="__codelineno-12-2" href="#__codelineno-12-2"></a><span class="kd">let</span><span class="w"> </span><span class="nx">since</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">clientWatermark</span><span class="p">;</span><span class="w">             </span><span class="c1">// null on the first sync</span>
-</span><span id="__span-12-3"><a id="__codelineno-12-3" name="__codelineno-12-3" href="#__codelineno-12-3"></a><span class="k">do</span><span class="w"> </span><span class="p">{</span>
-</span><span id="__span-12-4"><a id="__codelineno-12-4" name="__codelineno-12-4" href="#__codelineno-12-4"></a><span class="w">  </span><span class="kd">const</span><span class="w"> </span><span class="nx">page</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">await</span><span class="w"> </span><span class="nx">items</span><span class="p">.</span><span class="nx">changesSince</span><span class="p">({</span><span class="w"> </span><span class="nx">since</span><span class="p">,</span><span class="w"> </span><span class="nx">cursor</span><span class="p">,</span><span class="w"> </span><span class="nx">limit</span><span class="o">:</span><span class="w"> </span><span class="kt">200</span><span class="w"> </span><span class="p">});</span>
-</span><span id="__span-12-5"><a id="__codelineno-12-5" name="__codelineno-12-5" href="#__codelineno-12-5"></a><span class="w">  </span><span class="nx">apply</span><span class="p">(</span><span class="nx">page</span><span class="p">.</span><span class="nx">items</span><span class="p">);</span>
-</span><span id="__span-12-6"><a id="__codelineno-12-6" name="__codelineno-12-6" href="#__codelineno-12-6"></a><span class="w">  </span><span class="nx">cursor</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">page</span><span class="p">.</span><span class="nx">nextCursor</span><span class="p">;</span>
-</span><span id="__span-12-7"><a id="__codelineno-12-7" name="__codelineno-12-7" href="#__codelineno-12-7"></a><span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="nx">cursor</span><span class="w"> </span><span class="o">===</span><span class="w"> </span><span class="kc">null</span><span class="p">)</span><span class="w"> </span><span class="nx">clientWatermark</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">page</span><span class="p">.</span><span class="nx">serverTime</span><span class="p">;</span><span class="w">   </span><span class="c1">// (1)!</span>
-</span><span id="__span-12-8"><a id="__codelineno-12-8" name="__codelineno-12-8" href="#__codelineno-12-8"></a><span class="p">}</span><span class="w"> </span><span class="k">while</span><span class="w"> </span><span class="p">(</span><span class="nx">cursor</span><span class="w"> </span><span class="o">!==</span><span class="w"> </span><span class="kc">null</span><span class="p">);</span>
+<div class="language-ts highlight"><pre><span></span><code><span id="__span-14-1"><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a><span class="kd">let</span><span class="w"> </span><span class="nx">cursor</span><span class="o">:</span><span class="w"> </span><span class="kt">string</span><span class="w"> </span><span class="o">|</span><span class="w"> </span><span class="kc">null</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="kc">null</span><span class="p">;</span>
+</span><span id="__span-14-2"><a id="__codelineno-14-2" name="__codelineno-14-2" href="#__codelineno-14-2"></a><span class="kd">let</span><span class="w"> </span><span class="nx">since</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">clientWatermark</span><span class="p">;</span><span class="w">             </span><span class="c1">// null on the first sync</span>
+</span><span id="__span-14-3"><a id="__codelineno-14-3" name="__codelineno-14-3" href="#__codelineno-14-3"></a><span class="k">do</span><span class="w"> </span><span class="p">{</span>
+</span><span id="__span-14-4"><a id="__codelineno-14-4" name="__codelineno-14-4" href="#__codelineno-14-4"></a><span class="w">  </span><span class="kd">const</span><span class="w"> </span><span class="nx">page</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">await</span><span class="w"> </span><span class="nx">items</span><span class="p">.</span><span class="nx">changesSince</span><span class="p">({</span><span class="w"> </span><span class="nx">since</span><span class="p">,</span><span class="w"> </span><span class="nx">cursor</span><span class="p">,</span><span class="w"> </span><span class="nx">limit</span><span class="o">:</span><span class="w"> </span><span class="kt">200</span><span class="w"> </span><span class="p">});</span>
+</span><span id="__span-14-5"><a id="__codelineno-14-5" name="__codelineno-14-5" href="#__codelineno-14-5"></a><span class="w">  </span><span class="nx">apply</span><span class="p">(</span><span class="nx">page</span><span class="p">.</span><span class="nx">items</span><span class="p">);</span>
+</span><span id="__span-14-6"><a id="__codelineno-14-6" name="__codelineno-14-6" href="#__codelineno-14-6"></a><span class="w">  </span><span class="nx">cursor</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">page</span><span class="p">.</span><span class="nx">nextCursor</span><span class="p">;</span>
+</span><span id="__span-14-7"><a id="__codelineno-14-7" name="__codelineno-14-7" href="#__codelineno-14-7"></a><span class="w">  </span><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="nx">cursor</span><span class="w"> </span><span class="o">===</span><span class="w"> </span><span class="kc">null</span><span class="p">)</span><span class="w"> </span><span class="nx">clientWatermark</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">page</span><span class="p">.</span><span class="nx">serverTime</span><span class="p">;</span><span class="w">   </span><span class="c1">// (1)!</span>
+</span><span id="__span-14-8"><a id="__codelineno-14-8" name="__codelineno-14-8" href="#__codelineno-14-8"></a><span class="p">}</span><span class="w"> </span><span class="k">while</span><span class="w"> </span><span class="p">(</span><span class="nx">cursor</span><span class="w"> </span><span class="o">!==</span><span class="w"> </span><span class="kc">null</span><span class="p">);</span>
 </span></code></pre></div>
 <ol>
 <li>Persist <strong><code>serverTime</code></strong>, not the newest <code>updatedAt</code> you saw.</li>
 </ol>
 <div class="admonition danger">
 <p class="admonition-title">The watermark is <code>serverTime</code>, not the newest <code>updatedAt</code></p>
-<p><code>serverTime</code> is read <strong>before</strong> the query runs. A row committed while the page was
-being built carries a later timestamp, so it surfaces on the next pull. Using the
-newest <code>updatedAt</code> you received would let that row fall into the gap between the two
-syncs — and disappear for good.</p>
+<p><code>updatedAt</code> says when the row was <strong>written</strong>; you only see it after the <strong>commit</strong>. A
+slow transaction commits rows with an old <code>updatedAt</code>, and using the newest value you
+received as the watermark would leave them in the gap between the two syncs — for good.</p>
+<p><code>serverTime</code> is read <strong>before</strong> the first page and is the same on every page of the
+pull (the cursor carries it). On PostgreSQL it goes no further than the start of the
+oldest open transaction, so a row that one has yet to commit surfaces on the next pull.</p>
+</div>
+<div class="admonition warning">
+<p class="admonition-title">Apply the rows as an upsert</p>
+<p>A row can come in <strong>more than one</strong> pull; what does not happen is a row going missing.
+A transaction forgotten open on PostgreSQL holds the watermark back, and everything
+that changed since it started is sent again on every pull until it ends.</p>
+</div>
+<div class="admonition note">
+<p class="admonition-title">How far the guarantee goes</p>
+<ul>
+<li><strong>PostgreSQL:</strong> open transactions come from <code>pg_stat_activity</code>. An ordinary user only
+  sees those of its own role; if other roles write to the table, grant yours
+  <code>pg_read_all_stats</code>. A read replica does not show the primary's transactions: sync
+  from the primary. Call it outside a <code>repeatable read</code> transaction, whose view of the
+  data is older than the watermark.</li>
+<li><strong>SQLite and MySQL:</strong> the watermark is your process's clock. A transaction of
+  <strong>another</strong> process that is open during the pull may commit rows older than it.</li>
+<li><strong>SQLite with <code>DEFAULT CURRENT_TIMESTAMP</code>:</strong> that text only has whole seconds. Rows of
+  the same second as the watermark come back on the next pull, since there is no telling
+  whether they are new. <code>sql.now()</code>, which <code>withTimestamps</code> uses, stores milliseconds.</li>
+</ul>
 </div>
 <div class="admonition info">
 <p class="admonition-title">A deleted row comes back as a tombstone</p>
@@ -2924,13 +2994,13 @@ pull is a full scan.</p>
 <p>In a shared-schema database every row lives in the same table, and one forgotten
 <code>WHERE tenantId = ?</code> leaks one customer's data to another. The problem is not the
 predicate — it is that <strong>every</strong> query site has to remember it.</p>
-<div class="language-ts highlight"><pre><span></span><code><span id="__span-13-1"><a id="__codelineno-13-1" name="__codelineno-13-1" href="#__codelineno-13-1"></a><span class="kd">const</span><span class="w"> </span><span class="nx">docs</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="ow">new</span><span class="w"> </span><span class="nx">TenantScopedRepository</span><span class="p">(</span><span class="nx">Doc</span><span class="p">,</span><span class="w"> </span><span class="nx">session</span><span class="p">,</span><span class="w"> </span><span class="p">{</span>
-</span><span id="__span-13-2"><a id="__codelineno-13-2" name="__codelineno-13-2" href="#__codelineno-13-2"></a><span class="w">  </span><span class="nx">column</span><span class="o">:</span><span class="w"> </span><span class="s2">&quot;tenantId&quot;</span><span class="p">,</span>
-</span><span id="__span-13-3"><a id="__codelineno-13-3" name="__codelineno-13-3" href="#__codelineno-13-3"></a><span class="w">  </span><span class="nx">id</span><span class="o">:</span><span class="w"> </span><span class="kt">currentTenant</span><span class="p">,</span>
-</span><span id="__span-13-4"><a id="__codelineno-13-4" name="__codelineno-13-4" href="#__codelineno-13-4"></a><span class="p">});</span>
-</span><span id="__span-13-5"><a id="__codelineno-13-5" name="__codelineno-13-5" href="#__codelineno-13-5"></a>
-</span><span id="__span-13-6"><a id="__codelineno-13-6" name="__codelineno-13-6" href="#__codelineno-13-6"></a><span class="k">await</span><span class="w"> </span><span class="nx">docs</span><span class="p">.</span><span class="nx">list</span><span class="p">({</span><span class="w"> </span><span class="nx">status</span><span class="o">:</span><span class="w"> </span><span class="s2">&quot;open&quot;</span><span class="w"> </span><span class="p">});</span><span class="w">   </span><span class="c1">// ... AND &quot;tenantId&quot; = ?</span>
-</span><span id="__span-13-7"><a id="__codelineno-13-7" name="__codelineno-13-7" href="#__codelineno-13-7"></a><span class="k">await</span><span class="w"> </span><span class="nx">docs</span><span class="p">.</span><span class="nx">create</span><span class="p">({</span><span class="w"> </span><span class="nx">title</span><span class="o">:</span><span class="w"> </span><span class="s2">&quot;new&quot;</span><span class="w"> </span><span class="p">});</span><span class="w">   </span><span class="c1">// tenantId filled in</span>
+<div class="language-ts highlight"><pre><span></span><code><span id="__span-15-1"><a id="__codelineno-15-1" name="__codelineno-15-1" href="#__codelineno-15-1"></a><span class="kd">const</span><span class="w"> </span><span class="nx">docs</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="ow">new</span><span class="w"> </span><span class="nx">TenantScopedRepository</span><span class="p">(</span><span class="nx">Doc</span><span class="p">,</span><span class="w"> </span><span class="nx">session</span><span class="p">,</span><span class="w"> </span><span class="p">{</span>
+</span><span id="__span-15-2"><a id="__codelineno-15-2" name="__codelineno-15-2" href="#__codelineno-15-2"></a><span class="w">  </span><span class="nx">column</span><span class="o">:</span><span class="w"> </span><span class="s2">&quot;tenantId&quot;</span><span class="p">,</span>
+</span><span id="__span-15-3"><a id="__codelineno-15-3" name="__codelineno-15-3" href="#__codelineno-15-3"></a><span class="w">  </span><span class="nx">id</span><span class="o">:</span><span class="w"> </span><span class="kt">currentTenant</span><span class="p">,</span>
+</span><span id="__span-15-4"><a id="__codelineno-15-4" name="__codelineno-15-4" href="#__codelineno-15-4"></a><span class="p">});</span>
+</span><span id="__span-15-5"><a id="__codelineno-15-5" name="__codelineno-15-5" href="#__codelineno-15-5"></a>
+</span><span id="__span-15-6"><a id="__codelineno-15-6" name="__codelineno-15-6" href="#__codelineno-15-6"></a><span class="k">await</span><span class="w"> </span><span class="nx">docs</span><span class="p">.</span><span class="nx">list</span><span class="p">({</span><span class="w"> </span><span class="nx">status</span><span class="o">:</span><span class="w"> </span><span class="s2">&quot;open&quot;</span><span class="w"> </span><span class="p">});</span><span class="w">   </span><span class="c1">// ... AND &quot;tenantId&quot; = ?</span>
+</span><span id="__span-15-7"><a id="__codelineno-15-7" name="__codelineno-15-7" href="#__codelineno-15-7"></a><span class="k">await</span><span class="w"> </span><span class="nx">docs</span><span class="p">.</span><span class="nx">create</span><span class="p">({</span><span class="w"> </span><span class="nx">title</span><span class="o">:</span><span class="w"> </span><span class="s2">&quot;new&quot;</span><span class="w"> </span><span class="p">});</span><span class="w">   </span><span class="c1">// tenantId filled in</span>
 </span></code></pre></div>
 <p>The predicate joins <strong>every</strong> read — <code>list</code>, <code>first</code>, <code>exists</code>, <code>count</code>, <code>getById</code>,
 <code>paginate</code>, <code>cursorPaginate</code>, <code>update</code>, <code>delete</code>, <code>bulkUpsert</code> — because those methods go through a
@@ -2943,10 +3013,12 @@ the id exists somewhere else.</p>
 </div>
 <div class="admonition warning">
 <p class="admonition-title">Writing another tenant <strong>throws</strong></p>
-<div class="language-ts highlight"><pre><span></span><code><span id="__span-14-1"><a id="__codelineno-14-1" name="__codelineno-14-1" href="#__codelineno-14-1"></a><span class="k">await</span><span class="w"> </span><span class="nx">docs</span><span class="p">.</span><span class="nx">create</span><span class="p">({</span><span class="w"> </span><span class="nx">id</span><span class="o">:</span><span class="w"> </span><span class="kt">5</span><span class="p">,</span><span class="w"> </span><span class="nx">tenantId</span><span class="o">:</span><span class="w"> </span><span class="kt">2</span><span class="p">,</span><span class="w"> </span><span class="nx">title</span><span class="o">:</span><span class="w"> </span><span class="s2">&quot;x&quot;</span><span class="w"> </span><span class="p">});</span>
-</span><span id="__span-14-2"><a id="__codelineno-14-2" name="__codelineno-14-2" href="#__codelineno-14-2"></a><span class="c1">// Error: Refusing to write docs.tenantId = 2 from a repository scoped to 1</span>
+<div class="language-ts highlight"><pre><span></span><code><span id="__span-16-1"><a id="__codelineno-16-1" name="__codelineno-16-1" href="#__codelineno-16-1"></a><span class="k">await</span><span class="w"> </span><span class="nx">docs</span><span class="p">.</span><span class="nx">create</span><span class="p">({</span><span class="w"> </span><span class="nx">id</span><span class="o">:</span><span class="w"> </span><span class="kt">5</span><span class="p">,</span><span class="w"> </span><span class="nx">tenantId</span><span class="o">:</span><span class="w"> </span><span class="kt">2</span><span class="p">,</span><span class="w"> </span><span class="nx">title</span><span class="o">:</span><span class="w"> </span><span class="s2">&quot;x&quot;</span><span class="w"> </span><span class="p">});</span>
+</span><span id="__span-16-2"><a id="__codelineno-16-2" name="__codelineno-16-2" href="#__codelineno-16-2"></a><span class="c1">// Error: Refusing to write docs.tenantId = 2 from a repository scoped to 1</span>
 </span></code></pre></div>
-<p>Silently overwriting it would turn a caller's bug into data that looks deliberate.</p>
+<p>Silently overwriting it would turn a caller's bug into data that looks deliberate.
+<code>update</code> follows the same rule: <code>update({ id: 5 }, { tenantId: 2 })</code> throws, and the row
+does not change tenant.</p>
 </div>
 <div class="admonition info">
 <p class="admonition-title">The filter is added to, never replaced</p>

@@ -2470,7 +2470,7 @@ com ator, ação e diff antes/depois.</p>
 <tbody>
 <tr>
 <td><code>tableName</code> / <code>rowKey</code></td>
-<td>qual tabela e qual chave primária (objeto, chave composta inteira)</td>
+<td>qual tabela e qual chave primária (objeto, chave composta inteira; <code>bigInteger</code> vira string)</td>
 </tr>
 <tr>
 <td><code>action</code></td>
@@ -2504,16 +2504,26 @@ com ator, ação e diff antes/depois.</p>
 <p>É o motivo de a entrada não ser escrita "depois", em outra transação: uma trilha que
 registra uma mudança que nunca commitou é pior que não ter trilha.</p>
 </div>
+<div class="admonition warning">
+<p class="admonition-title">Fora de uma transação, são dois statements</p>
+<p>A garantia vem do <code>transaction()</code>. Sem ele, a mudança commita primeiro e a entrada é
+gravada em seguida: uma falha entre as duas deixa a mudança sem registro.</p>
+</div>
 <div class="admonition info">
 <p class="admonition-title">Update sem mudança real não gera entrada</p>
 <p><code>update({ id }, { total: 10 })</code> num pedido que já vale 10 não escreve nada — o diff
 sai vazio. Trilha cheia de entrada sem delta é ruído que esconde o que importa.</p>
 </div>
+<div class="admonition info">
+<p class="admonition-title">Mudar a chave primária também é registrado</p>
+<p>O diff traz a coluna da chave como qualquer outra (<code>{ id: [1, 5] }</code>), e <code>rowKey</code> é a
+chave que a linha tem <strong>agora</strong>.</p>
+</div>
 <div class="admonition warning">
 <p class="admonition-title">O <code>before</code> custa um SELECT</p>
-<p>Para ter o lado "antes" do diff, o handler de <code>preSave</code> lê a linha atual. É o mesmo
-custo que qualquer trilha com diff paga; se ele pesa numa tabela quente, audite só os
-modelos que precisam.</p>
+<p>O lado "antes" do diff é o <a href="../signals/#o-que-mudou-previous"><code>previous</code> do signal</a>:
+um <code>SELECT</code> por <code>update</code>, feito antes da escrita. É o mesmo custo que qualquer trilha
+com diff paga; se ele pesa numa tabela quente, audite só os modelos que precisam.</p>
 </div>
 <h2 id="recapitulando">Recapitulando<a class="headerlink" href="#recapitulando" title="Permanent link">&para;</a></h2>
 <ul>

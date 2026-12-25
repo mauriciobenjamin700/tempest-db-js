@@ -2470,7 +2470,7 @@ actor, the action and a before/after diff.</p>
 <tbody>
 <tr>
 <td><code>tableName</code> / <code>rowKey</code></td>
-<td>which table and which primary key (an object; a composite key in full)</td>
+<td>which table and which primary key (an object; a composite key in full; a <code>bigInteger</code> becomes a string)</td>
 </tr>
 <tr>
 <td><code>action</code></td>
@@ -2504,16 +2504,26 @@ the <strong>same session</strong> — and therefore in the same transaction — 
 <p>That is why the entry is not written "afterwards", in another transaction: a trail
 that records a change which never committed is worse than no trail.</p>
 </div>
+<div class="admonition warning">
+<p class="admonition-title">Outside a transaction, they are two statements</p>
+<p>The guarantee comes from <code>transaction()</code>. Without it the change commits first and the
+entry is written next: a failure between the two leaves the change unrecorded.</p>
+</div>
 <div class="admonition info">
 <p class="admonition-title">An update that changes nothing writes nothing</p>
 <p><code>update({ id }, { total: 10 })</code> on an order already worth 10 stores nothing — the
 diff comes out empty. A trail full of delta-less entries hides the ones that matter.</p>
 </div>
+<div class="admonition info">
+<p class="admonition-title">Changing the primary key is recorded too</p>
+<p>The diff carries the key column like any other (<code>{ id: [1, 5] }</code>), and <code>rowKey</code> is the
+key the row has <strong>now</strong>.</p>
+</div>
 <div class="admonition warning">
 <p class="admonition-title">The <code>before</code> side costs a SELECT</p>
-<p>To have the "before" of the diff, the <code>preSave</code> handler reads the current row. Every
-diffing trail pays that; if it hurts on a hot table, audit only the models that need
-it.</p>
+<p>The "before" of the diff is the <a href="../signals/#what-changed-previous">signal's <code>previous</code></a>:
+one <code>SELECT</code> per <code>update</code>, run before the write. Every diffing trail pays that; if it
+hurts on a hot table, audit only the models that need it.</p>
 </div>
 <h2 id="recap">Recap<a class="headerlink" href="#recap" title="Permanent link">&para;</a></h2>
 <ul>

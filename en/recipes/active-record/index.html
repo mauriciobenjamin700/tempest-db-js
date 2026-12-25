@@ -1158,6 +1158,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#update-brings-back-what-the-database-stored" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        update() brings back what the database stored
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#the-manager" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2439,6 +2450,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#update-brings-back-what-the-database-stored" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        update() brings back what the database stored
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#the-manager" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2535,7 +2557,7 @@ want it, without changing the default behavior of any query.</p>
 </span><span id="__span-0-16"><a id="__codelineno-0-16" name="__codelineno-0-16" href="#__codelineno-0-16"></a><span class="k">await</span><span class="w"> </span><span class="nx">u</span><span class="p">.</span><span class="nx">save</span><span class="p">();</span><span class="w">          </span><span class="c1">// INSERT; u.data now holds the full row (RETURNING)</span>
 </span><span id="__span-0-17"><a id="__codelineno-0-17" name="__codelineno-0-17" href="#__codelineno-0-17"></a>
 </span><span id="__span-0-18"><a id="__codelineno-0-18" name="__codelineno-0-18" href="#__codelineno-0-18"></a><span class="c1">// Update</span>
-</span><span id="__span-0-19"><a id="__codelineno-0-19" name="__codelineno-0-19" href="#__codelineno-0-19"></a><span class="k">await</span><span class="w"> </span><span class="nx">u</span><span class="p">.</span><span class="nx">update</span><span class="p">({</span><span class="w"> </span><span class="nx">age</span><span class="o">:</span><span class="w"> </span><span class="kt">31</span><span class="w"> </span><span class="p">});</span><span class="w">   </span><span class="c1">// UPDATE ... WHERE id = 1; merged into u.data</span>
+</span><span id="__span-0-19"><a id="__codelineno-0-19" name="__codelineno-0-19" href="#__codelineno-0-19"></a><span class="k">await</span><span class="w"> </span><span class="nx">u</span><span class="p">.</span><span class="nx">update</span><span class="p">({</span><span class="w"> </span><span class="nx">age</span><span class="o">:</span><span class="w"> </span><span class="kt">31</span><span class="w"> </span><span class="p">});</span><span class="w">   </span><span class="c1">// UPDATE ... WHERE id = 1; what was stored goes into u.data</span>
 </span><span id="__span-0-20"><a id="__codelineno-0-20" name="__codelineno-0-20" href="#__codelineno-0-20"></a>
 </span><span id="__span-0-21"><a id="__codelineno-0-21" name="__codelineno-0-21" href="#__codelineno-0-21"></a><span class="c1">// Reload from the database</span>
 </span><span id="__span-0-22"><a id="__codelineno-0-22" name="__codelineno-0-22" href="#__codelineno-0-22"></a><span class="k">await</span><span class="w"> </span><span class="nx">u</span><span class="p">.</span><span class="nx">reload</span><span class="p">();</span><span class="w">        </span><span class="c1">// re-fetch by PK; throws if gone</span>
@@ -2550,6 +2572,16 @@ want it, without changing the default behavior of any query.</p>
 </span></code></pre></div>
 <p>No magic proxy: you read/write <code>.data</code> and the methods persist it. That keeps the
 row honest with the rest of the library (the same shape a <code>select</code> returns).</p>
+<h2 id="update-brings-back-what-the-database-stored"><code>update()</code> brings back what the database stored<a class="headerlink" href="#update-brings-back-what-the-database-stored" title="Permanent link">&para;</a></h2>
+<p><code>update(patch)</code> waits for the <code>UPDATE</code> and only then touches <code>.data</code> — with the
+<strong>stored</strong> values (through <code>RETURNING</code>), not with the patch you passed:</p>
+<div class="language-ts highlight"><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="k">await</span><span class="w"> </span><span class="nx">u</span><span class="p">.</span><span class="nx">update</span><span class="p">({</span><span class="w"> </span><span class="nx">age</span><span class="o">:</span><span class="w"> </span><span class="kt">sql.raw</span><span class="p">(</span><span class="s2">&quot;age + 1&quot;</span><span class="p">)</span><span class="w"> </span><span class="p">});</span>
+</span><span id="__span-2-2"><a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="nx">u</span><span class="p">.</span><span class="nx">data</span><span class="p">.</span><span class="nx">age</span><span class="p">;</span><span class="w">        </span><span class="c1">// 32 — the result, not the expression</span>
+</span><span id="__span-2-3"><a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="nx">u</span><span class="p">.</span><span class="nx">data</span><span class="p">.</span><span class="nx">updatedAt</span><span class="p">;</span><span class="w">  </span><span class="c1">// the new value, when the column has .onUpdate()</span>
+</span></code></pre></div>
+<p>The other columns of <code>.data</code> stay as they are, edits you have not saved yet included. If
+the database refuses the write, the promise rejects and <code>.data</code> does not change. If the
+row no longer exists, <code>update()</code> throws, like <code>reload()</code>.</p>
 <h2 id="the-manager">The manager<a class="headerlink" href="#the-manager" title="Permanent link">&para;</a></h2>
 <p><code>activeRecord(Model, session)</code> returns a small factory:</p>
 <table>
@@ -2574,13 +2606,20 @@ row honest with the rest of the library (the same shape a <code>select</code> re
 </tr>
 </tbody>
 </table>
-<div class="language-ts highlight"><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="kd">const</span><span class="w"> </span><span class="nx">found</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">await</span><span class="w"> </span><span class="nx">users</span><span class="p">.</span><span class="nx">get</span><span class="p">(</span><span class="mf">1</span><span class="p">);</span><span class="w">   </span><span class="c1">// ActiveRecord&lt;User&gt; | null</span>
-</span><span id="__span-2-2"><a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="nx">found</span><span class="p">)</span><span class="w"> </span><span class="k">await</span><span class="w"> </span><span class="nx">found</span><span class="p">.</span><span class="nx">update</span><span class="p">({</span><span class="w"> </span><span class="nx">age</span><span class="o">:</span><span class="w"> </span><span class="kt">40</span><span class="w"> </span><span class="p">});</span>
+<div class="language-ts highlight"><pre><span></span><code><span id="__span-3-1"><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="kd">const</span><span class="w"> </span><span class="nx">found</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="k">await</span><span class="w"> </span><span class="nx">users</span><span class="p">.</span><span class="nx">get</span><span class="p">(</span><span class="mf">1</span><span class="p">);</span><span class="w">   </span><span class="c1">// ActiveRecord&lt;User&gt; | null</span>
+</span><span id="__span-3-2"><a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="k">if</span><span class="w"> </span><span class="p">(</span><span class="nx">found</span><span class="p">)</span><span class="w"> </span><span class="k">await</span><span class="w"> </span><span class="nx">found</span><span class="p">.</span><span class="nx">update</span><span class="p">({</span><span class="w"> </span><span class="nx">age</span><span class="o">:</span><span class="w"> </span><span class="kt">40</span><span class="w"> </span><span class="p">});</span>
 </span></code></pre></div>
 <h2 id="save-upserts"><code>save()</code> upserts<a class="headerlink" href="#save-upserts" title="Permanent link">&para;</a></h2>
 <p><code>save()</code> inserts; if the PK already exists, it overwrites (via
 <code>ON CONFLICT DO UPDATE</code>). Only the columns <strong>present</strong> in <code>.data</code> are overwritten
 — an absent column is not set to <code>null</code> and won't clobber a DB-side default.</p>
+<div class="admonition info">
+<p class="admonition-title"><code>updatedAt</code> does not go back in time</p>
+<p>A column with <code>.onUpdate()</code> (the <code>updatedAt</code> of <code>withTimestamps</code>) still holding the
+value the row was loaded with is left <strong>out</strong> of the overwrite: you did not choose
+that value, and writing it back would undo the column's refresh. Assign another value
+to it in <code>.data</code> and that one is written.</p>
+</div>
 <h2 id="when-to-use-it">When to use it<a class="headerlink" href="#when-to-use-it" title="Permanent link">&para;</a></h2>
 <ul>
 <li><strong>Use</strong> it when the flow centers on one loaded entity (edit → save).</li>
@@ -2591,6 +2630,7 @@ row honest with the rest of the library (the same shape a <code>select</code> re
 <ul>
 <li><code>activeRecord(Model, session)</code> → <code>create</code>/<code>wrap</code>/<code>get</code>.</li>
 <li><code>ActiveRecord</code>: <code>save</code> (upsert), <code>update</code>, <code>delete</code>, <code>reload</code>; fields on <code>.data</code>.</li>
+<li>After <code>save</code>/<code>update</code>, <code>.data</code> holds what the database stored.</li>
 <li>Opt-in layer — the default plain-object return is unchanged.</li>
 </ul>
 

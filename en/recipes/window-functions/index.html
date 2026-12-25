@@ -2463,6 +2463,9 @@ sale ranks within its region".</p>
 </span></code></pre></div>
 <p><code>compute()</code> projects expressions by alias — and, unlike <code>aggregate()</code>, it does <strong>not</strong>
 group: every row stays.</p>
+<p>A value that comes from a column reads like that column: <code>lag("createdAt")</code> is a <code>Date</code> and
+<code>lag("active")</code> a boolean, on every database, and so is a plain <code>col("createdAt")</code> under an
+alias. Counts, sums and positions are numbers.</p>
 <h2 id="the-functions">The functions<a class="headerlink" href="#the-functions" title="Permanent link">&para;</a></h2>
 <table>
 <thead>

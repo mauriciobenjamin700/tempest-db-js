@@ -1186,6 +1186,28 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#depois-do-flush-o-objeto-tem-o-que-o-banco-gravou" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Depois do flush, o objeto tem o que o banco gravou
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#mudar-a-chave-primaria" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Mudar a chave primária
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#recapitulando" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2406,6 +2428,28 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#depois-do-flush-o-objeto-tem-o-que-o-banco-gravou" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Depois do flush, o objeto tem o que o banco gravou
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#mudar-a-chave-primaria" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Mudar a chave primária
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#recapitulando" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2495,10 +2539,35 @@ exige <code>Tracked&lt;Row&gt;</code> não aceita um objeto solto que ninguém v
 </span></code></pre></div>
 <div class="admonition info">
 <p class="admonition-title">Diff por valor, não por referência</p>
-<p><code>Date</code> e <code>Uint8Array</code> são comparados por <strong>conteúdo</strong>: reatribuir a mesma data não
-conta como mudança. Comparar por referência faria toda linha com <code>Date</code> ser reescrita
-a cada flush.</p>
+<p>Cada coluna é comparada pelo que ela <strong>grava</strong>: reatribuir a mesma data não conta como
+mudança, e mexer num objeto por dentro (<code>doc.meta.tags.push("x")</code>,
+<code>doc.seenAt.setTime(0)</code>) conta. Vale também para <code>customType</code>, comparado pelo valor
+do <code>toDb</code>.</p>
 </div>
+<h2 id="depois-do-flush-o-objeto-tem-o-que-o-banco-gravou">Depois do flush, o objeto tem o que o banco gravou<a class="headerlink" href="#depois-do-flush-o-objeto-tem-o-que-o-banco-gravou" title="Permanent link">&para;</a></h2>
+<p>As colunas que você não informou aparecem preenchidas: default do banco num insert,
+<code>updatedAt</code> renovado num update, o resultado de uma expressão SQL.</p>
+<div class="language-ts highlight"><pre><span></span><code><span id="__span-2-1"><a id="__codelineno-2-1" name="__codelineno-2-1" href="#__codelineno-2-1"></a><span class="kd">const</span><span class="w"> </span><span class="nx">post</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">uow</span><span class="p">.</span><span class="nx">add</span><span class="p">(</span><span class="nx">Post</span><span class="p">,</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">id</span><span class="o">:</span><span class="w"> </span><span class="kt">10</span><span class="p">,</span><span class="w"> </span><span class="nx">userId</span><span class="o">:</span><span class="w"> </span><span class="kt">1</span><span class="p">,</span><span class="w"> </span><span class="nx">title</span><span class="o">:</span><span class="w"> </span><span class="s2">&quot;novo&quot;</span><span class="w"> </span><span class="p">});</span>
+</span><span id="__span-2-2"><a id="__codelineno-2-2" name="__codelineno-2-2" href="#__codelineno-2-2"></a><span class="k">await</span><span class="w"> </span><span class="nx">uow</span><span class="p">.</span><span class="nx">flush</span><span class="p">();</span>
+</span><span id="__span-2-3"><a id="__codelineno-2-3" name="__codelineno-2-3" href="#__codelineno-2-3"></a><span class="nx">post</span><span class="p">.</span><span class="nx">createdAt</span><span class="p">;</span><span class="w">                          </span><span class="c1">// o default do banco</span>
+</span><span id="__span-2-4"><a id="__codelineno-2-4" name="__codelineno-2-4" href="#__codelineno-2-4"></a>
+</span><span id="__span-2-5"><a id="__codelineno-2-5" name="__codelineno-2-5" href="#__codelineno-2-5"></a><span class="nx">post</span><span class="p">.</span><span class="nx">views</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="nx">sql</span><span class="p">.</span><span class="nx">raw</span><span class="p">(</span><span class="s2">&quot;views + 1&quot;</span><span class="p">)</span><span class="w"> </span><span class="kr">as</span><span class="w"> </span><span class="nx">never</span><span class="p">;</span>
+</span><span id="__span-2-6"><a id="__codelineno-2-6" name="__codelineno-2-6" href="#__codelineno-2-6"></a><span class="k">await</span><span class="w"> </span><span class="nx">uow</span><span class="p">.</span><span class="nx">flush</span><span class="p">();</span>
+</span><span id="__span-2-7"><a id="__codelineno-2-7" name="__codelineno-2-7" href="#__codelineno-2-7"></a><span class="nx">post</span><span class="p">.</span><span class="nx">views</span><span class="p">;</span><span class="w">                              </span><span class="c1">// 1, não a expressão</span>
+</span></code></pre></div>
+<p>O que será escrito é decidido <strong>quando o <code>flush()</code> começa</strong>. O que você mudar enquanto
+ele roda fica no objeto e sai no próximo. Um segundo <code>flush()</code> da mesma unit of work
+antes de o primeiro terminar lança, e também um segundo <code>add</code> com uma chave que ainda
+espera ser gravada: uma das duas linhas se perderia.</p>
+<h2 id="mudar-a-chave-primaria">Mudar a chave primária<a class="headerlink" href="#mudar-a-chave-primaria" title="Permanent link">&para;</a></h2>
+<p>Funciona como qualquer coluna: o <code>UPDATE</code> procura a linha pela chave com que ela foi
+carregada, e depois do flush <code>get()</code> a encontra pela nova.</p>
+<div class="language-ts highlight"><pre><span></span><code><span id="__span-3-1"><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="nx">ana</span><span class="p">.</span><span class="nx">id</span><span class="w"> </span><span class="o">=</span><span class="w"> </span><span class="mf">7</span><span class="p">;</span>
+</span><span id="__span-3-2"><a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="k">await</span><span class="w"> </span><span class="nx">uow</span><span class="p">.</span><span class="nx">flush</span><span class="p">();</span><span class="w">                       </span><span class="c1">// UPDATE ... SET id = 7 WHERE id = 1</span>
+</span><span id="__span-3-3"><a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="k">await</span><span class="w"> </span><span class="nx">uow</span><span class="p">.</span><span class="nx">get</span><span class="p">(</span><span class="nx">User</span><span class="p">,</span><span class="w"> </span><span class="mf">7</span><span class="p">)</span><span class="w"> </span><span class="o">===</span><span class="w"> </span><span class="nx">ana</span><span class="p">;</span><span class="w">          </span><span class="c1">// true</span>
+</span></code></pre></div>
+<p>Para trocar uma linha por outra de mesma chave, use <code>remove()</code> da antiga e <code>add()</code> da
+nova: o flush apaga antes de inserir.</p>
 <div class="admonition warning">
 <p class="admonition-title">A ordem é inserts → updates → deletes, não uma ordenação topológica</p>
 <p>É a ordem que mantém uma FK satisfeita quando um pai novo e seus filhos vão juntos.
@@ -2510,6 +2579,12 @@ estágios — <code>flush()</code> no meio.</p>
 <p>Tudo roda numa transação. Um statement que falha faz rollback do conjunto, e o estado
 rastreado fica <strong>intacto</strong> — dá para corrigir e chamar <code>flush()</code> de novo.</p>
 </div>
+<div class="admonition warning">
+<p class="admonition-title">Rollback depois do flush</p>
+<p>Um <code>flush()</code> dentro de um <code>transaction()</code> seu entra nessa transação. Se ela sofrer
+rollback <strong>depois</strong> do flush, os objetos ficam à frente do banco: chame <code>clear()</code> e
+carregue de novo.</p>
+</div>
 <div class="admonition tip">
 <p class="admonition-title">Escopo explícito</p>
 <p>Um <code>unitOfWork()</code> por request, por job, por caso de uso. Nada global; nada
@@ -2520,6 +2595,7 @@ compartilhado entre requests. <code>clear()</code> esquece tudo sem escrever.</p
 <li><code>session.unitOfWork()</code> → identity map + change log.</li>
 <li><code>get</code>/<code>track</code>/<code>add</code>/<code>remove</code>, e um <code>flush()</code> numa transação.</li>
 <li>Update escreve <strong>só</strong> o que mudou; nada mudou ⇒ nenhum statement.</li>
+<li>Depois do flush, o objeto tem os valores gravados, defaults incluídos.</li>
 <li>O caminho padrão de objeto simples não muda em nada. 🚀</li>
 </ul>
 

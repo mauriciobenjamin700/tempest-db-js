@@ -2590,8 +2590,18 @@ together, plus the metadata the frontend needs.</p>
 </span></code></pre></div>
 <p>A typo in the order-by field becomes a compile error, not a <code>500</code> in production.</p>
 </div>
+<div class="admonition info">
+<p class="admonition-title">The primary key breaks ties</p>
+<p>Ordering by <code>price</code> with several products at the same price leaves the database free
+to return them in a different order for each page, and then one shows up twice and
+another never. So the primary key always goes at the end of the <code>ORDER BY</code>, in the
+same direction, and is the order you get when you pass no <code>orderBy</code>. It is only left
+out when the column is <code>unique().notNull()</code>, which cannot tie.</p>
+</div>
 <h2 id="serving-on-an-http-route">Serving on an HTTP route<a class="headerlink" href="#serving-on-an-http-route" title="Permanent link">&para;</a></h2>
 <p>Since the structure of <code>PaginationResult</code> is JSON-safe, you can return it directly:</p>
+<p><code>page</code> and <code>pageSize</code> can come straight from the query string: <code>NaN</code> and infinity become the
+default (1 and 20), a fraction is truncated, and the minimum is 1.</p>
 <div class="language-ts highlight"><pre><span></span><code><span id="__span-3-1"><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a><span class="c1">// pseudo-route (see the REST API example for a complete app)</span>
 </span><span id="__span-3-2"><a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a><span class="k">async</span><span class="w"> </span><span class="kd">function</span><span class="w"> </span><span class="nx">listProducts</span><span class="p">(</span><span class="nx">query</span><span class="o">:</span><span class="w"> </span><span class="p">{</span><span class="w"> </span><span class="nx">page?</span><span class="o">:</span><span class="w"> </span><span class="kt">number</span><span class="p">;</span><span class="w"> </span><span class="nx">size?</span><span class="o">:</span><span class="w"> </span><span class="kt">number</span><span class="w"> </span><span class="p">})</span><span class="w"> </span><span class="p">{</span>
 </span><span id="__span-3-3"><a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a><span class="w">  </span><span class="k">return</span><span class="w"> </span><span class="nx">products</span><span class="p">.</span><span class="nx">paginate</span><span class="p">({</span>
@@ -2675,6 +2685,13 @@ itself, and the primary key stays out.</p>
 Otherwise several rows written at the same <code>now()</code> would land before or after the
 boundary, and the walk would repeat the page or skip the rest.</p>
 </div>
+<div class="admonition info">
+<p class="admonition-title">A column that accepts null</p>
+<p>You can order by it: each row shows up once. The nulls sit where the database sorts
+them. In PostgreSQL, last in ascending order; in SQLite, first. On a large table,
+prefer ordering by a <code>notNull</code> column, because the extra condition for the nulls can
+keep the database from going straight to its place in the index.</p>
+</div>
 <h3 id="ordering-by-more-than-one-column">Ordering by more than one column<a class="headerlink" href="#ordering-by-more-than-one-column" title="Permanent link">&para;</a></h3>
 <p><code>orderBy</code> takes a list, most significant first:</p>
 <div class="language-ts highlight"><pre><span></span><code><span id="__span-5-1"><a id="__codelineno-5-1" name="__codelineno-5-1" href="#__codelineno-5-1"></a><span class="k">await</span><span class="w"> </span><span class="nx">messages</span><span class="p">.</span><span class="nx">cursorPaginate</span><span class="p">({</span>
@@ -2703,6 +2720,7 @@ throws <code>InvalidCursor</code> instead of silently building the wrong <code>W
 <ul>
 <li><code>repository.paginate({ page, pageSize, orderBy, ascending, filters })</code>.</li>
 <li><code>orderBy</code> is a typed column of the model — typo = compile error.</li>
+<li>The primary key completes the ordering, so no row repeats or goes missing between pages.</li>
 <li>Result: <code>{ items, total, page, pageSize, pages }</code>.</li>
 <li>Structure identical to <code>tempest-fastapi-sdk</code>'s <code>BasePaginationSchema&lt;T&gt;</code>.</li>
 <li><code>cursorPaginate</code> for large tables: no <code>COUNT(*)</code>, stable boundary, opaque cursor.</li>
