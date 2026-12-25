@@ -12,6 +12,7 @@ import {
   type AsyncEngine,
   type AsyncSession,
   Model,
+  cast,
   col,
   column,
   createEngine,
@@ -21,6 +22,7 @@ import {
   insert,
   join,
   lag,
+  not,
   over,
   rank,
   rowNumber,
@@ -249,5 +251,32 @@ describe.skipIf(!url)("PostgreSQL — JSON columns", () => {
       )
       .one();
     expect(last).toEqual({ data: "1" });
+  });
+
+  it("looks for a pattern in the text of a document, and of a custom type", async () => {
+    await session
+      .execute(
+        insert(Doc).values([
+          { id: 1, theData: { name: "abcd" }, label: "abcd" },
+          { id: 2, theData: "x", label: "x" },
+        ]),
+      )
+      .rowsAffected();
+    const ids = async (where: unknown): Promise<number[]> =>
+      (
+        await session
+          .execute(
+            select(Doc, ["id"])
+              .where(where as never)
+              .orderBy("id"),
+          )
+          .all()
+      ).map((row) => row.id);
+    for (const name of ["theData", "label"]) {
+      expect(await ids(cast(name, "text").like("%abc%"))).toEqual([1]);
+      expect(await ids(cast(name, "text").ilike("%ABC%"))).toEqual([1]);
+      expect(await ids(not(cast(name, "text").like("%abc%")))).toEqual([2]);
+      await expect(ids({ [name]: { like: "%abc%" } })).rejects.toThrow(/jsonb ~~/);
+    }
   });
 });

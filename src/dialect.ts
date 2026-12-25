@@ -1682,7 +1682,9 @@ export abstract class BaseDialect {
    * Compile one operator of a condition.
    *
    * The operand is a value, a `sql.*` fragment or a built expression. A value goes
-   * through the left side's codec and is bound; the other two are rendered.
+   * through the left side's codec and is bound; the other two are rendered. A pattern
+   * is not a value of the column but a text to find in what it stores, so it is bound
+   * as it is: encoded, it matches nothing, and a negated filter matches every row.
    *
    * @param left The left-hand side.
    * @param op The operator name.
@@ -1731,8 +1733,12 @@ export abstract class BaseDialect {
         }
         return this.ilikeEscaped(
           left.render(),
-          params.bind(`%${escapeLike(String(storedOperand(left, op, operand)))}%`),
+          params.bind(`%${escapeLike(String(operand))}%`),
         );
+      case "like":
+        return this.like(left.render(), this.renderValue(operand, params, scope));
+      case "ilike":
+        return this.ilike(left.render(), this.renderValue(operand, params, scope));
     }
     const value = isRendered(operand) ? operand : storedOperand(left, op, operand);
     const right = (): string => this.bindOperand(value, params, scope);
@@ -1758,10 +1764,6 @@ export abstract class BaseDialect {
         const ordered = forms ? orderInstant(op, value, left.render, put) : null;
         return ordered ?? `${left.render()} ${ORDERINGS[op]} ${right()}`;
       }
-      case "like":
-        return this.like(left.render(), right());
-      case "ilike":
-        return this.ilike(left.render(), right());
       case "contains":
       case "containedBy":
       case "overlaps":

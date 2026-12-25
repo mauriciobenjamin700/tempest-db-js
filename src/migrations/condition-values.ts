@@ -20,6 +20,9 @@ type Columns = Readonly<Record<string, Column<unknown>>>;
 /** Operators whose operand is a list of values, or the two ends of a range. */
 const LIST_OPERATORS: ReadonlySet<string> = new Set(["in", "notIn", "between"]);
 
+/** Operators whose operand is a pattern or a text to find, not a value of the column. */
+const TEXT_OPERATORS: ReadonlySet<string> = new Set(["like", "ilike", "iContains"]);
+
 /** Operators that compare a JSON document with another. */
 const DOCUMENT_OPERATORS: ReadonlySet<string> = new Set([
   "eq",
@@ -49,7 +52,7 @@ function storedOperand(
   operator: string,
   written: unknown,
 ): unknown {
-  if (!col || operator === "isNull") return written;
+  if (!col || operator === "isNull" || TEXT_OPERATORS.has(operator)) return written;
   if (isExpression(written) && written.node.kind !== "value") return written;
   const operand: unknown =
     isExpression(written) && written.node.kind === "value" ? written.node.value : written;

@@ -22,6 +22,7 @@ import {
   escapeLike,
   fn,
   insert,
+  not,
   select,
   sql,
   update,
@@ -107,6 +108,11 @@ describe.skipIf(!url)("MySQL — real execution", () => {
         .all();
       expect(found, JSON.stringify(theData)).toEqual([{ id }]);
     }
+    const matching = (where: unknown) =>
+      session.execute(select(Doc, ["id"]).where(where as never)).all();
+    expect(await matching({ theData: { like: "%ell%" } })).toEqual([{ id: 1 }]);
+    const others = await matching(not({ theData: { like: "%ell%" } } as never));
+    expect(others).toHaveLength(values.length - 1);
   });
 
   it("matches a literal with escapeLike and iContains", async () => {
