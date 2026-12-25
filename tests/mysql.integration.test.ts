@@ -148,6 +148,18 @@ describe.skipIf(!url)("MySQL — real execution", () => {
     expect(rows[0]?.done).toBe(false);
   });
 
+  it("reads back the right row of inserts that run together in a transaction", async () => {
+    const titles = ["a", "b", "c", "d"];
+    const rows = await engine.transaction((tx) =>
+      Promise.all(
+        titles.map((title) =>
+          tx.execute(insert(Task).values({ ownerName: "ana", title }).returning()).one(),
+        ),
+      ),
+    );
+    expect(rows.map((row) => row.title)).toEqual(titles);
+  });
+
   it("honors .returning() on a single-row insert via LAST_INSERT_ID", async () => {
     const session = engine.session();
     const row = await session

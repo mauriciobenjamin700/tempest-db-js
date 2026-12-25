@@ -1387,6 +1387,10 @@ export class AsyncSession {
    * pair; inside one, the session already holds a pinned connection (a reserved
    * driver exposes no `reserve`), so it runs there directly.
    *
+   * They are sent one right after the other, without waiting for the first answer:
+   * another insert of the same transaction that got in between would be the one read
+   * back.
+   *
    * @param builder The insert builder, for its source model.
    * @param node The insert AST, whose `returning` drives the read-back.
    * @returns The result view over the read-back row.
@@ -1418,8 +1422,10 @@ export class AsyncSession {
         : { ...readBack.node, columns: node.returning },
     );
     const run = async (session: AsyncSession): Promise<SyncResult<Row>> => {
-      const written = await session.exec(insertSql.sql, insertSql.params);
-      const read = await session.exec(selectSql.sql, selectSql.params);
+      const [written, read] = await Promise.all([
+        session.exec(insertSql.sql, insertSql.params),
+        session.exec(selectSql.sql, selectSql.params),
+      ]);
       const rows = read.rows.map((row) =>
         coerceRow(model, row, this.dialect.name),
       ) as Row[];
