@@ -34,6 +34,7 @@ import { OpenCursors } from "./open-cursors.js";
 import { createPostgresDriver } from "./postgres-driver.js";
 import { type RowQuery, aliasShapes } from "./projection.js";
 import { type SelectBuilder, select } from "./query.js";
+import { engineClosed } from "./row-feed.js";
 import { ValidationError, coerceAliasedRow, coerceRow } from "./serialize.js";
 import { SessionStream } from "./session-stream.js";
 import type { SetBuilder } from "./setops.js";
@@ -2445,13 +2446,19 @@ function watchMysqlTransaction(
  * Transactions reserve a single pooled connection via {@link AsyncDriver.reserve}
  * so `BEGIN`/`COMMIT` and the statements between them run on one connection.
  * MySQL has no `RETURNING`; the dialect throws if it is requested.
+ *
+ * Closing it waits for the statements that are running, but not for a transaction:
+ * mysql2 closes its connection, the block fails, and the server undoes it.
  */
 function createMysqlDriver(url: string, options?: EngineOptions): AsyncDriver {
   const pool = options?.pool;
   // biome-ignore lint/suspicious/noExplicitAny: mysql2 pool typed at call site.
-  let poolHandle: any;
-  const ensure = async (): Promise<void> => {
-    if (poolHandle) return;
+  let opening: Promise<any> | undefined;
+  let closed = false;
+  /** The statements that did not end, outside of transactions. */
+  const running = new Set<Promise<unknown>>();
+  // biome-ignore lint/suspicious/noExplicitAny: see above.
+  const open = async (): Promise<any> => {
     const moduleName = "mysql2/promise";
     // biome-ignore lint/suspicious/noExplicitAny: dynamic import of the peer dep.
     const mod = (await import(/* @vite-ignore */ moduleName)) as any;
@@ -2468,7 +2475,13 @@ function createMysqlDriver(url: string, options?: EngineOptions): AsyncDriver {
     if (pool?.idleTimeoutMs !== undefined) opts.idleTimeout = pool.idleTimeoutMs;
     if (pool?.connectTimeoutMs !== undefined) opts.connectTimeout = pool.connectTimeoutMs;
     Object.assign(opts, options?.driverOptions ?? {});
-    poolHandle = mod.createPool(opts);
+    return mod.createPool(opts);
+  };
+  // biome-ignore lint/suspicious/noExplicitAny: see above.
+  const ready = async (): Promise<any> => {
+    if (closed) throw engineClosed();
+    opening ??= open();
+    return opening;
   };
   const queryOn = async (
     // biome-ignore lint/suspicious/noExplicitAny: mysql2 queryable (pool or connection).
@@ -2481,13 +2494,17 @@ function createMysqlDriver(url: string, options?: EngineOptions): AsyncDriver {
   };
   return {
     async execute(sql: string, params: readonly unknown[]): Promise<DriverResult> {
-      await ensure();
-      return toMysqlResult(await queryOn(poolHandle, sql, params));
+      const answer = ready().then((handle) => queryOn(handle, sql, params));
+      running.add(answer);
+      try {
+        return toMysqlResult(await answer);
+      } finally {
+        running.delete(answer);
+      }
     },
     async reserve(): Promise<ReservedAsyncDriver> {
-      await ensure();
       // biome-ignore lint/suspicious/noExplicitAny: reserved connection from mysql2.
-      const conn: any = await poolHandle.getConnection();
+      const conn: any = await (await ready()).getConnection();
       const query = watchMysqlTransaction((sql, params) => queryOn(conn, sql, params));
       return {
         execute: async (sql, params) => toMysqlResult(await query(sql, params)),
@@ -2500,7 +2517,10 @@ function createMysqlDriver(url: string, options?: EngineOptions): AsyncDriver {
       };
     },
     async close(): Promise<void> {
-      if (poolHandle) await poolHandle.end();
+      closed = true;
+      await Promise.allSettled(running);
+      const handle = await opening?.catch(() => undefined);
+      await handle?.end();
     },
   };
 }
