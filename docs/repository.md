@@ -187,9 +187,36 @@ await users.bulkUpsert(
 );
 ```
 
-Por baixo, sai um statement por conjunto de colunas, e mais de um quando o lote passa do
-limite de parâmetros do driver. Mais de um statement roda dentro de uma transação: grava
-tudo ou nada. O resultado vem na ordem em que você passou as linhas.
+**O resultado é o de gravar as linhas uma a uma, na ordem em que você passou.** Quando uma
+chave se repete no lote, a última linha vence, coluna por coluna:
+
+```ts
+await users.bulkUpsert(
+  [
+    { id: 1, name: "Ana" },
+    { id: 1, age: 41 },
+    { id: 1, name: "Ana Lima" },
+  ],
+  { conflictColumns: ["id"] },
+);
+// uma linha gravada: { id: 1, name: "Ana Lima", age: 41 }
+```
+
+Duas chaves são a mesma quando o banco guarda o mesmo valor para as duas: `5` e `5n`,
+`"1.5"` e `"1.50"`, dois horários do mesmo dia numa coluna `date`. Chave com `NULL` nunca
+repete. A lista devolvida tem uma linha para cada linha passada, na mesma ordem, como ela
+ficou no fim do lote: no exemplo, as três são iguais.
+
+Por baixo, sai um statement por conjunto de colunas. Uma chave repetida abre outro, e o
+limite de parâmetros do driver também. Mais de um statement roda dentro de uma transação:
+grava tudo ou nada.
+
+!!! tip "Chave que só o banco conhece"
+
+    Uma chave escrita como expressão SQL, ou omitida com um default como `sql.now()`, pode
+    ser igual a qualquer outra, então a coluna dela não conta para separar as linhas. Se ela
+    for a única coluna do conflito, sai um statement por linha. Passe o valor pronto para
+    voltar a poucos statements.
 
 `update:` restringe quais colunas são sobrescritas, ainda respeitando o que cada linha
 traz. Citar ali uma coluna que **nenhuma** linha do lote traz a devolve para o default. Uma

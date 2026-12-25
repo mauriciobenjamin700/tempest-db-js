@@ -7,7 +7,8 @@
  * return `[]` (never a "not found" error for an empty list).
  */
 
-import { columnsWritten, definedOnly, groupByColumns, inBatches } from "./batches.js";
+import { columnsWritten, definedOnly, inBatches } from "./batches.js";
+import { KeyReader } from "./conflict-keys.js";
 import {
   EXACT_PREFIX,
   afterCursor,
@@ -18,7 +19,7 @@ import {
   withServerTime,
 } from "./cursor.js";
 import type { AsyncSession } from "./engine.js";
-import { canonicalText, fingerprint, keyText } from "./fingerprint.js";
+import { canonicalText, keyText } from "./fingerprint.js";
 import {
   type Column,
   type Expression,
@@ -41,7 +42,14 @@ import {
   sql,
   update,
 } from "./index.js";
+import { parseIntegrityError } from "./integrity.js";
 import { type RepositorySignal, emitSignal, hasHandlers } from "./signals.js";
+import {
+  type UpsertPlan,
+  UpsertResult,
+  conflictPatch,
+  planUpsert,
+} from "./upsert-plan.js";
 import { changedAfter, readWatermark } from "./watermark.js";
 
 /** Pagination request — 1-indexed page. */
@@ -170,28 +178,14 @@ function wholeNumber(value: number | undefined, fallback: number): number {
 }
 
 /**
- * What a conflicting row takes over from the incoming one.
+ * Whether a refused write might go through with the rows in another order.
  *
- * @param columns The columns the rows of this statement carry.
- * @param carried The columns any row of the whole batch carries.
- * @param options The conflict target, and the columns the caller named.
- * @returns The patch. With nothing to overwrite it assigns the conflict column to
- *   itself: `DO UPDATE` needs an assignment, and `DO NOTHING` returns no row.
+ * @param error What the write failed with.
+ * @returns True when the constraint compares the row with other rows.
  */
-function conflictPatch<Row>(
-  columns: readonly string[],
-  carried: ReadonlySet<string>,
-  options: BulkUpsertOptions<Row>,
-): Record<string, unknown> {
-  const target = options.conflictColumns as readonly string[];
-  const names: readonly string[] = options.update
-    ? options.update.filter((name) => columns.includes(name) || !carried.has(name))
-    : columns.filter((name) => !target.includes(name));
-  const patch: Record<string, unknown> = {};
-  for (const name of names.length > 0 ? names : target.slice(0, 1)) {
-    patch[name] = sql.excluded(name);
-  }
-  return patch;
+function dependsOnOrder(error: unknown): boolean {
+  const violation = parseIntegrityError(error)?.violation;
+  return violation !== undefined && violation !== "notNull" && violation !== "check";
 }
 
 /** Raised by single-record lookups (`getById`) when nothing matches (404). */
@@ -734,11 +728,19 @@ export class BaseRepository<C extends ModelClass> {
   /**
    * Insert many rows, overwriting the ones that conflict.
    *
+   * The result is the one of writing the rows one by one, in the order given: when a
+   * key comes more than once, the last row wins, column by column. Two keys are the
+   * same when the database stores the same value for both.
+   *
    * A row overwrites only the columns it carries: a stored value is never replaced
-   * because **another** row of the batch names its column. Rows are therefore written
-   * in groups that carry the same columns, one statement per group, and split
+   * because **another** row of the batch names its column. Rows that carry the same
+   * columns share a statement, a repeated key starts a new one, and a batch is split
    * further where the driver's parameter limit requires it. More than one statement
    * runs inside a transaction, so the call stores everything or nothing.
+   *
+   * A key that only the database can work out (a SQL expression, or a default such as
+   * `now()`) may equal any other, so its column does not count when rows are told
+   * apart. Give the value to keep such a batch in few statements.
    *
    * A scoped repository stamps its scope on every row and only overwrites rows
    * inside it: a conflict with a row of another scope leaves that row alone, and it
@@ -746,8 +748,8 @@ export class BaseRepository<C extends ModelClass> {
    *
    * @param rows The rows to write.
    * @param options The conflict target, and optionally which columns to overwrite.
-   * @returns The stored rows, in the order given. A row with nothing to overwrite
-   *   comes back as it was stored.
+   * @returns One stored row per row given, in the same order, as it is once the whole
+   *   batch is written. A row with nothing to overwrite comes back as it was stored.
    * @throws Error When no conflict column is given.
    */
   async bulkUpsert(
@@ -759,83 +761,61 @@ export class BaseRepository<C extends ModelClass> {
       throw new Error("bulkUpsert needs at least one conflict column.");
     }
     const written = this.scopeRows(rows).map((row) => definedOnly(row));
-    const carried = new Set(columnsWritten(written));
-    const statements = groupByColumns(written).flatMap(({ columns, members }) => {
-      const patch = conflictPatch(columns, carried, options);
-      return inBatches(members, columns.length).map((part) =>
-        this.upsertOf(part, patch, options),
-      );
-    });
-    const [only, ...others] = statements;
-    if (only && others.length === 0) return this.session.execute(only).all();
-    const stored = await this.session.transaction(async (tx) => {
-      const all: InferModel<C>[] = [];
-      for (const statement of statements) {
-        for (const row of await tx.execute(statement).all()) all.push(row);
-      }
-      return all;
-    });
-    return this.inOrderOf(written, stored, options.conflictColumns);
+    const keys = new KeyReader(this.model, options.conflictColumns);
+    const plan = planUpsert(written, keys);
+    const steps = this.upsertSteps(plan, options);
+    const [only, ...others] = steps;
+    if (only && others.length === 0) return this.session.execute(only.statement).all();
+    const run =
+      (all: typeof steps) =>
+      async (session: AsyncSession): Promise<InferModel<C>[]> => {
+        const result = new UpsertResult<InferModel<C>>(written.length, keys);
+        for (const { part, statement } of all) {
+          result.take(part, await session.execute(statement).all());
+        }
+        return result.rows(this.model, plan.repeats ? options.conflictColumns : null);
+      };
+    if (!plan.reordered) return this.session.transaction(run(steps));
+    try {
+      return await (this.session.inTransaction
+        ? this.session.beginNested(run(steps))
+        : this.session.transaction(run(steps)));
+    } catch (error) {
+      if (!dependsOnOrder(error)) throw error;
+      const inOrder = planUpsert(written, keys, true);
+      return this.session.transaction(run(this.upsertSteps(inOrder, options)));
+    }
   }
 
   /**
-   * One upsert statement of a batch.
+   * The statements of a planned batch of upserts.
    *
-   * @param rows Rows that carry the same columns.
-   * @param patch What a conflicting row takes over.
-   * @param options The conflict target.
-   * @returns The statement.
+   * @param plan The plan.
+   * @param options The conflict target, and the columns the caller named.
+   * @returns Each statement, with the rows it writes.
    */
-  private upsertOf(
-    rows: readonly InferInsert<C>[],
-    patch: Record<string, unknown>,
-    options: BulkUpsertOptions<InferModel<C>>,
+  private upsertSteps(
+    plan: UpsertPlan<InferInsert<C>>,
+    { conflictColumns, update: named }: BulkUpsertOptions<InferModel<C>>,
   ) {
     const scope = this.scopeFilters();
-    return insert(this.model)
-      .values(rows)
-      .onConflictDoUpdate(
-        options.conflictColumns,
-        patch as Partial<InferModel<C>>,
-        scope ? { updateWhere: scope } : undefined,
-      )
-      .returning();
-  }
-
-  /**
-   * Put stored rows in the order of the rows they came from.
-   *
-   * @param given The rows as written.
-   * @param stored The rows as returned, group by group.
-   * @param conflictColumns What pairs the two.
-   * @returns The stored rows; one that pairs with nothing goes last.
-   */
-  private inOrderOf(
-    given: readonly object[],
-    stored: InferModel<C>[],
-    conflictColumns: readonly string[],
-  ): InferModel<C>[] {
-    const columns = columnsOf(this.model);
-    const textOf = (row: object): string =>
-      conflictColumns
-        .map((name) =>
-          fingerprint(
-            columns[name] as Column<unknown>,
-            (row as Record<string, unknown>)[name],
-          ),
-        )
-        .join("&");
-    const places = new Map<string, number>();
-    given.forEach((row, index) => {
-      const text = textOf(row);
-      if (!places.has(text)) places.set(text, index);
+    const carried = new Set(plan.parts.flatMap(({ columns }) => columns));
+    return plan.parts.flatMap(({ columns, rows, places }) => {
+      const patch = conflictPatch(columns, carried, conflictColumns, named);
+      const chunks = inBatches(rows, columns.length);
+      const chunkPlaces = inBatches(places, columns.length);
+      return chunks.map((chunk, index) => ({
+        part: { columns, rows: chunk, places: chunkPlaces[index] as readonly number[] },
+        statement: insert(this.model)
+          .values(chunk)
+          .onConflictDoUpdate(
+            conflictColumns,
+            patch as Partial<InferModel<C>>,
+            scope ? { updateWhere: scope } : undefined,
+          )
+          .returning(),
+      }));
     });
-    const placeOf = (row: InferModel<C>): number =>
-      places.get(textOf(row)) ?? given.length;
-    return stored
-      .map((row) => ({ row, place: placeOf(row) }))
-      .sort((a, b) => a.place - b.place)
-      .map(({ row }) => row);
   }
 
   /**
