@@ -16,6 +16,8 @@ export interface PostgresTable {
   readonly table: TableIR;
   /** The types the IR has no kind for, by column, as PostgreSQL names them. */
   readonly foreignTypes: Readonly<Record<string, string>>;
+  /** The name of the type behind each enum column, with its schema if it is another. */
+  readonly enumTypes: Readonly<Record<string, string>>;
   /** The names of the `CHECK` constraints; their text is not compared. */
   readonly checks: readonly string[];
   /** Indexes a failed `CREATE INDEX CONCURRENTLY` left behind. */
@@ -60,6 +62,7 @@ interface ColumnRow {
   readonly type_name: string;
   readonly is_array: boolean;
   readonly is_enum: boolean;
+  readonly enum_name: string;
   readonly modifier: number;
   readonly labels: unknown;
 }
@@ -98,6 +101,8 @@ const COLUMNS_SQL = `
          coalesce(e.typname, y.typname)::text AS type_name,
          e.oid IS NOT NULL AS is_array,
          coalesce(e.typtype, y.typtype) = 'e' AS is_enum,
+         CASE WHEN y.typnamespace = t.relnamespace THEN y.typname::text
+              ELSE y.oid::regtype::text END AS enum_name,
          a.atttypmod AS modifier,
          (SELECT array_to_json(array_agg(v.enumlabel::text ORDER BY v.enumsortorder))
             FROM pg_enum v WHERE v.enumtypid = y.oid) AS labels
@@ -224,10 +229,12 @@ function assemble(
   const primaryKey: string[] = names(ofKind("p")[0]?.columns);
   const columns: Record<string, ColumnIR> = {};
   const foreignTypes: Record<string, string> = {};
+  const enumTypes: Record<string, string> = {};
   for (const row of columnRows) {
     const type: ColumnType | null = typeOf(row);
     const identity: IdentityMode | undefined = identityOf(row);
     if (!type) foreignTypes[row.name] = `${row.type_name}${row.is_array ? "[]" : ""}`;
+    if (type?.kind === "enum") enumTypes[row.name] = row.enum_name;
     columns[row.name] = {
       name: row.name,
       type: type ?? { kind: "text", meta: {} },
@@ -253,6 +260,7 @@ function assemble(
       indexes: indexes.filter((row) => row.is_valid !== false).map(indexOf),
     },
     foreignTypes,
+    enumTypes,
     checks: ofKind("c").map((row) => row.name),
     invalidIndexes: indexes
       .filter((row) => row.is_valid === false)

@@ -395,7 +395,8 @@ npx tempest-db upgrade --sql > pending.sql
 
 Versions up to 0.11 recorded some changes on PostgreSQL without making them: a column that
 became an enum stayed `TEXT`, a key lost its numbering, and a `UNIQUE` or a foreign key
-changed on an existing column did not change. The migrations are right and the database is
+changed on an existing column did not change. A renamed table left the type of its enum
+with the old name (`accounts_role` on a column of `users`). The migrations are right and the database is
 not, so `--autogenerate` sees nothing. `check` does, and says so:
 
 ```bash

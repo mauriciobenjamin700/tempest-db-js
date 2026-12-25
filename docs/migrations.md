@@ -393,7 +393,8 @@ npx tempest-db upgrade --sql > pendentes.sql
 
 Versões até a 0.11 registravam no PostgreSQL algumas mudanças sem fazê-las: uma coluna
 que virou enum ficava `TEXT`, uma chave perdia a numeração, e um `UNIQUE` ou uma chave
-estrangeira mudados numa coluna existente não mudavam. As migrações estão certas e o
+estrangeira mudados numa coluna existente não mudavam. Uma tabela renomeada deixava o tipo
+do enum com o nome antigo (`accounts_role` numa coluna de `users`). As migrações estão certas e o
 banco não, então o `--autogenerate` não vê nada. O `check` vê, e avisa:
 
 ```bash

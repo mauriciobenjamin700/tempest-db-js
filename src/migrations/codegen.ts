@@ -7,6 +7,7 @@
  * `.sql` blob.
  */
 
+import { fingerprint } from "./names.js";
 import { type Operation, invertAll } from "./operations.js";
 
 /** Inputs for one generated migration file. */
@@ -116,10 +117,5 @@ export function makeRevisionId(
   const text: string = [label, [...parents].sort().join(","), content]
     .filter((part, at) => at < 2 || part.length > 0)
     .join("|");
-  let hash = 0x811c9dc5;
-  for (const ch of text) {
-    hash ^= ch.charCodeAt(0);
-    hash = Math.imul(hash, 0x01000193) >>> 0;
-  }
-  return hash.toString(16).padStart(8, "0");
+  return fingerprint(text);
 }

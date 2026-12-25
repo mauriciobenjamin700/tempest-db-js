@@ -8,14 +8,12 @@
  * that touch one look it up by what it covers instead of guessing its name.
  */
 
-import type { ColumnType, FkAction } from "../index.js";
+import type { ColumnType } from "../index.js";
 import { canonical } from "./canonical.js";
 import {
   columnConstraintSuffix,
   isInteger,
   isNumberedKey,
-  postgresName,
-  quoteId,
   quoteList,
   quoteLiteral,
   renderColumnType,
@@ -23,9 +21,23 @@ import {
   renderForeignKey,
   renderIdentity,
 } from "./ddl-common.js";
+import {
+  type AddedValue,
+  addEnumValues,
+  addedEnumValues,
+  createEnumType,
+  enumTypeName,
+  enumValues,
+  followRename,
+  swapEnumType,
+  usesAdded,
+  withoutEnumTypes,
+} from "./ddl-postgres-enum.js";
 import { columnForeignKey } from "./foreign-keys.js";
 import type { ColumnIR, ForeignKeyIR, TableIR } from "./ir.js";
-import type { Operation, RepairFix } from "./operations.js";
+import { postgresName, storedNames } from "./names.js";
+import type { Operation } from "./operations.js";
+import { block, id, qualified, regclass } from "./postgres-sql.js";
 
 const DIALECT = "postgresql" as const;
 
@@ -35,60 +47,6 @@ export interface TableScope {
   readonly after?: TableIR | undefined;
   /** What the same transaction runs after it. */
   readonly later?: readonly Operation[] | undefined;
-}
-
-const id = (name: string): string => quoteId(name, DIALECT);
-
-/** A `regclass` expression for a table, whatever its name needs quoted. */
-const regclass = (table: string): string => `${quoteLiteral(id(table))}::regclass`;
-
-/** Wrap procedural statements that have to look at the catalog first. */
-function block(declare: string, body: string): string {
-  const variables: string = declare.length > 0 ? `DECLARE ${declare} ` : "";
-  return `DO $tempest$ ${variables}BEGIN ${body} END $tempest$`;
-}
-
-/** The named type behind an enum column (`<table>_<column>`). */
-export function enumTypeName(table: string, column: string): string {
-  return postgresName(`${table}_${column}`);
-}
-
-/** The values of an enum column. */
-const enumValues = (type: ColumnType): readonly string[] => type.meta.values ?? [];
-
-/** The type of a column as written in DDL, its enum type included. */
-function columnType(table: string, col: ColumnIR): string {
-  return col.type.kind === "enum"
-    ? id(enumTypeName(table, col.name))
-    : renderColumnType(col.type, DIALECT);
-}
-
-/**
- * Create the type of an enum column.
- *
- * A type left behind by an earlier version, which did not drop it with its table,
- * is replaced. Without `CASCADE` that only succeeds when nothing uses it.
- */
-function createEnumType(name: string, values: readonly string[]): string[] {
-  return [
-    `DROP TYPE IF EXISTS ${id(name)}`,
-    `CREATE TYPE ${id(name)} AS ENUM (${values.map(quoteLiteral).join(", ")})`,
-  ];
-}
-
-/** Drop the types of a table's enum columns, or of the ones given. */
-export function dropEnumTypes(table: string, columns: readonly ColumnIR[]): string[] {
-  return columns
-    .filter((col) => col.type.kind === "enum")
-    .map((col) => `DROP TYPE IF EXISTS ${id(enumTypeName(table, col.name))}`);
-}
-
-/** Rename an enum type, which PostgreSQL leaves alone when its column is renamed. */
-function renameEnumType(from: string, to: string): string {
-  return block(
-    "",
-    `IF to_regtype(${quoteLiteral(id(from))}) IS NOT NULL THEN ALTER TYPE ${id(from)} RENAME TO ${id(to)}; END IF;`,
-  );
 }
 
 /** The auto-incrementing serial type for an integer-family column. */
@@ -120,7 +78,7 @@ export function postgresColumn(
       definition: `${id(col.name)} ${serialType(col.type)}${columnConstraintSuffix(col, DIALECT)}`,
     };
   }
-  let definition = `${id(col.name)} ${columnType(table, col)}`;
+  let definition = `${id(col.name)} ${col.type.kind === "enum" ? id(enumTypeName(table, col.name)) : renderColumnType(col.type, DIALECT)}`;
   if (col.notNull) definition += " NOT NULL";
   if (col.identity) definition += ` ${renderIdentity(col, DIALECT)}`;
   if (col.default !== null) {
@@ -130,13 +88,13 @@ export function postgresColumn(
 }
 
 /** A SQL array of the names, sorted the way {@link constrainedColumns} sorts them. */
-function sortedNames(columns: readonly string[]): string {
+export function sortedNames(columns: readonly string[]): string {
   const names: string[] = columns.map((name) => `(${quoteLiteral(name)}::text)`);
   return `(SELECT array_agg(v ORDER BY v) FROM (VALUES ${names.join(", ")}) AS w(v))`;
 }
 
 /** The sorted columns a `pg_constraint` row covers. */
-const constrainedColumns =
+export const constrainedColumns =
   "(SELECT array_agg(a.attname::text ORDER BY a.attname::text) FROM pg_attribute a WHERE a.attrelid = c.conrelid AND a.attnum = ANY (c.conkey))";
 
 /**
@@ -158,7 +116,7 @@ function dropUnnamedConstraint(
     : "";
   const others: string =
     keep.length > 0
-      ? ` AND c.conname::text NOT IN (${keep.map((name) => quoteLiteral(postgresName(name))).join(", ")})`
+      ? ` AND c.conname::text NOT IN (${keep.flatMap(storedNames).map(quoteLiteral).join(", ")})`
       : "";
   return block(
     "found record;",
@@ -167,13 +125,13 @@ function dropUnnamedConstraint(
 }
 
 /** Set the owned sequence past the highest value stored, never backwards. */
-function catchUpSequence(table: string, column: string, sequence: string): string {
+export function catchUpSequence(table: string, column: string, sequence: string): string {
   return `EXECUTE format('SELECT setval(%L::regclass, GREATEST((SELECT COALESCE(max(%I), 0) FROM %s) + 1, (SELECT last_value + CASE WHEN is_called THEN 1 ELSE 0 END FROM %s), 1), false)', ${sequence}, ${quoteLiteral(column)}, ${regclass(table)}, ${sequence});`;
 }
 
 /** The `pg_get_serial_sequence` call for a column. */
-const ownedSequence = (table: string, column: string): string =>
-  `pg_get_serial_sequence(${quoteLiteral(id(table))}, ${quoteLiteral(column)})`;
+export const ownedSequence = (table: string, column: string): string =>
+  `pg_get_serial_sequence(${qualified(table)}, ${quoteLiteral(column)})`;
 
 /** Whether the database already numbers a column, as a plpgsql condition. */
 function isNumbered(table: string, column: string): string {
@@ -187,10 +145,10 @@ function isNumbered(table: string, column: string): string {
  * is taken back instead of creating a second one. The usual name may belong to the
  * sequence of a table that was renamed, and then the next free one is taken.
  */
-function addNumbering(table: string, col: ColumnIR): string {
+export function addNumbering(table: string, col: ColumnIR): string {
   const base: string = quoteLiteral(`${postgresName(`${table}_${col.name}`, 8)}_seq`);
   const type: string = renderColumnType(col.type, DIALECT).toLowerCase();
-  const create = `WHILE to_regclass(quote_ident(free)) IS NOT NULL LOOP tries := tries + 1; free := ${base} || tries; END LOOP; EXECUTE format('CREATE SEQUENCE %I OWNED BY %s.%I', free, ${regclass(table)}, ${quoteLiteral(col.name)}); seq := ${ownedSequence(table, col.name)};`;
+  const create = `WHILE to_regclass(format('%I.%I', current_schema(), free)) IS NOT NULL LOOP tries := tries + 1; free := ${base} || tries; END LOOP; EXECUTE format('CREATE SEQUENCE %I OWNED BY %s.%I', free, ${regclass(table)}, ${quoteLiteral(col.name)}); seq := ${ownedSequence(table, col.name)};`;
   return block(
     `seq text; free text := ${base}; tries integer := 0;`,
     `IF NOT ${isNumbered(table, col.name)} THEN seq := ${ownedSequence(table, col.name)}; IF seq IS NULL THEN ${create} END IF; EXECUTE format('ALTER SEQUENCE %s AS ${type}', seq); ${catchUpSequence(table, col.name, "seq")} EXECUTE format('ALTER TABLE %s ALTER COLUMN %I SET DEFAULT nextval(%L::regclass)', ${regclass(table)}, ${quoteLiteral(col.name)}, seq); END IF;`,
@@ -206,7 +164,7 @@ function removeNumbering(table: string, column: string): string {
 }
 
 /** Give the sequence of a numbered key the range of the column's new type. */
-function retypeSequence(table: string, col: ColumnIR): string {
+export function retypeSequence(table: string, col: ColumnIR): string {
   const type: string = renderColumnType(col.type, DIALECT).toLowerCase();
   return block(
     `seq text := ${ownedSequence(table, col.name)};`,
@@ -250,73 +208,6 @@ function using(from: ColumnType, to: ColumnIR, type: string): string {
   return ` USING ${name}::${type}`;
 }
 
-/** One value an enum gains, and where it goes. */
-interface AddedValue {
-  readonly value: string;
-  readonly place: string;
-}
-
-/**
- * The values that turn one enum into another, when adding is enough.
- *
- * @param from The values it has.
- * @param to The values it should have.
- * @returns The new values, or `null` when one was removed or moved, which PostgreSQL
- *   has no statement for.
- */
-function addedEnumValues(
-  from: readonly string[],
-  to: readonly string[],
-): AddedValue[] | null {
-  const kept: string[] = to.filter((value) => from.includes(value));
-  if (from.length === 0 || canonical(kept) !== canonical(from)) return null;
-  return to.flatMap((value, at) => {
-    if (from.includes(value)) return [];
-    const place: string =
-      at === 0
-        ? `BEFORE ${quoteLiteral(from[0] as string)}`
-        : `AFTER ${quoteLiteral(to[at - 1] as string)}`;
-    return [{ value, place }];
-  });
-}
-
-/**
- * Whether the transaction goes on to use a value it is adding.
- *
- * PostgreSQL refuses a value added by `ALTER TYPE ... ADD VALUE` until the
- * transaction commits, and a migration that adds a status usually writes it too: as
- * the new default, in a `CHECK`, in a data migration.
- */
-function usesAdded(
-  col: ColumnIR,
-  added: readonly AddedValue[],
-  later: readonly Operation[],
-): boolean {
-  const sql: string = later.map((op) => (op.kind === "execute" ? op.up : "")).join("\n");
-  const rest: string = canonical([col.default, later]);
-  return added.some(
-    ({ value }) => rest.includes(canonical(value)) || sql.includes(quoteLiteral(value)),
-  );
-}
-
-/**
- * Move a column to a new version of its enum type.
- *
- * The values pass through text, so it works from the old version, from another type
- * and from the `TEXT` an earlier version turned the column into. A row holding a
- * value the enum no longer has stops the migration.
- */
-function swapEnumType(table: string, col: ColumnIR): string[] {
-  const name: string = enumTypeName(table, col.name);
-  const next: string = `${postgresName(name, 5)}__new`;
-  return [
-    ...createEnumType(next, enumValues(col.type)),
-    `ALTER TABLE ${id(table)} ALTER COLUMN ${id(col.name)} TYPE ${id(next)} USING ${id(col.name)}::text::${id(next)}`,
-    `DROP TYPE IF EXISTS ${id(name)}`,
-    `ALTER TYPE ${id(next)} RENAME TO ${id(name)}`,
-  ];
-}
-
 /** The type part of an ALTER COLUMN, and whether the default has to be off for it. */
 function changeType(
   table: string,
@@ -331,30 +222,27 @@ function changeType(
       ? wasEnum &&
         isEnum &&
         canonical(enumValues(from.type)) === canonical(enumValues(to.type))
-      : columnType(table, from) === columnType(table, to);
+      : renderColumnType(from.type, DIALECT) === renderColumnType(to.type, DIALECT);
   if (same) return { statements: [], needsNoDefault: false };
   if (isEnum) {
     const added: AddedValue[] | null = wasEnum
       ? addedEnumValues(enumValues(from.type), enumValues(to.type))
       : null;
     if (added && !usesAdded(to, added, later)) {
-      const name: string = id(enumTypeName(table, to.name));
       return {
-        statements: added.map(
-          ({ value, place }) =>
-            `ALTER TYPE ${name} ADD VALUE ${quoteLiteral(value)} ${place}`,
-        ),
+        statements: added.length > 0 ? [addEnumValues(table, to.name, added)] : [],
         needsNoDefault: false,
       };
     }
-    return { statements: swapEnumType(table, to), needsNoDefault: true };
+    return { statements: [swapEnumType(table, to)], needsNoDefault: true };
   }
-  const type: string = columnType(table, to);
+  const type: string = renderColumnType(to.type, DIALECT);
   return {
-    statements: [
+    statements: withoutEnumTypes(
+      table,
+      [from],
       `ALTER TABLE ${id(table)} ALTER COLUMN ${id(to.name)} TYPE ${type}${using(from.type, to, type)}`,
-      ...dropEnumTypes(table, [from]),
-    ],
+    ),
     needsNoDefault: true,
   };
 }
@@ -515,146 +403,46 @@ export function renamePostgres(
       `ALTER TABLE ${id(op.from)} RENAME TO ${id(op.to)}`,
       ...Object.values(table?.columns ?? {})
         .filter((col) => col.type.kind === "enum")
-        .map((col) =>
-          renameEnumType(enumTypeName(op.from, col.name), enumTypeName(op.to, col.name)),
-        ),
+        .map((col) => followRename(op.to, col.name)),
     ];
   }
   return [
     `ALTER TABLE ${id(op.table)} RENAME COLUMN ${id(op.from)} TO ${id(op.to)}`,
     ...(table?.columns[op.from]?.type.kind === "enum"
-      ? [renameEnumType(enumTypeName(op.table, op.from), enumTypeName(op.table, op.to))]
+      ? [followRename(op.table, op.to)]
       : []),
   ];
-}
-
-/** How `pg_constraint` spells a referential action. */
-const ACTION_CODES: Readonly<Record<FkAction, string>> = {
-  "no action": "a",
-  restrict: "r",
-  cascade: "c",
-  "set null": "n",
-  "set default": "d",
-};
-
-/** Whether an enum column has the type and the values it should, as a condition. */
-function hasEnumType(table: string, col: ColumnIR): string {
-  const values: string = enumValues(col.type)
-    .map((value) => `${quoteLiteral(value)}::text`)
-    .join(", ");
-  return `EXISTS (SELECT 1 FROM pg_attribute a JOIN pg_type t ON t.oid = a.atttypid WHERE a.attrelid = ${regclass(table)} AND a.attname = ${quoteLiteral(col.name)} AND t.typname = ${quoteLiteral(enumTypeName(table, col.name))} AND (SELECT array_agg(e.enumlabel::text ORDER BY e.enumsortorder) FROM pg_enum e WHERE e.enumtypid = t.oid) = ARRAY[${values}])`;
-}
-
-/** Give an enum column the type it lost, unless it has it. */
-function repairEnum(table: string, col: ColumnIR): string {
-  const column = `ALTER TABLE ${id(table)} ALTER COLUMN ${id(col.name)}`;
-  const statements: string[] = [
-    `${column} DROP DEFAULT`,
-    ...swapEnumType(table, col),
-    ...(col.default !== null
-      ? [`${column} SET DEFAULT ${renderDefault(col.default, DIALECT, col.type)}`]
-      : []),
-  ];
-  return block(
-    "",
-    `IF NOT ${hasEnumType(table, col)} THEN ${statements.join("; ")}; END IF;`,
-  );
 }
 
 /**
- * Give a column the identity it should have, or take away the one it should not.
+ * Drop a constraint by its name.
  *
- * A default that numbers it already goes first: PostgreSQL takes one or the other.
- */
-function repairIdentity(table: string, col: ColumnIR): string[] {
-  const column = `ALTER TABLE ${id(table)} ALTER COLUMN ${id(col.name)}`;
-  if (!col.identity) return [`${column} DROP IDENTITY IF EXISTS`];
-  const always: boolean = col.identity === "always";
-  return [
-    block(
-      `found "char" := (SELECT a.attidentity FROM pg_attribute a WHERE a.attrelid = ${regclass(table)} AND a.attname = ${quoteLiteral(col.name)}); seq text;`,
-      `IF found = '' THEN ${column} DROP DEFAULT; ${column} ADD ${renderIdentity(col, DIALECT)}; seq := ${ownedSequence(table, col.name)}; ${catchUpSequence(table, col.name, "seq")} ELSIF found <> '${always ? "a" : "d"}' THEN ${column} SET GENERATED ${always ? "ALWAYS" : "BY DEFAULT"}; END IF;`,
-    ),
-  ];
-}
-
-/** Which constraints of a kind cover these columns, as a query. */
-function constraintsOver(
-  table: string,
-  contype: "u" | "f" | "p",
-  columns: readonly string[],
-  extra = "",
-): string {
-  return `SELECT c.conname FROM pg_constraint c WHERE c.conrelid = ${regclass(table)} AND c.contype = '${contype}' AND ${constrainedColumns} = ${sortedNames(columns)}${extra}`;
-}
-
-/** What makes two foreign keys over the same columns the same, as conditions. */
-function sameReference(fk: ForeignKeyIR): string {
-  const [onDelete, onUpdate] = [fk.onDelete, fk.onUpdate].map(
-    (action) => ACTION_CODES[action ?? "no action"],
-  );
-  return ` AND c.confrelid = ${regclass(fk.refTable)} AND c.confdeltype = '${onDelete}' AND c.confupdtype = '${onUpdate}'`;
-}
-
-/** Drop every constraint a query finds. */
-function dropFound(table: string, query: string): string {
-  return block(
-    "found record;",
-    `FOR found IN ${query} LOOP EXECUTE format('ALTER TABLE %s DROP CONSTRAINT %I', ${regclass(table)}, found.conname); END LOOP;`,
-  );
-}
-
-/**
- * Bring one thing to what the history already says, or do nothing.
+ * A name PostgreSQL has no room for may have been cut by an earlier version, so that
+ * one is looked up.
  *
  * @param table The table.
- * @param fix What should be there.
- * @returns The statements, each safe to run where nothing is wrong.
+ * @param name The name as the models have it.
+ * @returns The statement.
  */
-export function renderRepair(table: string, fix: RepairFix): string[] {
-  const alter = `ALTER TABLE ${id(table)}`;
-  switch (fix.type) {
-    case "column":
-      return [
-        ...(fix.column.type.kind === "enum" ? [repairEnum(table, fix.column)] : []),
-        ...(fix.numbered
-          ? [retypeSequence(table, fix.column), addNumbering(table, fix.column)]
-          : repairIdentity(table, fix.column)),
-      ];
-    case "primary_key":
-      return [
-        block(
-          "found record;",
-          `IF NOT EXISTS (${constraintsOver(table, "p", fix.columns)}) THEN FOR found IN SELECT c.conname FROM pg_constraint c WHERE c.conrelid = ${regclass(table)} AND c.contype = 'p' LOOP EXECUTE format('ALTER TABLE %s DROP CONSTRAINT %I', ${regclass(table)}, found.conname); END LOOP; ${alter} ADD PRIMARY KEY (${quoteList(fix.columns, DIALECT)}); END IF;`,
-        ),
-      ];
-    case "add_unique": {
-      const { name, columns } = fix.constraint;
-      const named: string = name === "" ? "" : `CONSTRAINT ${id(name)} `;
-      return [
-        block(
-          "",
-          `IF NOT EXISTS (${constraintsOver(table, "u", columns)}) THEN ${alter} ADD ${named}UNIQUE (${quoteList(columns, DIALECT)}); END IF;`,
-        ),
-      ];
-    }
-    case "add_foreign_key": {
-      const fk: ForeignKeyIR = fix.constraint;
-      const named: string = fk.name === "" ? "" : `CONSTRAINT ${id(fk.name)} `;
-      return [
-        block(
-          "",
-          `IF NOT EXISTS (${constraintsOver(table, "f", fk.columns, sameReference(fk))}) THEN ${alter} ADD ${named}${renderForeignKey(fk, DIALECT)}; END IF;`,
-        ),
-      ];
-    }
-    case "drop_unique":
-      return [dropFound(table, constraintsOver(table, "u", fix.constraint.columns))];
-    case "drop_foreign_key": {
-      const fk: ForeignKeyIR = fix.constraint;
-      return [
-        dropFound(table, constraintsOver(table, "f", fk.columns, sameReference(fk))),
-      ];
-    }
+export function dropNamedConstraint(table: string, name: string): string {
+  const names: readonly string[] = storedNames(name);
+  if (names.length === 1) {
+    return `ALTER TABLE ${id(table)} DROP CONSTRAINT ${id(name)}`;
   }
+  const [now] = names.map(quoteLiteral);
+  return block(
+    "",
+    `EXECUTE format('ALTER TABLE %s DROP CONSTRAINT %I', ${regclass(table)}, coalesce((SELECT c.conname::text FROM pg_constraint c WHERE c.conrelid = ${regclass(table)} AND c.conname IN (${names.map(quoteLiteral).join(", ")}) ORDER BY c.conname = ${now} DESC LIMIT 1), ${now}));`,
+  );
+}
+
+/** Drop an index, under the same rule for a long name. */
+export function dropPostgresIndex(table: string, name: string): string {
+  const names: readonly string[] = storedNames(name);
+  if (names.length === 1) return `DROP INDEX ${id(name)}`;
+  const [now] = names.map(quoteLiteral);
+  return block(
+    "",
+    `EXECUTE format('DROP INDEX %I.%I', current_schema(), coalesce((SELECT c.relname::text FROM pg_index x JOIN pg_class c ON c.oid = x.indexrelid WHERE x.indrelid = ${regclass(table)} AND c.relname IN (${names.map(quoteLiteral).join(", ")}) ORDER BY c.relname = ${now} DESC LIMIT 1), ${now}));`,
+  );
 }

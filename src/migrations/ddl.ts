@@ -21,14 +21,16 @@ import {
   renderIdentity,
   tableConstraintClauses,
 } from "./ddl-common.js";
+import { withoutEnumTypes } from "./ddl-postgres-enum.js";
+import { renderRepair } from "./ddl-postgres-repair.js";
 import {
   type TableScope,
   alterPostgresColumn,
   alterPostgresPrimaryKey,
-  dropEnumTypes,
+  dropNamedConstraint,
+  dropPostgresIndex,
   postgresColumn,
   renamePostgres,
-  renderRepair,
 } from "./ddl-postgres.js";
 import { createSqliteTable, rebuildSqliteTable, sameSqliteTable } from "./ddl-sqlite.js";
 import { type ColumnIR, type SchemaIR, type TableIR, emptySchema } from "./ir.js";
@@ -130,8 +132,10 @@ function renderAlteration(
 ): string[] {
   const table: string = quoteId(op.table, dialect);
   if (op.kind === "drop_constraint") {
+    if (dialect === "postgresql") {
+      return [dropNamedConstraint(op.table, op.constraint.constraint.name)];
+    }
     const name: string = quoteId(op.constraint.constraint.name, dialect);
-    if (dialect === "postgresql") return [`ALTER TABLE ${table} DROP CONSTRAINT ${name}`];
     const clauses = { unique: "INDEX", check: "CHECK", foreignKey: "FOREIGN KEY" };
     return [`ALTER TABLE ${table} DROP ${clauses[op.constraint.type]} ${name}`];
   }
@@ -203,13 +207,12 @@ function renderNative(op: Operation, dialect: Dialect, scope: TableScope): strin
   switch (op.kind) {
     case "create_table":
       return renderCreateTable(op.table, dialect);
-    case "drop_table":
-      return [
-        `DROP TABLE ${quoteId(op.table.name, dialect)}`,
-        ...(dialect === "postgresql"
-          ? dropEnumTypes(op.table.name, Object.values(op.table.columns))
-          : []),
-      ];
+    case "drop_table": {
+      const statement = `DROP TABLE ${quoteId(op.table.name, dialect)}`;
+      return dialect === "postgresql"
+        ? withoutEnumTypes(op.table.name, Object.values(op.table.columns), statement)
+        : [statement];
+    }
     case "rename_table":
       if (dialect === "postgresql") return renamePostgres(op, scope.before);
       return dialect === "mysql"
@@ -233,11 +236,12 @@ function renderNative(op: Operation, dialect: Dialect, scope: TableScope): strin
         `ALTER TABLE ${quoteId(op.table, dialect)} ADD COLUMN ${definition}`,
       ];
     }
-    case "drop_column":
-      return [
-        `ALTER TABLE ${quoteId(op.table, dialect)} DROP COLUMN ${quoteId(op.column.name, dialect)}`,
-        ...(dialect === "postgresql" ? dropEnumTypes(op.table, [op.column]) : []),
-      ];
+    case "drop_column": {
+      const statement = `ALTER TABLE ${quoteId(op.table, dialect)} DROP COLUMN ${quoteId(op.column.name, dialect)}`;
+      return dialect === "postgresql"
+        ? withoutEnumTypes(op.table, [op.column], statement)
+        : [statement];
+    }
     case "recreate_table":
       return sameSqliteTable(op.from, op.to)
         ? []
@@ -259,7 +263,11 @@ function renderNative(op: Operation, dialect: Dialect, scope: TableScope): strin
     case "create_index":
       return [renderCreateIndex(op.table, op.index, dialect)];
     case "drop_index":
-      return [renderDropIndex(op.table, op.index, dialect)];
+      return [
+        dialect === "postgresql"
+          ? dropPostgresIndex(op.table, op.index.name)
+          : renderDropIndex(op.table, op.index, dialect),
+      ];
     case "repair":
       return dialect === "postgresql" ? renderRepair(op.table, op.fix) : [];
     case "execute":

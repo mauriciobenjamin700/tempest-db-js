@@ -417,7 +417,15 @@ models×replay não for vazio, falha o build.
   dialeto pra comparar.
 - **Enum no Postgres** é um tipo nomeado (`CREATE TYPE`) com migração própria (add
   value é especial); no SQLite vira `TEXT` + `CHECK`. Tratar enum como cidadão de
-  primeira no renderer.
+  primeira no renderer. O nome (`<tabela>_<coluna>`) só vale para criar: para mudar,
+  renomear ou apagar, o tipo é achado pela coluna (`ddl-postgres-enum.ts`), porque a 0.11
+  renomeava a tabela sem ele.
+- **Nomes no Postgres** têm 63 bytes, e o que passa disso é cortado com um aviso, não com
+  um erro: dois nomes gerados que começam igual viram um. Um nome longo é cortado aqui, com
+  8 dígitos do hash no fim (`names.ts`). O nome só cortado, de um banco da 0.11, continua
+  valendo para o `check` e para apagar.
+- **`search_path` com vários schemas**: toda busca no catálogo usa `current_schema()`. Um
+  `DROP TYPE IF EXISTS` ou um `'"t"'::regclass` sem schema acha o que é de outro.
 - **Transação de DDL**: garantir rollback parcial coerente quando uma migração
   falha no meio.
 
