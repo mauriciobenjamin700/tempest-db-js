@@ -154,8 +154,8 @@ class TaskList {
 /**
  * The operations of a migration as the database takes them.
  *
- * PostgreSQL checks a foreign key and the key it points at in every statement, so
- * there the order matters. SQLite rebuilds with the checks off, and MySQL keeps the
+ * They are put in an order that can run. On SQLite that has to happen before a change
+ * becomes a rebuild, which carries the table as it was at that point. MySQL keeps the
  * order of the file.
  */
 function stepsOf(
@@ -164,7 +164,9 @@ function stepsOf(
   dialect: Dialect,
   before: SchemaIR,
 ): Operation[] {
-  const operations: Operation[] = recordOperations(migration, direction);
+  const recorded: Operation[] = recordOperations(migration, direction);
+  const operations: Operation[] =
+    dialect === "sqlite" ? orderOperations(recorded, before) : recorded;
   let schema: SchemaIR = before;
   const steps: Operation[] = operations.flatMap((op, at) => {
     const lowered = lowerOperation(op, dialect, schema, operations.slice(0, at));
@@ -235,7 +237,11 @@ function* runTasks(run: PreparedRun, progress: Progress): Steps<void> {
       yield* query(task.sql);
     } else {
       progress.sql = undefined;
-      const rebuild: Steps<void> = rebuildTable(task.from, task.to);
+      const rebuild: Steps<void> = rebuildTable(
+        task.from,
+        task.to,
+        run.migration.mayLose ?? {},
+      );
       yield* run.transactional ? rebuild : isolatedRebuild(rebuild);
     }
   }

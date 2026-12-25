@@ -180,8 +180,8 @@ waits for the lock, reads again what is applied, and carries on.
 
 ### When a statement does not take a transaction
 
-`CREATE INDEX CONCURRENTLY` and `VACUUM` refuse to run inside a transaction. Put the
-statement in a migration of its own and turn the transaction off:
+`CREATE INDEX CONCURRENTLY` and `VACUUM` refuse to run inside a transaction. Put
+the statement in a migration of its own and turn the transaction off:
 
 ```ts
 const migration: Migration = {
@@ -303,14 +303,49 @@ What the rebuild takes care of:
 - the **rows that point at the table** stay: foreign keys are turned off outside the
   transaction and go back to the value they had;
 - **views** keep working, and **triggers** and hand-made indexes are created again;
-- before the commit, `PRAGMA foreign_key_check` looks for **new** orphans; if there are
-  any, the migration fails and is rolled back;
-- a `__new_<table>` copy left by an interrupted run does not get in the way of the next.
+- the **rowid** is copied when the key is not an integer. An FTS5 index with
+  `content='docs'` points at it;
+- before the commit, `PRAGMA foreign_key_check` looks for **new** orphans, and every trigger
+  is compiled with an `EXPLAIN` of an `INSERT`, an `UPDATE` and a `DELETE`. If something
+  broke, the migration fails and is rolled back;
+- a `__new_<table>` copy left by an interrupted run is removed. When it has rows the table
+  does not have, the rebuild stops and says how many.
 
 !!! warning "A column the migrations do not know"
 
     When the table has a column created outside the migrations, a rebuild would delete it.
     It stops and names the column: declare it in the model, or drop it in a migration.
+
+### What the rebuild does not know
+
+The new table is written from the migrations. When the one in the database has something
+they do not say (`AUTOINCREMENT`, `COLLATE`, a hand-written `CHECK`, `STRICT`,
+`WITHOUT ROWID`, a generated column, a `UNIQUE` or a `DEFAULT` nobody declared), the
+rebuild would take it away. The migration stops before changing anything and lists what
+would be lost:
+
+```text
+table users has to be rebuilt, and the new one would not have what the migrations do not
+know about it: AUTOINCREMENT; COLLATE NOCASE on email. Declare it in the model where
+there is a way to, or say in the migration that it may go:
+mayLose: { "users": ["AUTOINCREMENT","COLLATE NOCASE on email"] }.
+```
+
+A `CHECK` or a `UNIQUE` can be declared in the model, and is no longer a loss. For the
+rest, accept it in the migration file:
+
+```ts
+export default {
+  revision: "m4",
+  downRevision: ["m3"],
+  mayLose: { users: ["AUTOINCREMENT", "COLLATE NOCASE on email"] }, // (1)!
+  up: (op) => op.recreateTable(before, after),
+  down: (op) => op.recreateTable(after, before),
+} satisfies Migration;
+```
+
+1. Only what is on the list may go. If the production database has something yours does
+   not, the migration stops there as well.
 
 ## 7. Drift: does the DB diverge from the models?
 

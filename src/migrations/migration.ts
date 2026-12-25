@@ -76,6 +76,14 @@ export interface Migration {
    */
   readonly transaction?: boolean;
   /**
+   * What rebuilding a SQLite table may take from it, by table.
+   *
+   * A rebuild writes the table from the migrations. When the live one has something
+   * they do not know about, such as `AUTOINCREMENT` or a collation, the migration
+   * stops and names it. Listing it here says that it may go.
+   */
+  readonly mayLose?: Readonly<Record<string, readonly string[]>>;
+  /**
    * Record the change.
    *
    * It is not async: the runner reads what was recorded when it returns. A file with

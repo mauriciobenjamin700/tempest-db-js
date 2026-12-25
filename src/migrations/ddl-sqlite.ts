@@ -67,6 +67,36 @@ export interface RebuildSource {
   readonly columns?: readonly string[] | undefined;
   /** The triggers and undeclared indexes to put back, as `sqlite_master` has them. */
   readonly restore?: readonly string[] | undefined;
+  /**
+   * The name to read and write the rowid by, when it has to be copied as well.
+   *
+   * Without an integer key nothing in the row says its rowid, and a full text index
+   * over the table points at it.
+   */
+  readonly rowid?: string | null | undefined;
+}
+
+/** The names SQLite has for the rowid, for as long as no column takes them. */
+const ROWID_NAMES: readonly string[] = ["rowid", "_rowid_", "oid"];
+
+/**
+ * The name to copy the rowid by, or `null` when the key already is the rowid.
+ *
+ * @param to The table as it should be.
+ * @param taken The columns the live table has.
+ */
+export function rowidToCopy(to: TableIR, taken: readonly string[]): string | null {
+  const [key] = to.primaryKey;
+  const column: ColumnIR | undefined = to.columns[key ?? ""];
+  const keyIsRowid: boolean =
+    to.primaryKey.length === 1 &&
+    column !== undefined &&
+    renderColumnType(column.type, DIALECT).toUpperCase() === "INTEGER";
+  if (keyIsRowid) return null;
+  const names: Set<string> = new Set(
+    [...taken, ...Object.keys(to.columns)].map((name) => name.toLowerCase()),
+  );
+  return ROWID_NAMES.find((name) => !names.has(name)) ?? null;
 }
 
 /**
@@ -104,7 +134,10 @@ export function rebuildSqliteTable(
   const temporary: string = rebuildName(to.name);
   const shared: readonly string[] =
     source.columns ?? Object.keys(to.columns).filter((name) => name in from.columns);
-  const columns: string = quoteList(shared, DIALECT);
+  const columns: string = [
+    ...(source.rowid ? [source.rowid] : []),
+    ...shared.map(id),
+  ].join(", ");
   return [
     createSqliteTable(to, temporary),
     ...(shared.length > 0

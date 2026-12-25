@@ -302,15 +302,49 @@ O que o rebuild cuida por você:
   fora da transação e voltam ao valor que tinham;
 - as **views** continuam funcionando, e os **triggers** e os índices criados à mão são
   recriados;
-- antes do commit, `PRAGMA foreign_key_check` procura órfãos **novos**; se houver, a
-  migração falha e é desfeita;
-- uma cópia `__new_<tabela>` deixada por uma execução interrompida não atrapalha a
-  próxima.
+- o **rowid** é copiado quando a chave não é um inteiro. Um índice FTS5 com
+  `content='docs'` aponta para ele;
+- antes do commit, `PRAGMA foreign_key_check` procura órfãos **novos**, e cada trigger é
+  compilado com um `EXPLAIN` de `INSERT`, `UPDATE` e `DELETE`. Se algo quebrou, a migração
+  falha e é desfeita;
+- uma cópia `__new_<tabela>` deixada por uma execução interrompida é removida. Se ela tem
+  linhas que a tabela não tem, o rebuild para e diz quantas são.
 
 !!! warning "Coluna que as migrações não conhecem"
 
     Se a tabela tem uma coluna criada fora das migrações, o rebuild a apagaria. Ele
     para e diz qual é: declare-a no modelo, ou apague-a numa migração.
+
+### O que o rebuild não conhece
+
+A tabela nova é escrita a partir das migrações. Se a que está no banco tem algo que elas
+não dizem (`AUTOINCREMENT`, `COLLATE`, um `CHECK` escrito à mão, `STRICT`,
+`WITHOUT ROWID`, uma coluna gerada, um `UNIQUE` ou um `DEFAULT` que ninguém declarou), o
+rebuild levaria isso embora. A migração para antes de mudar qualquer coisa e lista o que
+seria perdido:
+
+```text
+table users has to be rebuilt, and the new one would not have what the migrations do not
+know about it: AUTOINCREMENT; COLLATE NOCASE on email. Declare it in the model where
+there is a way to, or say in the migration that it may go:
+mayLose: { "users": ["AUTOINCREMENT","COLLATE NOCASE on email"] }.
+```
+
+Um `CHECK` ou um `UNIQUE` você declara no modelo, e ele deixa de ser uma perda. Para o
+resto, aceite no arquivo da migração:
+
+```ts
+export default {
+  revision: "m4",
+  downRevision: ["m3"],
+  mayLose: { users: ["AUTOINCREMENT", "COLLATE NOCASE on email"] }, // (1)!
+  up: (op) => op.recreateTable(before, after),
+  down: (op) => op.recreateTable(after, before),
+} satisfies Migration;
+```
+
+1. Só o que está na lista pode ir. Se o banco de produção tem algo que o seu não tem, a
+   migração para lá também.
 
 ## 7. Drift: o banco diverge dos modelos?
 

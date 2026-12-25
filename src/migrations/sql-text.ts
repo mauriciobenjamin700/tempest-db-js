@@ -34,7 +34,7 @@ const DOLLAR_TAG = /^\$(?:[A-Za-z_]\w*)?\$/;
  * @returns The position after it and whether it is a comment, or `null` when
  *   nothing of the kind starts here.
  */
-function skipOpaque(
+export function skipOpaque(
   sql: string,
   index: number,
   dialect: Dialect,

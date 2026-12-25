@@ -321,13 +321,14 @@ sequência de **table-rebuild**:
 PRAGMA foreign_keys=off;          -- fora da transação, senão é ignorado
 BEGIN IMMEDIATE;
 CREATE TABLE __new_users ( ...schema novo... );
-INSERT INTO __new_users (col_comuns) SELECT col_comuns FROM users;
+INSERT INTO __new_users (rowid, col_comuns) SELECT rowid, col_comuns FROM users; -- rowid só sem chave inteira
 DROP TABLE users;
 PRAGMA legacy_alter_table=ON;     -- senão uma view sobre users impede o rename
 ALTER TABLE __new_users RENAME TO users;
 PRAGMA legacy_alter_table=OFF;
 -- recria índices e triggers
 PRAGMA foreign_key_check;         -- órfão novo → ROLLBACK
+EXPLAIN INSERT INTO users ...;    -- e UPDATE, DELETE: trigger que não compila → ROLLBACK
 COMMIT;
 PRAGMA foreign_keys=on;           -- volta ao valor anterior
 ```
@@ -336,6 +337,15 @@ Isso é transparente pro autor da migração — ele só escreveu `op.alterColum
 O runner conhece a tabela inteira pelo replay do histórico (`lower.ts`) e troca a
 operação por um `recreate_table`. Postgres recebe `ALTER TABLE ... ALTER COLUMN ...`
 direto. **Mesma migração, dialetos diferentes** — o ponto-chave.
+
+A tabela nova sai da IR, então o que a IR não sabe dizer sumiria: `AUTOINCREMENT`,
+`COLLATE`, `CHECK` avulso, `STRICT`, `WITHOUT ROWID`, coluna gerada, `ON CONFLICT`,
+`DEFERRABLE`, e o `UNIQUE`/`REFERENCES`/`DEFAULT`/`NOT NULL` que ninguém declarou.
+`sqlite-definition.ts` lê o `CREATE TABLE` vivo e o que a IR escreveria (versão antiga e
+nova) com o mesmo leitor, e a diferença é a perda. Havendo perda, o rebuild recusa. O aceite
+é por item, no arquivo da migração (`mayLose`), porque o banco de produção pode ter algo que
+o de desenvolvimento não tem. Preservar em vez de recusar foi descartado: a IR continuaria
+sem saber, e o próximo `check` ou `replay` contaria outra história.
 
 ---
 
@@ -378,7 +388,7 @@ schema (`findVersionTable`). Um nome sem schema passa pelo `search_path` inteiro
 - **`transaction: false`**: para comandos que recusam transação. No Postgres a trava
   passa a ser de sessão; no SQLite não há trava que conviva com `VACUUM`.
 - O SQL de `op.execute()` é lido antes de rodar (`sql-text.ts`): `BEGIN`/`COMMIT`
-  próprios são recusados com explicação, o script é dividido em comandos no SQLite, e
+  próprios são recusados com explicação, o script é dividido em comandos no SQLite,
   `PRAGMA foreign_keys` é aplicado fora da transação, onde faz efeito.
 - `up()` e `down()` são síncronos. O que uma função `async` registra depois do primeiro
   `await` chega quando a migração já foi gravada como aplicada, então a promise é recusada
