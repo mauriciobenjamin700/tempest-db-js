@@ -346,6 +346,33 @@ describe.skipIf(!url)("PostgreSQL — pool health options", () => {
     );
   });
 
+  it("stays closed when nothing had run before", async () => {
+    const engine = victimEngine({ size: 1 });
+    await engine.close();
+    const session = engine.session();
+    await expect(session.raw("SELECT 1").all()).rejects.toThrow(/CONNECTION_ENDED/);
+    await expect(session.stream(select(PoolRow)).next()).rejects.toThrow(
+      /CONNECTION_ENDED/,
+    );
+    await engine.close();
+  });
+
+  it("answers what was sent before a close that comes while the pool opens", async () => {
+    const engine = victimEngine({ size: 1 });
+    const session = engine.session();
+    const first = session.raw("SELECT 1 AS one").one();
+    const block = session.transaction((tx) => tx.raw("SELECT 2 AS two").one());
+    const closing = engine.close();
+    const late = expect(session.raw("SELECT 1").all()).rejects.toThrow(
+      /CONNECTION_ENDED/,
+    );
+    expect(await first).toEqual({ one: 1 });
+    expect(await block).toEqual({ two: 2 });
+    await closing;
+    await late;
+    await expect(session.raw("SELECT 1").all()).rejects.toThrow(/CONNECTION_ENDED/);
+  });
+
   it("accepts recycleMs as a connection max lifetime", async () => {
     const engine = victimEngine({ size: 1, recycleMs: 60_000, prePing: true });
     try {

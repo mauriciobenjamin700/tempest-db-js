@@ -41,14 +41,11 @@ const HIDDEN = "***";
 /** The scheme of a URL and the two slashes after it. */
 const AUTHORITY_START: RegExp = /^[^:/?#@\s]*:?\/\//;
 
-/** The name of an option that holds a secret. */
-const SECRET_NAME = "[^=&?\\s]*(?:pass|pwd|secret|token)[^=&?\\s]*";
+/** The value of an option of a URL, which ends at the next one. */
+const URL_VALUE: RegExp = /([?&][^=&?\s]*=)[^&]*/g;
 
-/** A secret in the query string of a URL, which ends at the next option. */
-const URL_SECRET: RegExp = new RegExp(`([?&]${SECRET_NAME}=)[^&]*`, "gi");
-
-/** A secret in a `host=… password=…` string, which ends at the next space. */
-const DSN_SECRET: RegExp = new RegExp(`(\\b${SECRET_NAME}\\s*=\\s*)('[^']*'|\\S*)`, "gi");
+/** A value of a `host=… password=…` string, which ends at the next space. */
+const DSN_VALUE: RegExp = /([^=&?\s]+\s*=\s*)('[^']*'|\S*)/g;
 
 /** Hide the password before the host, if there is one. A SQLite file has no host. */
 function hideUserPassword(text: string): string {
@@ -64,29 +61,32 @@ function hideUserPassword(text: string): string {
 }
 
 /**
- * Hide the passwords of a connection string, so it can be printed.
+ * Hide the password and the value of every option of a connection string, so it can be
+ * printed.
  *
  * It cannot rely on a parser: the string that ends up in an error is the one that
- * did not parse, often because of a character of the password itself. When in doubt
- * it hides too much.
+ * did not parse, often because of a character of the password itself. Nor can it tell by
+ * its name whether an option holds a secret: `key` does on an encrypted SQLite. When in
+ * doubt it hides too much.
  *
  * @param text A URL, or whatever was given in the place of one.
  * @returns The same text with `***` for each password.
  */
-function hidePasswords(text: string): string {
+export function hideSecrets(text: string): string {
   return AUTHORITY_START.test(text)
-    ? hideUserPassword(text.replace(URL_SECRET, `$1${HIDDEN}`))
-    : hideUserPassword(text).replace(DSN_SECRET, `$1${HIDDEN}`);
+    ? hideUserPassword(text.replace(URL_VALUE, `$1${HIDDEN}`))
+    : hideUserPassword(text).replace(DSN_VALUE, `$1${HIDDEN}`);
 }
 
 /**
  * Raised when a URL cannot be parsed or its dialect is unsupported.
  *
- * The message shows the URL without its password: it goes to a log.
+ * The message goes to a log, so it shows the URL without its password, and its options
+ * without their values.
  */
 export class InvalidDatabaseUrl extends Error {
   constructor(url: string, reason: string) {
-    super(`Invalid database URL ${JSON.stringify(hidePasswords(url))}: ${reason}`);
+    super(`Invalid database URL ${JSON.stringify(hideSecrets(url))}: ${reason}`);
     this.name = "InvalidDatabaseUrl";
   }
 }
@@ -240,7 +240,7 @@ export function parseDatabaseUrl(url: string): ParsedDatabaseUrl {
   if (!dialect) {
     throw new InvalidDatabaseUrl(
       url,
-      `unknown dialect ${JSON.stringify(hidePasswords(base))}`,
+      `unknown dialect ${JSON.stringify(hideSecrets(base))}`,
     );
   }
   const rest = url.slice(schemeEnd + 1);

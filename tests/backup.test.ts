@@ -273,22 +273,25 @@ process.exit(process.argv.includes("fail.dump") ? 1 : 0);
   });
 
   it("does not show it in the error of a tool that fails", async () => {
-    const url = "postgresql://app:S3cret@db/app";
+    const url = "postgresql://app:S3cret@db/app?sslmode=require&options=-c%20S3cret";
     const error = await backupDatabase(url, "fail.dump").catch((thrown) => thrown);
     expect(error).toBeInstanceOf(Error);
-    expect(inspect(error, { showHidden: true, depth: 5 })).not.toContain("S3cret");
+    const text = inspect(error, { showHidden: true, depth: 5 });
+    expect(text).not.toContain("S3cret");
+    expect(text).toContain("postgresql://app@db/app?sslmode=***&options=***");
   });
 
-  it.each(["postgresql:app:S3cret@db/app", "postgresql://app@db/app?sslpassword=S3cret"])(
-    "refuses %s, whose password it cannot keep out",
-    async (url) => {
-      rmSync(log, { force: true });
-      const error = await backupDatabase(url, "x.dump").catch((thrown) => thrown);
-      expect(error).toBeInstanceOf(InvalidDatabaseUrl);
-      expect(String(error)).not.toContain("S3cret");
-      expect(existsSync(log)).toBe(false);
-    },
-  );
+  it.each([
+    "postgresql:app:S3cret@db/app",
+    "postgresql://app@db/app?sslpassword=S3cret",
+    "postgresql://app@db/app?oauth_client_secret=S3cret",
+  ])("refuses %s, whose password it cannot keep out", async (url) => {
+    rmSync(log, { force: true });
+    const error = await backupDatabase(url, "x.dump").catch((thrown) => thrown);
+    expect(error).toBeInstanceOf(InvalidDatabaseUrl);
+    expect(String(error)).not.toContain("S3cret");
+    expect(existsSync(log)).toBe(false);
+  });
 
   it("stops a .sql file at the first error, in one transaction", async () => {
     await restoreDatabase("postgresql://db/app", "x.sql", { extraArgs: ["--quiet"] });

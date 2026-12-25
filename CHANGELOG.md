@@ -5,6 +5,139 @@ Todas as mudanças notáveis deste projeto são documentadas aqui.
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o
 projeto adota [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
+## [0.12.0] — 2026-12-25
+
+Revisão completa da biblioteca: cada área foi lida por quem não a escreveu, e o que deu para
+reproduzir foi corrigido. Os defeitos mais graves gravavam ou apagavam mais do que o pedido, ou
+diziam que deu certo o que o banco tinha descartado.
+
+### Antes de atualizar
+
+- **Pare primeiro os relays de outbox antigos.** Uma linha deixada em `sending` pela 0.11 pode
+  ser pega assim que a 0.12 sobe.
+- **`delete({})` e `update({}, …)` lançam erro**, no builder e no repositório. Para gravar a
+  tabela inteira, use `.unguarded()`.
+- **Um valor que você passa por `JSON.stringify` antes de gravar numa coluna `json`** agora é
+  guardado como texto. Passe o próprio valor.
+- **Rode `tempest-db check` no PostgreSQL depois de atualizar.** Ele enxerga mais do que antes.
+  Se uma versão antiga deixou o banco migrado pela metade, `tempest-db revision -m repair
+  --repair` escreve a migração que conserta. Leia o arquivo antes de aplicar: ele remove as
+  constraints que nenhuma migração declara.
+- **SQLite, colunas `date`** gravadas por versões antigas guardavam a hora. Elas são lidas e
+  encontradas pelo dia, mas uma chave única ou um upsert ainda vê dois textos para o mesmo dia.
+  Rode `UPDATE t SET d = substr(d, 1, 10) || 'T00:00:00.000Z' WHERE d NOT LIKE
+  '%T00:00:00.000Z'`; a página de timestamps diz o que fazer se houver duplicatas.
+- **`raw()` pode devolver um `bigint`** no SQLite e no MySQL, para um inteiro acima de 2^53.
+  Antes devolvia outro número.
+
+### Dados que podiam se perder ou sair errados
+
+- **Um repositório criado fora do `transaction()` gravava fora dele** no PostgreSQL e no MySQL:
+  o que ele tinha gravado ficava depois de um rollback. Repositórios, outbox, auditoria e
+  sinais sobre a sessão agora participam do bloco em andamento.
+- **`transaction()` dizia que deu certo quando o PostgreSQL tinha descartado o bloco**, o que
+  acontece quando um erro dentro dele é capturado. Lança `TransactionError`, com a primeira
+  falha como causa.
+- **Chamadas de `beginNested` em paralelo** podiam gravar trabalho informado como desfeito, ou
+  perder trabalho informado como feito. As irmãs rodam uma depois da outra, e a transação é
+  recusada quando um dos savepoints não pôde ser desfeito.
+- **Depois que o próprio banco encerrava uma transação** (`INSERT OR ROLLBACK`, um deadlock no
+  MySQL), os comandos seguintes eram gravados por conta própria. Agora falham.
+- **MySQL, `insert().returning()` em paralelo** numa transação devolvia a última linha para
+  todas as chamadas.
+- **Um `or()` vazio casava com todas as linhas**, então um filtro montado de uma lista vazia
+  podia apagar a tabela. Não casa com nenhuma. Um segundo `.where()` se soma ao primeiro; antes
+  o substituía.
+- **`undefined` em `values` ou `set`** gravava `NULL`. A coluna fica de fora, e `undefined` numa
+  condição lança erro, assim como um operador escrito errado.
+- **`bulkUpsert` apagava as colunas que uma linha não trazia.** Cada linha sobrescreve só as
+  dela. Com chave repetida, as linhas valem na ordem dada, também no PostgreSQL, que antes as
+  recusava.
+- **`onConflictDoUpdate`** converte tipos customizados e atualiza as colunas `onUpdate`.
+- **`union`, `intersect` e `except` casavam colunas por posição.** Casam por nome, e lançam erro
+  quando os nomes diferem.
+- **Inteiros acima de 2^53** são lidos com exatidão no SQLite e no MySQL. Um `DATE` do MySQL é o
+  dia em UTC nos dois sentidos.
+- **Colunas JSON devolvem exatamente o que foi gravado**, inclusive textos, números em texto,
+  booleanos e `null`.
+- **`paginate` podia repetir ou pular uma linha** quando a ordenação empatava. A chave primária
+  desempata.
+- **`changesSince` podia perder uma linha** gravada por uma transação ainda aberta. Linhas podem
+  voltar em mais de uma busca: aplique-as como upsert.
+- **Uma coluna `date` comparada com um instante** dependia da versão do driver e do fuso da
+  sessão. A resposta é a mesma em todo lugar.
+- **SQLite, `min`, `max`, `coalesce` e `CASE` sobre um `numeric`** comparam como número.
+- **SQLite, datas em formatos misturados**: linhas gravadas por `CURRENT_TIMESTAMP` eram
+  comparadas errado com um `Date` do mesmo dia, e lidas como hora local.
+
+### Migrações e linha de comando
+
+- **`npx tempest-db` não fazia nada** e saía com sucesso, e no PostgreSQL o processo nunca
+  terminava. Funciona por npm, npx e pnpm, e termina sozinho com o código certo.
+- **`downgrade` com argumento inválido desfazia a maioria das migrações.** Aceita um inteiro a
+  partir de 1, e qualquer argumento desconhecido é um erro que não toca em nada.
+- **Uma migração que falhava deixava o banco pela metade**, e dois processos podiam aplicar a
+  mesma. Cada migração roda numa transação junto com a versão dela, sob uma trava, no PostgreSQL
+  e no SQLite. `transaction: false` desliga isso, como o `CREATE INDEX CONCURRENTLY` exige.
+- **Alterar uma coluna no PostgreSQL** perdia o auto-incremento, ignorava mudança de unique, de
+  chave estrangeira e de chave primária, e transformava enum em texto. Só o que mudou é escrito.
+- **`--autogenerate` no SQLite escrevia migração que não rodava.** Uma tabela é reconstruída uma
+  vez, e mantém as linhas, os índices, os triggers, as views e as tabelas que apontam para ela.
+- **`op.execute`** pulava SQL que começava com comentário e, no SQLite, tudo depois do primeiro
+  comando. Recusa `BEGIN` e `COMMIT`, que encerrariam a transação.
+- **Um `down()` que lança** interrompe o downgrade; antes era registrado como desfeito.
+- **Adicionado**: `--rename-table` e `--rename-column`, `--repair`, `planMigration`,
+  `detectSchemaRenames`, `MigrationFailed`, `DuplicateRevision`, e um aviso para cada tabela ou
+  coluna que uma migração gerada apaga.
+- **`upgrade --sql`** imprime o script completo. Perguntas e avisos vão para o stderr. `current`,
+  `history` e `heads` não escrevem mais no banco.
+
+### Alterado
+
+- **engine**: a mensagem de `QueryExecutionError` não traz mais os valores dos parâmetros, que
+  chegavam ao log: leia `error.params`.
+- **engine**: `await session.execute(…)` e `await session.raw(…)` esperam o comando e lançam o
+  erro dele. Sem um método como `.all()`, uma falha passava sem ninguém ver.
+- **engine**: o SQLite roda uma transação por vez numa sessão assíncrona; as outras esperam. Um
+  `tx` usado depois do bloco, um `beginNested` fora de transação e uma função `async` num
+  `transaction()` síncrono lançam `TransactionError`.
+- **engine**: `stream()` no PostgreSQL lê em lotes por um cursor, e segura uma conexão até o
+  laço terminar. `close()` espera as transações e os streams em andamento, mas encerra um
+  stream que ninguém lê há 5 segundos: a leitura seguinte lança erro.
+- **engine**: `sqlite:///app.db?mode=ro` abre só para leitura. Outras opções do SQLite na URL
+  lançam erro.
+- **tipos**: `date` descarta a hora, e a igualdade compara o dia. `numeric` no SQLite mantém a
+  escala declarada e recusa mais de 15 dígitos significativos. `customType().default()` e
+  `.onUpdate()` recebem o valor do seu domínio.
+- **query**: `like` e `ilike` tratam `\` como escape também no SQLite, então o `escapeLike`
+  funciona ali. `explain({ analyze: true })` recusa um comando que grava.
+- **outbox**: pegar um evento é um empréstimo com prazo (`leaseMs`, 5 minutos): se o relay
+  morre, outro pega o evento. `markFailed` ignora um evento já enviado.
+- **active record**: `update()` espera a gravação e lança erro quando a linha não existe mais.
+- **unit of work**: enxerga edição dentro de objeto ou array, preenche o que o banco gerou e
+  recusa um segundo `flush()` enquanto outro roda. Um segundo `add` com uma chave ainda não
+  gravada lança erro; antes a primeira linha se perdia.
+- **sinais**: atualizações trazem `previous`; `postSave` e `postDelete` disparam para as linhas
+  realmente gravadas. Uma escrita recusada não avisa handler nenhum.
+- **auditoria**: a exclusão é registrada depois que o banco a aceita.
+- **repositório**: `createMany`, `bulkUpsert` e `deleteBatch` dividem o que passa do limite de
+  parâmetros, numa transação só.
+
+### Corrigido
+
+- **backup**: a senha do banco aparecia na linha de comando e nos erros. O `restore` dizia que
+  deu certo quando não deu. Um arquivo `.sql` restaura tudo ou nada, e restaurar sobre um
+  arquivo SQLite exige `--force`.
+- **postgres.js 3**: arrays de qualquer tipo, com nulos, e datas anteriores a 1914 são lidos
+  corretamente. `engine.close()` não espera mais para sempre com uma transação aberta.
+- **mysql**: `beginNested` funciona.
+- **engine**: um hook que rejeita não encerra mais o processo. Os erros sobre uma URL, e os das
+  ferramentas de backup, citam a opção e nunca o valor dela.
+- **engine**: um engine fechado antes da primeira query continua fechado. Os comandos preparados
+  do SQLite não ocupam mais memória sem limite.
+- **relações**: `loadRelations` casa `integer` com `bigInteger`, datas e bytes.
+- **serialização**: `stringify` e `parse` convertem os itens de uma coluna array.
+
 ## [0.11.3] — 2026-12-24
 
 ### Segurança

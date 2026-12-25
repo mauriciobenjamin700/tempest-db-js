@@ -154,6 +154,18 @@ describe.skipIf(!url)("MySQL — real execution", () => {
     expect(rows[0]?.done).toBe(false);
   });
 
+  it("reads back the right row of inserts that run together in a transaction", async () => {
+    const titles = ["a", "b", "c", "d"];
+    const rows = await engine.transaction((tx) =>
+      Promise.all(
+        titles.map((title) =>
+          tx.execute(insert(Task).values({ ownerName: "ana", title }).returning()).one(),
+        ),
+      ),
+    );
+    expect(rows.map((row) => row.title)).toEqual(titles);
+  });
+
   it("honors .returning() on a single-row insert via LAST_INSERT_ID", async () => {
     const session = engine.session();
     const row = await session
@@ -488,5 +500,28 @@ describe.skipIf(!url)("MySQL — values a round trip used to change", () => {
       }),
     ).rejects.toThrow("boom");
     expect(await entries.count()).toBe(2);
+  });
+});
+
+describe.skipIf(!url)("MySQL — closing the engine", () => {
+  it("stays closed when nothing had run before", async () => {
+    const engine = createEngine(url as string);
+    await engine.close();
+    await expect(engine.session().raw("SELECT 1").all()).rejects.toThrow(
+      /CONNECTION_ENDED/,
+    );
+    await expect(engine.transaction(async () => 1)).rejects.toThrow(/CONNECTION_ENDED/);
+    await engine.close();
+  });
+
+  it("answers what was sent before, and nothing after", async () => {
+    const engine = createEngine(url as string, { pool: { size: 1 } });
+    const session = engine.session();
+    const sent = [1, 2, 3].map((n) => session.raw("SELECT ? AS n", [n]).one());
+    const closing = engine.close();
+    await expect(session.raw("SELECT 1").all()).rejects.toThrow(/CONNECTION_ENDED/);
+    expect(await Promise.all(sent)).toEqual([{ n: 1 }, { n: 2 }, { n: 3 }]);
+    await closing;
+    await expect(session.raw("SELECT 1").all()).rejects.toThrow(/CONNECTION_ENDED/);
   });
 });

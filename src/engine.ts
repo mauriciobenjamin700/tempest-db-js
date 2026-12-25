@@ -30,18 +30,25 @@ import type {
   UpdateNode,
 } from "./mutations.js";
 import { inexactDigits, mayBeRounded, narrowInteger, narrowIntegers } from "./numbers.js";
+import { OpenCursors } from "./open-cursors.js";
 import { createPostgresDriver } from "./postgres-driver.js";
 import { type RowQuery, aliasShapes } from "./projection.js";
 import { type SelectBuilder, select } from "./query.js";
+import { engineClosed } from "./row-feed.js";
 import { ValidationError, coerceAliasedRow, coerceRow } from "./serialize.js";
+import { SessionStream } from "./session-stream.js";
 import type { SetBuilder } from "./setops.js";
 import { queueSqlite } from "./sqlite-queue.js";
+import { StatementCache } from "./statement-cache.js";
 import {
   TransactionBlock,
   TransactionError,
+  type TransactionScope,
+  type TransactionStream,
   findTransaction,
   runInTransaction,
 } from "./transaction-context.js";
+import { endedByDatabase, watchTransaction } from "./transaction-watch.js";
 import { UnitOfWork } from "./unit-of-work.js";
 import { type Dialect, type ParsedDatabaseUrl, parseDatabaseUrl } from "./url.js";
 
@@ -75,6 +82,13 @@ export interface SyncDriver {
     sql: string,
     params: readonly unknown[],
   ): IterableIterator<Record<string, unknown>>;
+  /**
+   * Whether the connection has a transaction open.
+   *
+   * SQLite ends one on its own for some errors. A driver that cannot tell leaves the
+   * rest of the block to be saved statement by statement.
+   */
+  inTransaction?(): boolean;
   close(): void;
 }
 
@@ -140,13 +154,8 @@ function readExactly(prepared: NodeStatement): void {
 export class NodeSqliteDriver implements SyncDriver {
   // biome-ignore lint/suspicious/noExplicitAny: node:sqlite DatabaseSync has no shipped types here.
   private readonly db: any;
-  /**
-   * Prepared-statement cache keyed by SQL text. tempest-db-js always
-   * parameterizes, so a query shape maps to one stable SQL string — reusing the
-   * compiled statement avoids re-`prepare()` on every call (the dominant cost of
-   * per-row inserts and point lookups).
-   */
-  private readonly statements = new Map<string, NodeStatement>();
+  private readonly statements = new StatementCache<NodeStatement>();
+  private readonly cursors = new OpenCursors();
   private closed = false;
 
   // biome-ignore lint/suspicious/noExplicitAny: accept an already-open DatabaseSync handle.
@@ -174,20 +183,17 @@ export class NodeSqliteDriver implements SyncDriver {
     );
   }
 
-  /** Return the cached prepared statement for `sql`, preparing it on first use. */
+  /** Prepare a statement, and learn how it has to be run. */
   private prepare(sql: string): NodeStatement {
-    const cached = this.statements.get(sql);
-    if (cached) return cached;
     const stmt = this.db.prepare(sql);
     const reader: boolean = stmt.columns ? stmt.columns().length > 0 : returnsRows(sql);
     const prepared: NodeStatement = { stmt, reader, exact: false };
     if (/\breturning\b/i.test(sql)) readExactly(prepared);
-    this.statements.set(sql, prepared);
     return prepared;
   }
 
   execute(sql: string, params: readonly unknown[]): DriverResult {
-    const prepared = this.prepare(sql);
+    const prepared = this.statements.get(sql, () => this.prepare(sql));
     const bound = params.map(encodeSqliteParam);
     if (prepared.reader) return { rows: this.read(prepared, bound), changes: 0 };
     const info = prepared.stmt.run(...bound);
@@ -221,21 +227,39 @@ export class NodeSqliteDriver implements SyncDriver {
    * The statement is not the cached one: it stays busy until the last row, and
    * running the same query meanwhile would reset it or be refused.
    */
-  *iterate(
+  iterate(
     sql: string,
     params: readonly unknown[],
   ): IterableIterator<Record<string, unknown>> {
-    const stmt = this.db.prepare(sql);
-    stmt.setReadBigInts(true);
-    for (const row of stmt.iterate(...params.map(encodeSqliteParam))) {
-      yield narrowIntegers(row);
-    }
+    return this.cursors.read(() => {
+      const stmt = this.db.prepare(sql);
+      stmt.setReadBigInts(true);
+      return stmt.iterate(...params.map(encodeSqliteParam));
+    });
   }
 
-  /** Close the database. Closing it again does nothing. */
+  /**
+   * Whether a transaction is open.
+   *
+   * Before Node 22.16 `node:sqlite` does not say it, so it is found out by opening one,
+   * which SQLite refuses inside of another.
+   */
+  inTransaction(): boolean {
+    if (typeof this.db.isTransaction === "boolean") return this.db.isTransaction;
+    try {
+      this.db.exec("BEGIN");
+    } catch {
+      return true;
+    }
+    this.db.exec("ROLLBACK");
+    return false;
+  }
+
+  /** Close the database, ending what is still being read. Again does nothing. */
   close(): void {
     if (this.closed) return;
     this.closed = true;
+    this.cursors.close();
     this.statements.clear();
     this.db.close();
   }
@@ -256,11 +280,11 @@ export class NodeSqliteDriver implements SyncDriver {
 export class BetterSqliteDriver implements SyncDriver {
   // biome-ignore lint/suspicious/noExplicitAny: the peer dep's types are optional here.
   private readonly db: any;
-  /** Prepared-statement cache keyed by SQL text — see {@link NodeSqliteDriver}. */
   // biome-ignore lint/suspicious/noExplicitAny: see above.
-  private readonly statements = new Map<string, any>();
+  private readonly statements = new StatementCache<any>();
   /** The cached statements that read integers as `bigint`, to be narrowed here. */
   private readonly exact = new WeakSet<object>();
+  private readonly cursors = new OpenCursors();
 
   // biome-ignore lint/suspicious/noExplicitAny: accept an already-open Database handle.
   constructor(database: any) {
@@ -298,19 +322,16 @@ export class BetterSqliteDriver implements SyncDriver {
     );
   }
 
-  /** Return the cached prepared statement for `sql`, preparing it on first use. */
+  /** Prepare a statement, and choose how it reads integers. */
   // biome-ignore lint/suspicious/noExplicitAny: statement type is optional here.
   private prepare(sql: string): any {
-    const cached = this.statements.get(sql);
-    if (cached) return cached;
     const stmt = this.db.prepare(sql);
     if (stmt.reader && !stmt.readonly) this.readExactly(stmt);
-    this.statements.set(sql, stmt);
     return stmt;
   }
 
   execute(sql: string, params: readonly unknown[]): DriverResult {
-    const stmt = this.prepare(sql);
+    const stmt = this.statements.get(sql, () => this.prepare(sql));
     const bound = params.map(encodeSqliteParam);
     if (stmt.reader) return { rows: this.read(stmt, bound), changes: 0 };
     const info = stmt.run(...bound);
@@ -348,17 +369,26 @@ export class BetterSqliteDriver implements SyncDriver {
    * The statement is not the cached one: it stays busy until the last row, and
    * running the same query meanwhile would reset it or be refused.
    */
-  *iterate(
+  iterate(
     sql: string,
     params: readonly unknown[],
   ): IterableIterator<Record<string, unknown>> {
-    const stmt = this.db.prepare(sql).safeIntegers(true);
-    for (const row of stmt.iterate(...params.map(encodeSqliteParam))) {
-      yield narrowIntegers(row);
-    }
+    return this.cursors.read(() =>
+      this.db
+        .prepare(sql)
+        .safeIntegers(true)
+        .iterate(...params.map(encodeSqliteParam)),
+    );
   }
 
+  /** Whether a transaction is open. */
+  inTransaction(): boolean {
+    return this.db.inTransaction;
+  }
+
+  /** Close the database, ending what is still being read. */
   close(): void {
+    this.cursors.close();
     this.statements.clear();
     this.db.close();
   }
@@ -771,12 +801,19 @@ export class AsyncResult<Row> implements PromiseLike<SyncResult<Row>> {
 const NO_OPEN_TRANSACTION =
   "beginNested() needs an open transaction: a savepoint only exists inside one. Call it on the session a transaction() block gives you, or use transaction() here.";
 
-/** Whether a statement went through, for one whose failure changes nothing. */
-async function succeeds(statement: Promise<DriverResult>): Promise<boolean> {
-  return statement.then(
-    () => true,
-    () => false,
-  );
+/**
+ * Add to what the driver rejected a statement with which statement it was.
+ *
+ * A {@link TransactionError} already says what is wrong, and it is not the statement.
+ */
+function describeFailure(
+  error: unknown,
+  sql: string,
+  params: readonly unknown[],
+): QueryExecutionError | TransactionError {
+  return error instanceof TransactionError
+    ? error
+    : new QueryExecutionError(error, sql, params);
 }
 
 /**
@@ -884,12 +921,21 @@ export class SyncSession {
     private readonly dialect: BaseDialect,
     /** Optional per-statement hooks (query tracing and timing). */
     private readonly hooks?: QueryHooks,
-    /** The transaction this session is bound to, on the one a block receives. */
-    private readonly block?: TransactionBlock,
   ) {}
+
+  /** The transaction this session is bound to, on the one a block receives. */
+  private block: TransactionBlock | undefined;
 
   /** The session of the block open on this one, while there is one. */
   private scoped: SyncSession | undefined;
+
+  /** A session bound to a block. */
+  private within(block: TransactionBlock): SyncSession {
+    const driver: SyncDriver = watchTransaction(this.driver);
+    const bound = new SyncSession(driver, this.dialect, this.hooks);
+    bound.block = block;
+    return bound;
+  }
 
   /** The session that does the work: the open block's, or this one. */
   private active(): SyncSession {
@@ -898,7 +944,7 @@ export class SyncSession {
 
   /** Run one statement, unless the block this session belongs to ended. */
   private exec(sql: string, params: readonly unknown[]): DriverResult {
-    this.block?.assertOpen();
+    this.block?.assertUsable();
     return this.run(sql, params);
   }
 
@@ -923,7 +969,7 @@ export class SyncSession {
         rowCount: 0,
         error,
       });
-      throw new QueryExecutionError(error, sql, params);
+      throw describeFailure(error, sql, params);
     }
   }
 
@@ -1028,7 +1074,7 @@ export class SyncSession {
     fn: (tx: SyncSession) => T,
     options?: TransactionOptions,
   ): T {
-    block.assertOpen();
+    block.assertUsable();
     assertNoNestedOptions(options);
     block.depth += 1;
     try {
@@ -1042,7 +1088,7 @@ export class SyncSession {
   private begin<T>(fn: (tx: SyncSession) => T, options?: TransactionOptions): T {
     const statements = this.dialect.beginStatements(options);
     const block = new TransactionBlock();
-    const tx = new SyncSession(this.driver, this.dialect, this.hooks, block);
+    const tx = this.within(block);
     let begun = false;
     try {
       for (const statement of statements) {
@@ -1051,12 +1097,13 @@ export class SyncSession {
       }
       this.scoped = tx;
       const out = assertSynchronous(fn(tx));
-      block.open = false;
+      block.assertComplete();
+      void block.close();
       tx.run("COMMIT", []);
       return out;
     } catch (error) {
-      block.open = false;
-      if (begun) tx.undo("ROLLBACK");
+      void block.close();
+      if (begun) tx.failureOf("ROLLBACK");
       throw error;
     } finally {
       this.scoped = undefined;
@@ -1075,21 +1122,23 @@ export class SyncSession {
     const session = this.active();
     const { block } = session;
     if (!block) throw new TransactionError(NO_OPEN_TRANSACTION);
-    block.assertOpen();
-    const index = block.takeSavepoint();
+    block.assertUsable();
+    const scope: TransactionScope = block.push();
     try {
-      session.exec(`SAVEPOINT qsp_${index}`, []);
+      session.run(`SAVEPOINT ${scope.savepoint}`, []);
       try {
         const out = assertSynchronous(fn(session));
-        session.exec(`RELEASE SAVEPOINT qsp_${index}`, []);
+        session.exec(`RELEASE SAVEPOINT ${scope.savepoint}`, []);
         return out;
       } catch (error) {
-        session.undo(`ROLLBACK TO SAVEPOINT qsp_${index}`);
-        session.undo(`RELEASE SAVEPOINT qsp_${index}`);
+        void block.abandon(scope);
+        const failure = session.failureOf(`ROLLBACK TO SAVEPOINT ${scope.savepoint}`);
+        block.undone(failure);
+        if (!failure) session.failureOf(`RELEASE SAVEPOINT ${scope.savepoint}`);
         throw error;
       }
     } finally {
-      block.freeSavepoint(index);
+      block.leave(scope);
     }
   }
 
@@ -1102,12 +1151,14 @@ export class SyncSession {
    * reports it.
    *
    * @param statement The statement that undoes it.
+   * @returns What it failed with, or `undefined` when it worked.
    */
-  private undo(statement: string): void {
+  private failureOf(statement: string): unknown {
     try {
       this.run(statement, []);
-    } catch {
-      return;
+      return undefined;
+    } catch (error) {
+      return error;
     }
   }
 
@@ -1128,23 +1179,32 @@ export class SyncSession {
       }
       return;
     }
-    this.block?.assertOpen();
+    const { block } = this;
+    block?.assertUsable();
     emitLog(this.hooks, sql, params);
     const startedAt = now();
     let rowCount = 0;
     let failure: { readonly error: unknown } | undefined;
+    let stopped: TransactionError | undefined;
+    const rows = this.driver.iterate(sql, params);
+    const stream: TransactionStream = {
+      stop: async (reason) => {
+        stopped = reason;
+        rows.return?.();
+      },
+    };
+    block?.adopt(stream);
     try {
-      for (const raw of this.driver.iterate(sql, params)) {
+      for (const raw of rows) {
         rowCount++;
         yield coerceOne(builder, raw, this.dialect.name) as RowOf<B>;
-        this.block?.assertOpen();
+        if (stopped) throw stopped;
       }
     } catch (error) {
       failure = { error };
-      throw error instanceof TransactionError
-        ? error
-        : new QueryExecutionError(error, sql, params);
+      throw describeFailure(error, sql, params);
     } finally {
+      block?.forget(stream);
       emitQueryEnd(this.hooks, {
         sql,
         params,
@@ -1173,9 +1233,18 @@ export class AsyncSession {
     private readonly dialect: BaseDialect,
     /** Optional per-statement hooks (query tracing and timing). */
     private readonly hooks?: QueryHooks,
-    /** The transaction this session is bound to, on the one a block receives. */
-    private readonly block?: TransactionBlock,
   ) {}
+
+  /** The block or savepoint this session is bound to, on the one a body receives. */
+  private scope: TransactionScope | undefined;
+
+  /** A session bound to a block, or to a savepoint in it. */
+  private within(scope: TransactionScope): AsyncSession {
+    const driver: AsyncDriver = scope.block.connection ?? this.driver;
+    const bound = new AsyncSession(driver, this.dialect, this.hooks);
+    bound.scope = scope;
+    return bound;
+  }
 
   /**
    * The session that does the work: that of the block open on this one **around
@@ -1187,8 +1256,8 @@ export class AsyncSession {
    * outside of the block, and stays outside.
    */
   private active(): AsyncSession {
-    if (this.block) return this;
-    return findTransaction((frame) => frame.owner === this)?.scoped ?? this;
+    if (this.scope) return this;
+    return findTransaction((block) => block.owner === this)?.session ?? this;
   }
 
   /** The database this session talks to, for code that has to adapt to it. */
@@ -1196,10 +1265,15 @@ export class AsyncSession {
     return this.dialect.name;
   }
 
-  /** Run one statement, unless the block this session belongs to ended. */
+  /**
+   * Run one statement, in its turn when this session belongs to a block.
+   *
+   * The hooks only see it when it starts, so its time does not include the wait.
+   */
   private async exec(sql: string, params: readonly unknown[]): Promise<DriverResult> {
-    this.block?.assertOpen();
-    return this.run(sql, params);
+    const { scope } = this;
+    if (!scope) return this.run(sql, params);
+    return scope.block.turn(scope, () => this.run(sql, params));
   }
 
   /** Log, run, time, and error-wrap one raw statement. */
@@ -1231,17 +1305,36 @@ export class AsyncSession {
    * Wrap what the driver rejected a statement with.
    *
    * The first one of a block is remembered, for the `COMMIT` that will be refused
-   * because of it. A {@link TransactionError} already says what is wrong.
+   * because of it.
    */
   private failed(
     error: unknown,
     sql: string,
     params: readonly unknown[],
   ): QueryExecutionError | TransactionError {
-    if (error instanceof TransactionError) return error;
-    const failure = new QueryExecutionError(error, sql, params);
-    if (this.block) this.block.failure ??= failure;
+    const failure = describeFailure(error, sql, params);
+    if (this.scope && failure instanceof QueryExecutionError) {
+      this.scope.block.failure ??= failure;
+    }
     return failure;
+  }
+
+  /**
+   * Undo a failed block without replacing the error that failed it.
+   *
+   * The connection may be gone, or the database may have rolled back on its own. That
+   * is not what the caller has to act on; `onQueryEnd` reports it.
+   *
+   * @param statement The statement that undoes it.
+   * @returns What it failed with, or `undefined` when it worked.
+   */
+  private async failureOf(statement: string): Promise<unknown> {
+    try {
+      await this.run(statement, []);
+      return undefined;
+    } catch (error) {
+      return error;
+    }
   }
 
   /**
@@ -1337,6 +1430,10 @@ export class AsyncSession {
    * pair; inside one, the session already holds a pinned connection (a reserved
    * driver exposes no `reserve`), so it runs there directly.
    *
+   * They are sent one right after the other, without waiting for the first answer:
+   * another insert of the same transaction that got in between would be the one read
+   * back.
+   *
    * @param builder The insert builder, for its source model.
    * @param node The insert AST, whose `returning` drives the read-back.
    * @returns The result view over the read-back row.
@@ -1368,8 +1465,10 @@ export class AsyncSession {
         : { ...readBack.node, columns: node.returning },
     );
     const run = async (session: AsyncSession): Promise<SyncResult<Row>> => {
-      const written = await session.exec(insertSql.sql, insertSql.params);
-      const read = await session.exec(selectSql.sql, selectSql.params);
+      const [written, read] = await Promise.all([
+        session.exec(insertSql.sql, insertSql.params),
+        session.exec(selectSql.sql, selectSql.params),
+      ]);
       const rows = read.rows.map((row) =>
         coerceRow(model, row, this.dialect.name),
       ) as Row[];
@@ -1396,39 +1495,37 @@ export class AsyncSession {
   }
 
   /** The rows of {@link stream}, read on this very session. */
-  private async *rowsOf<B extends Executable>(
+  private rowsOf<B extends Executable>(builder: B): AsyncIterableIterator<RowOf<B>> {
+    const iterate = this.driver.iterate?.bind(this.driver);
+    const shape = (raw: Record<string, unknown>): RowOf<B> =>
+      coerceOne(builder, raw, this.dialect.name) as RowOf<B>;
+    if (!iterate) return this.readAtOnce(builder, shape);
+    return new SessionStream<RowOf<B>>({
+      scope: this.scope,
+      shape,
+      open: () => {
+        const { sql, params } = compileFor(this.dialect, builder);
+        emitLog(this.hooks, sql, params);
+        const startedAt = now();
+        return {
+          rows: iterate(sql, params),
+          ended: (rowCount, failure) => {
+            const durationMs = now() - startedAt;
+            emitQueryEnd(this.hooks, { sql, params, durationMs, rowCount, ...failure });
+            return failure && this.failed(failure.error, sql, params);
+          },
+        };
+      },
+    });
+  }
+
+  /** The rows of a stream on a driver that can only read all of them. */
+  private async *readAtOnce<B extends Executable>(
     builder: B,
+    shape: (raw: Record<string, unknown>) => RowOf<B>,
   ): AsyncIterableIterator<RowOf<B>> {
     const { sql, params } = compileFor(this.dialect, builder);
-    if (!this.driver.iterate) {
-      for (const raw of (await this.exec(sql, params)).rows) {
-        yield coerceOne(builder, raw, this.dialect.name) as RowOf<B>;
-      }
-      return;
-    }
-    this.block?.assertOpen();
-    emitLog(this.hooks, sql, params);
-    const startedAt = now();
-    let rowCount = 0;
-    let failure: { readonly error: unknown } | undefined;
-    try {
-      for await (const raw of this.driver.iterate(sql, params)) {
-        rowCount++;
-        yield coerceOne(builder, raw, this.dialect.name) as RowOf<B>;
-        this.block?.assertOpen();
-      }
-    } catch (error) {
-      failure = { error };
-      throw this.failed(error, sql, params);
-    } finally {
-      emitQueryEnd(this.hooks, {
-        sql,
-        params,
-        durationMs: now() - startedAt,
-        rowCount,
-        ...failure,
-      });
-    }
+    for (const raw of (await this.exec(sql, params)).rows) yield shape(raw);
   }
 
   /**
@@ -1439,8 +1536,8 @@ export class AsyncSession {
    * of emitting a second `BEGIN`, and only the outermost exit commits.
    */
   get transactionDepth(): number {
-    const { block } = this.active();
-    return block?.open ? block.depth : 0;
+    const { scope } = this.active();
+    return scope?.open ? scope.block.depth : 0;
   }
 
   /** Whether a `transaction()` block is currently open on this session. */
@@ -1472,25 +1569,27 @@ export class AsyncSession {
    * @returns Whatever `fn` returned.
    * @throws TransactionError When the database discarded the block instead of
    *   committing it, because a statement in it had failed and `fn` went on. The
-   *   first such failure is the `cause`.
+   *   first such failure is the `cause`. Also when a savepoint of it is still running,
+   *   or could not be undone: the block is rolled back.
    */
   async transaction<T>(
     fn: (tx: AsyncSession) => Promise<T>,
     options?: TransactionOptions,
   ): Promise<T> {
     const session = this.active();
-    return session.block
-      ? session.join(session.block, fn, options)
+    return session.scope
+      ? session.join(session.scope, fn, options)
       : session.begin(fn, options);
   }
 
   /** Run `fn` as part of a block that is already open. */
   private async join<T>(
-    block: TransactionBlock,
+    scope: TransactionScope,
     fn: (tx: AsyncSession) => Promise<T>,
     options?: TransactionOptions,
   ): Promise<T> {
-    block.assertOpen();
+    const { block } = scope;
+    block.assertUsable(scope);
     assertNoNestedOptions(options);
     block.depth += 1;
     try {
@@ -1507,20 +1606,18 @@ export class AsyncSession {
   ): Promise<T> {
     const statements = this.dialect.beginStatements(options);
     const reserved = await this.driver.reserve?.();
-    const connection: AsyncDriver = reserved ?? this.driver;
-    const block = new TransactionBlock();
-    const tx = new AsyncSession(connection, this.dialect, this.hooks, block);
+    const block = new TransactionBlock(this, reserved ?? this.driver);
+    const tx = this.within(block.root);
+    block.session = tx;
     let begun = false;
     try {
       for (const statement of statements) {
         await tx.run(statement, []);
         begun = true;
       }
-      const out = await runInTransaction(
-        { owner: this, scoped: tx, connection, block },
-        () => fn(tx),
-      );
-      block.open = false;
+      const out = await runInTransaction(block.root, () => fn(tx));
+      block.assertComplete();
+      await block.close();
       const { command } = await tx.run("COMMIT", []);
       if (command === "ROLLBACK") {
         begun = false;
@@ -1531,8 +1628,8 @@ export class AsyncSession {
       }
       return out;
     } catch (error) {
-      block.open = false;
-      if (begun) await succeeds(tx.run("ROLLBACK", []));
+      await block.close();
+      if (begun) await tx.failureOf("ROLLBACK");
       throw error;
     } finally {
       await reserved?.release();
@@ -1548,37 +1645,51 @@ export class AsyncSession {
    * error and carry on. A nested `transaction()` joins the outer block, and its
    * failure takes the whole block down.
    *
-   * Undoing it takes two statements: `ROLLBACK TO` leaves the savepoint standing,
-   * and only `RELEASE` removes it. When either fails (the connection died, or the
-   * database already rolled everything back) the error of `fn` is still the one the
-   * caller has to act on; `onQueryEnd` reports the other.
+   * The savepoints of a connection are a stack, so undoing one undoes everything that
+   * ran after it was opened. While `fn` runs, only what comes from it goes to the
+   * database: a sibling savepoint, and the statements of the code around, wait until
+   * it ends. So `fn` must not wait for something that was started outside of it and
+   * uses the same transaction, which would be waiting for `fn`.
    *
-   * @param fn The body; receives the session of the enclosing block.
+   * Undoing it takes two statements: `ROLLBACK TO` leaves the savepoint standing,
+   * and only `RELEASE` removes it. When the first fails (the connection died, or the
+   * database already rolled everything back) the error of `fn` is still the one the
+   * caller has to act on, and the transaction can no longer be committed.
+   *
+   * @param fn The body; receives a session bound to the savepoint, which stops working
+   *   when it ends.
    * @returns Whatever `fn` returned.
-   * @throws TransactionError When no transaction is open around the call.
+   * @throws TransactionError When no transaction is open around the call, or when `fn`
+   *   ended with a savepoint of its own still running.
    */
   async beginNested<T>(fn: (sp: AsyncSession) => Promise<T>): Promise<T> {
     const session = this.active();
-    const { block } = session;
-    if (!block) throw new TransactionError(NO_OPEN_TRANSACTION);
-    block.assertOpen();
+    const around = session.scope;
+    if (!around) throw new TransactionError(NO_OPEN_TRANSACTION);
+    const { block } = around;
+    const scope: TransactionScope = await block.openSavepoint(around, ({ savepoint }) =>
+      session.run(`SAVEPOINT ${savepoint}`, []),
+    );
     const { failure } = block;
-    const index = block.takeSavepoint();
     try {
-      await session.exec(`SAVEPOINT qsp_${index}`, []);
-      try {
-        const out = await fn(session);
-        await session.exec(`RELEASE SAVEPOINT qsp_${index}`, []);
-        return out;
-      } catch (error) {
-        if (await succeeds(session.exec(`ROLLBACK TO SAVEPOINT qsp_${index}`, []))) {
+      const out = await runInTransaction(scope, () => fn(session.within(scope)));
+      await block.settle(scope);
+      await session.run(`RELEASE SAVEPOINT ${scope.savepoint}`, []);
+      return out;
+    } catch (error) {
+      if (await block.abandon(scope)) {
+        const failed = await session.failureOf(
+          `ROLLBACK TO SAVEPOINT ${scope.savepoint}`,
+        );
+        block.undone(failed);
+        if (!failed) {
           block.failure = failure;
-          await succeeds(session.exec(`RELEASE SAVEPOINT qsp_${index}`, []));
+          if (!scope.cut) await session.failureOf(`RELEASE SAVEPOINT ${scope.savepoint}`);
         }
-        throw error;
       }
+      throw error;
     } finally {
-      block.freeSavepoint(index);
+      block.leave(scope);
     }
   }
 
@@ -1596,7 +1707,7 @@ export class AsyncSession {
 
   /** Close the connections. Does nothing on the session a block receives. */
   async close(): Promise<void> {
-    if (!this.block) await this.driver.close();
+    if (!this.scope) await this.driver.close();
   }
 
   /** `await using session = ...` closes the driver when the scope exits. */
@@ -2261,19 +2372,81 @@ function toMysqlResult(rows: unknown): DriverResult {
   return { rows: [], changes: header.affectedRows ?? 0 };
 }
 
+/** The bit of a MySQL status that tells a transaction is open. */
+const SERVER_IN_TRANSACTION = 1;
+
+/**
+ * Read from the answer to a statement whether a transaction is open.
+ *
+ * @param answer What mysql2 returned.
+ * @returns `undefined` for a query: only the header of the others carries the status.
+ */
+function mysqlInTransaction(answer: unknown): boolean | undefined {
+  const { serverStatus } = answer as { serverStatus?: number };
+  return serverStatus === undefined
+    ? undefined
+    : (serverStatus & SERVER_IN_TRANSACTION) !== 0;
+}
+
+/**
+ * Run the statements of one MySQL connection one by one, and stop when the server
+ * ends their transaction.
+ *
+ * A deadlock does that, and leaves the connection in autocommit. mysql2 already keeps
+ * the statements in line, but sends the next one without looking at how the last one
+ * ended, so the line is kept here. After a failure inside of a transaction the server
+ * is asked, with a statement that does nothing, whether the transaction is still there:
+ * the answer to a failed statement does not say it.
+ *
+ * @param query Sends one statement to the connection.
+ * @returns The same, in line.
+ */
+function watchMysqlTransaction(
+  query: (sql: string, params: readonly unknown[]) => Promise<unknown>,
+): (sql: string, params: readonly unknown[]) => Promise<unknown> {
+  let last: Promise<unknown> = Promise.resolve();
+  let inTransaction = false;
+  let failure: { readonly cause: unknown } | undefined;
+  const run = async (sql: string, params: readonly unknown[]): Promise<unknown> => {
+    if (failure) throw endedByDatabase(failure.cause);
+    try {
+      const answer = await query(sql, params);
+      inTransaction = mysqlInTransaction(answer) ?? inTransaction;
+      return answer;
+    } catch (cause) {
+      if (inTransaction) {
+        const now = await query("DO 0", []).then(mysqlInTransaction, () => undefined);
+        if (now === false) failure = { cause };
+      }
+      throw cause;
+    }
+  };
+  return (sql, params) => {
+    const outcome = last.then(() => run(sql, params));
+    last = outcome.catch(() => undefined);
+    return outcome;
+  };
+}
+
 /**
  * MySQL driver backed by mysql2/promise (lazy-loaded peer dependency).
  *
  * Transactions reserve a single pooled connection via {@link AsyncDriver.reserve}
  * so `BEGIN`/`COMMIT` and the statements between them run on one connection.
  * MySQL has no `RETURNING`; the dialect throws if it is requested.
+ *
+ * Closing it waits for the statements that are running, but not for a transaction:
+ * mysql2 closes its connection, the block fails, and the server undoes it.
  */
 function createMysqlDriver(url: string, options?: EngineOptions): AsyncDriver {
   const pool = options?.pool;
   // biome-ignore lint/suspicious/noExplicitAny: mysql2 pool typed at call site.
-  let poolHandle: any;
-  const ensure = async (): Promise<void> => {
-    if (poolHandle) return;
+  let opening: Promise<any> | undefined;
+  let closed = false;
+  /** The statements that did not end, outside of transactions. */
+  const running = new Set<Promise<unknown>>();
+  // biome-ignore lint/suspicious/noExplicitAny: see above.
+  const open = async (): Promise<any> => {
     const moduleName = "mysql2/promise";
     // biome-ignore lint/suspicious/noExplicitAny: dynamic import of the peer dep.
     const mod = (await import(/* @vite-ignore */ moduleName)) as any;
@@ -2290,28 +2463,39 @@ function createMysqlDriver(url: string, options?: EngineOptions): AsyncDriver {
     if (pool?.idleTimeoutMs !== undefined) opts.idleTimeout = pool.idleTimeoutMs;
     if (pool?.connectTimeoutMs !== undefined) opts.connectTimeout = pool.connectTimeoutMs;
     Object.assign(opts, options?.driverOptions ?? {});
-    poolHandle = mod.createPool(opts);
+    return mod.createPool(opts);
   };
-  const runOn = async (
+  // biome-ignore lint/suspicious/noExplicitAny: see above.
+  const ready = async (): Promise<any> => {
+    if (closed) throw engineClosed();
+    opening ??= open();
+    return opening;
+  };
+  const queryOn = async (
     // biome-ignore lint/suspicious/noExplicitAny: mysql2 queryable (pool or connection).
     queryable: any,
     sql: string,
     params: readonly unknown[],
-  ): Promise<DriverResult> => {
-    const [rows] = await queryable.query(sql, params.map(encodeMysqlParam));
-    return toMysqlResult(rows);
+  ): Promise<unknown> => {
+    const [answer] = await queryable.query(sql, params.map(encodeMysqlParam));
+    return answer;
   };
   return {
     async execute(sql: string, params: readonly unknown[]): Promise<DriverResult> {
-      await ensure();
-      return runOn(poolHandle, sql, params);
+      const answer = ready().then((handle) => queryOn(handle, sql, params));
+      running.add(answer);
+      try {
+        return toMysqlResult(await answer);
+      } finally {
+        running.delete(answer);
+      }
     },
     async reserve(): Promise<ReservedAsyncDriver> {
-      await ensure();
       // biome-ignore lint/suspicious/noExplicitAny: reserved connection from mysql2.
-      const conn: any = await poolHandle.getConnection();
+      const conn: any = await (await ready()).getConnection();
+      const query = watchMysqlTransaction((sql, params) => queryOn(conn, sql, params));
       return {
-        execute: (sql, params) => runOn(conn, sql, params),
+        execute: async (sql, params) => toMysqlResult(await query(sql, params)),
         async release(): Promise<void> {
           conn.release();
         },
@@ -2321,7 +2505,10 @@ function createMysqlDriver(url: string, options?: EngineOptions): AsyncDriver {
       };
     },
     async close(): Promise<void> {
-      if (poolHandle) await poolHandle.end();
+      closed = true;
+      await Promise.allSettled(running);
+      const handle = await opening?.catch(() => undefined);
+      await handle?.end();
     },
   };
 }

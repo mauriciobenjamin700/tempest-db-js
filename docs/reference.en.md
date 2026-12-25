@@ -318,7 +318,7 @@ detectDialect("sqlite://:memory:");        // "sqlite"
 | `parseDatabaseUrl(url)` | `ParsedDatabaseUrl` (dialect + connection parts). |
 | `detectDialect(url)` | Just the `Dialect` (`"sqlite" \| "postgresql"`). |
 | `ParsedDatabaseUrl` | The result type. |
-| `InvalidDatabaseUrl` | Error thrown on a URL with no scheme, an unknown dialect, or an option SQLite would ignore. The message shows the URL with `***` in place of the password. |
+| `InvalidDatabaseUrl` | Error thrown on a URL with no scheme, an unknown dialect, or an option SQLite would ignore. The message shows the URL with `***` in place of the password and of the value of each option. |
 
 ## Serialization
 
@@ -387,13 +387,13 @@ Database identified by URL; execution **async by default**, sync optional for SQ
 | `createSyncEngine(url, opts?)` | `SyncEngine` (SQLite; throws on Postgres). |
 | `engine.session()` | Opens a `Session`/`SyncSession`. |
 | `engine.transaction(fn)` | Transactional block (automatic commit/rollback). |
-| `engine.close()` | Closes the driver. |
+| `engine.close()` | Refuses new work, waits for what is running, and closes. A stream nobody reads for 5 s is ended. The engine does not open again after that. |
 | `session.execute(builder)` | Runs and coerces; returns a `Result`. On async, a plain `await` waits and gives the `SyncResult`. |
 | `session.raw(sql, params?, opts?)` | Raw **parameterized** statement; same `Result`. `{ as: Model }` coerces rows. |
 | `toAsyncDriver(driver)` | Adapts a sync **or** async driver to the async interface (used by the CLI). |
 | `session.stream(builder)` | Lazy iteration (sync: `Iterable`; async: `AsyncIterable`). |
-| `session.beginNested(fn)` | Savepoint (nested transaction), on both sessions. Recoverable: a failure discards only the savepoint. Outside of a transaction it throws `TransactionError`. |
-| `TransactionError` | A transaction used in a way that cannot work: `tx` after the end, a savepoint outside of a block, a refused `COMMIT` (reason in `cause`), a second independent transaction on SQLite. |
+| `session.beginNested(fn)` | Savepoint (nested transaction), on both sessions. Recoverable: a failure discards only the savepoint. Those asked for together run one after another, and the rest of the transaction waits. `sp` works until the block ends. Outside of a transaction it throws `TransactionError`. |
+| `TransactionError` | A transaction used in a way that cannot work: `tx` after the end, a savepoint outside of a block, a refused `COMMIT` (reason in `cause`), a savepoint still running at the end of the block or that could not be undone, a transaction the database ended by itself, a second independent transaction on SQLite. |
 | `transaction(fn, { isolation, readOnly })` | Block characteristics. SQLite only accepts `serializable`; a level or `readOnly` on a nested block throws. |
 | `session.unitOfWork()` | Identity map plus change log; `get`/`track`/`add`/`remove` and `flush()` in one transaction. |
 | `session.transactionDepth` / `session.inTransaction` | Depth of open blocks; a nested `transaction()` joins the outer one. |
