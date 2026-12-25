@@ -44,6 +44,7 @@ import {
   findTransaction,
   runInTransaction,
 } from "./transaction-context.js";
+import { endedByDatabase, watchTransaction } from "./transaction-watch.js";
 import { UnitOfWork } from "./unit-of-work.js";
 import { type Dialect, type ParsedDatabaseUrl, parseDatabaseUrl } from "./url.js";
 
@@ -77,6 +78,13 @@ export interface SyncDriver {
     sql: string,
     params: readonly unknown[],
   ): IterableIterator<Record<string, unknown>>;
+  /**
+   * Whether the connection has a transaction open.
+   *
+   * SQLite ends one on its own for some errors. A driver that cannot tell leaves the
+   * rest of the block to be saved statement by statement.
+   */
+  inTransaction?(): boolean;
   close(): void;
 }
 
@@ -234,6 +242,23 @@ export class NodeSqliteDriver implements SyncDriver {
     }
   }
 
+  /**
+   * Whether a transaction is open.
+   *
+   * Before Node 22.16 `node:sqlite` does not say it, so it is found out by opening one,
+   * which SQLite refuses inside of another.
+   */
+  inTransaction(): boolean {
+    if (typeof this.db.isTransaction === "boolean") return this.db.isTransaction;
+    try {
+      this.db.exec("BEGIN");
+    } catch {
+      return true;
+    }
+    this.db.exec("ROLLBACK");
+    return false;
+  }
+
   /** Close the database. Closing it again does nothing. */
   close(): void {
     if (this.closed) return;
@@ -358,6 +383,11 @@ export class BetterSqliteDriver implements SyncDriver {
     for (const row of stmt.iterate(...params.map(encodeSqliteParam))) {
       yield narrowIntegers(row);
     }
+  }
+
+  /** Whether a transaction is open. */
+  inTransaction(): boolean {
+    return this.db.inTransaction;
   }
 
   close(): void {
@@ -774,6 +804,21 @@ const NO_OPEN_TRANSACTION =
   "beginNested() needs an open transaction: a savepoint only exists inside one. Call it on the session a transaction() block gives you, or use transaction() here.";
 
 /**
+ * Add to what the driver rejected a statement with which statement it was.
+ *
+ * A {@link TransactionError} already says what is wrong, and it is not the statement.
+ */
+function describeFailure(
+  error: unknown,
+  sql: string,
+  params: readonly unknown[],
+): QueryExecutionError | TransactionError {
+  return error instanceof TransactionError
+    ? error
+    : new QueryExecutionError(error, sql, params);
+}
+
+/**
  * Refuse a promise as the outcome of a synchronous block.
  *
  * An `async` function returns at its first `await`, so a synchronous transaction
@@ -888,7 +933,8 @@ export class SyncSession {
 
   /** A session bound to a block. */
   private within(block: TransactionBlock): SyncSession {
-    const bound = new SyncSession(this.driver, this.dialect, this.hooks);
+    const driver: SyncDriver = watchTransaction(this.driver);
+    const bound = new SyncSession(driver, this.dialect, this.hooks);
     bound.block = block;
     return bound;
   }
@@ -925,7 +971,7 @@ export class SyncSession {
         rowCount: 0,
         error,
       });
-      throw new QueryExecutionError(error, sql, params);
+      throw describeFailure(error, sql, params);
     }
   }
 
@@ -1158,9 +1204,7 @@ export class SyncSession {
       }
     } catch (error) {
       failure = { error };
-      throw error instanceof TransactionError
-        ? error
-        : new QueryExecutionError(error, sql, params);
+      throw describeFailure(error, sql, params);
     } finally {
       block?.forget(stream);
       emitQueryEnd(this.hooks, {
@@ -1263,16 +1307,17 @@ export class AsyncSession {
    * Wrap what the driver rejected a statement with.
    *
    * The first one of a block is remembered, for the `COMMIT` that will be refused
-   * because of it. A {@link TransactionError} already says what is wrong.
+   * because of it.
    */
   private failed(
     error: unknown,
     sql: string,
     params: readonly unknown[],
   ): QueryExecutionError | TransactionError {
-    if (error instanceof TransactionError) return error;
-    const failure = new QueryExecutionError(error, sql, params);
-    if (this.scope) this.scope.block.failure ??= failure;
+    const failure = describeFailure(error, sql, params);
+    if (this.scope && failure instanceof QueryExecutionError) {
+      this.scope.block.failure ??= failure;
+    }
     return failure;
   }
 
@@ -2353,6 +2398,62 @@ function toMysqlResult(rows: unknown): DriverResult {
   return { rows: [], changes: header.affectedRows ?? 0 };
 }
 
+/** The bit of a MySQL status that tells a transaction is open. */
+const SERVER_IN_TRANSACTION = 1;
+
+/**
+ * Read from the answer to a statement whether a transaction is open.
+ *
+ * @param answer What mysql2 returned.
+ * @returns `undefined` for a query: only the header of the others carries the status.
+ */
+function mysqlInTransaction(answer: unknown): boolean | undefined {
+  const { serverStatus } = answer as { serverStatus?: number };
+  return serverStatus === undefined
+    ? undefined
+    : (serverStatus & SERVER_IN_TRANSACTION) !== 0;
+}
+
+/**
+ * Run the statements of one MySQL connection one by one, and stop when the server
+ * ends their transaction.
+ *
+ * A deadlock does that, and leaves the connection in autocommit. mysql2 already keeps
+ * the statements in line, but sends the next one without looking at how the last one
+ * ended, so the line is kept here. After a failure inside of a transaction the server
+ * is asked, with a statement that does nothing, whether the transaction is still there:
+ * the answer to a failed statement does not say it.
+ *
+ * @param query Sends one statement to the connection.
+ * @returns The same, in line.
+ */
+function watchMysqlTransaction(
+  query: (sql: string, params: readonly unknown[]) => Promise<unknown>,
+): (sql: string, params: readonly unknown[]) => Promise<unknown> {
+  let last: Promise<unknown> = Promise.resolve();
+  let inTransaction = false;
+  let failure: { readonly cause: unknown } | undefined;
+  const run = async (sql: string, params: readonly unknown[]): Promise<unknown> => {
+    if (failure) throw endedByDatabase(failure.cause);
+    try {
+      const answer = await query(sql, params);
+      inTransaction = mysqlInTransaction(answer) ?? inTransaction;
+      return answer;
+    } catch (cause) {
+      if (inTransaction) {
+        const now = await query("DO 0", []).then(mysqlInTransaction, () => undefined);
+        if (now === false) failure = { cause };
+      }
+      throw cause;
+    }
+  };
+  return (sql, params) => {
+    const outcome = last.then(() => run(sql, params));
+    last = outcome.catch(() => undefined);
+    return outcome;
+  };
+}
+
 /**
  * MySQL driver backed by mysql2/promise (lazy-loaded peer dependency).
  *
@@ -2384,26 +2485,27 @@ function createMysqlDriver(url: string, options?: EngineOptions): AsyncDriver {
     Object.assign(opts, options?.driverOptions ?? {});
     poolHandle = mod.createPool(opts);
   };
-  const runOn = async (
+  const queryOn = async (
     // biome-ignore lint/suspicious/noExplicitAny: mysql2 queryable (pool or connection).
     queryable: any,
     sql: string,
     params: readonly unknown[],
-  ): Promise<DriverResult> => {
-    const [rows] = await queryable.query(sql, params.map(encodeMysqlParam));
-    return toMysqlResult(rows);
+  ): Promise<unknown> => {
+    const [answer] = await queryable.query(sql, params.map(encodeMysqlParam));
+    return answer;
   };
   return {
     async execute(sql: string, params: readonly unknown[]): Promise<DriverResult> {
       await ensure();
-      return runOn(poolHandle, sql, params);
+      return toMysqlResult(await queryOn(poolHandle, sql, params));
     },
     async reserve(): Promise<ReservedAsyncDriver> {
       await ensure();
       // biome-ignore lint/suspicious/noExplicitAny: reserved connection from mysql2.
       const conn: any = await poolHandle.getConnection();
+      const query = watchMysqlTransaction((sql, params) => queryOn(conn, sql, params));
       return {
-        execute: (sql, params) => runOn(conn, sql, params),
+        execute: async (sql, params) => toMysqlResult(await query(sql, params)),
         async release(): Promise<void> {
           conn.release();
         },

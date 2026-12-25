@@ -43,6 +43,11 @@ If the second line throws (insufficient balance, constraint violation, etc.), th
     then throws `TransactionError`, with that first error as its `cause`. To carry on
     after a failure you expect, run the statement inside `beginNested`.
 
+    **SQLite** and **MySQL** end a transaction on their own too: for a deadlock, a full
+    disk, an `INSERT OR ROLLBACK`. Whatever ran next would be saved by itself, so the
+    block refuses every statement after that with `TransactionError`, and the failure that
+    ended the transaction comes in `cause`. To try again, run the whole block.
+
 ## Savepoints: partial rollback
 
 `beginNested` creates a **savepoint** — a sub-transaction that can roll back on its own

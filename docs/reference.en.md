@@ -392,7 +392,7 @@ Database identified by URL; execution **async by default**, sync optional for SQ
 | `toAsyncDriver(driver)` | Adapts a sync **or** async driver to the async interface (used by the CLI). |
 | `session.stream(builder)` | Lazy iteration (sync: `Iterable`; async: `AsyncIterable`). |
 | `session.beginNested(fn)` | Savepoint (nested transaction), on both sessions. Recoverable: a failure discards only the savepoint. Those asked for together run one after another, and the rest of the transaction waits. `sp` works until the block ends. Outside of a transaction it throws `TransactionError`. |
-| `TransactionError` | A transaction used in a way that cannot work: `tx` after the end, a savepoint outside of a block, a refused `COMMIT` (reason in `cause`), a savepoint still running at the end of the block or that could not be undone, a second independent transaction on SQLite. |
+| `TransactionError` | A transaction used in a way that cannot work: `tx` after the end, a savepoint outside of a block, a refused `COMMIT` (reason in `cause`), a savepoint still running at the end of the block or that could not be undone, a transaction the database ended by itself, a second independent transaction on SQLite. |
 | `transaction(fn, { isolation, readOnly })` | Block characteristics. SQLite only accepts `serializable`; a level or `readOnly` on a nested block throws. |
 | `session.unitOfWork()` | Identity map plus change log; `get`/`track`/`add`/`remove` and `flush()` in one transaction. |
 | `session.transactionDepth` / `session.inTransaction` | Depth of open blocks; a nested `transaction()` joins the outer one. |

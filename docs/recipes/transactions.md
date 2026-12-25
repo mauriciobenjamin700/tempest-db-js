@@ -41,6 +41,11 @@ Se a segunda linha lançar (saldo insuficiente, violação de constraint, etc.),
     então lança `TransactionError`, com aquele primeiro erro em `cause`. Para seguir
     depois de uma falha esperada, rode a instrução dentro de `beginNested`.
 
+    O **SQLite** e o **MySQL** também encerram uma transação sozinhos: por um deadlock,
+    por disco cheio, por `INSERT OR ROLLBACK`. O que rodasse depois seria gravado sozinho,
+    então o bloco recusa toda instrução seguinte com `TransactionError`, e a falha que
+    encerrou a transação vem em `cause`. Para tentar de novo, rode o bloco inteiro.
+
 ## Savepoints: rollback parcial
 
 `beginNested` cria um **savepoint** — uma sub-transação que pode reverter sozinha sem

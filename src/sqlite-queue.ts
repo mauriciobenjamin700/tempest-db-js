@@ -20,6 +20,7 @@ import {
   type TransactionStream,
   findTransaction,
 } from "./transaction-context.js";
+import { watchTransaction } from "./transaction-watch.js";
 
 /**
  * Adapt a sync SQLite driver to the async interface, one transaction at a time.
@@ -34,6 +35,8 @@ import {
  */
 export function queueSqlite(driver: SyncDriver): AsyncDriver {
   let holder: ReservedAsyncDriver | null = null;
+  /** The connection, watched over for the transaction that holds it. */
+  let connection: SyncDriver = driver;
   let closed = false;
   const waiting: (() => void)[] = [];
 
@@ -89,9 +92,9 @@ export function queueSqlite(driver: SyncDriver): AsyncDriver {
     const open = (block?: TransactionBlock): Iterator<Record<string, unknown>> => {
       around = block;
       around?.adopt(stream);
-      return driver.iterate
-        ? driver.iterate(sql, params)
-        : driver.execute(sql, params).rows.values();
+      return connection.iterate
+        ? connection.iterate(sql, params)
+        : connection.execute(sql, params).rows.values();
     };
     try {
       for (;;) {
@@ -114,20 +117,23 @@ export function queueSqlite(driver: SyncDriver): AsyncDriver {
     const release = async (): Promise<void> => {
       if (holder !== lease) return;
       holder = null;
+      connection = driver;
       serve();
     };
     const lease: ReservedAsyncDriver = {
-      execute: async (sql, params): Promise<DriverResult> => driver.execute(sql, params),
+      execute: async (sql, params): Promise<DriverResult> =>
+        connection.execute(sql, params),
       iterate: (sql, params) => rowsOf(sql, params, async (work) => work()),
       release,
       close: release,
     };
     holder = lease;
+    connection = watchTransaction(driver);
     return lease;
   };
 
   return {
-    execute: (sql, params) => inTurn(() => driver.execute(sql, params)),
+    execute: (sql, params) => inTurn(() => connection.execute(sql, params)),
     iterate: (sql, params) => rowsOf(sql, params, inTurn),
     reserve: async (): Promise<ReservedAsyncDriver> => {
       if (holding()) {
