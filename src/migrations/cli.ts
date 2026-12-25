@@ -308,6 +308,11 @@ async function dispatch(argv: readonly string[], config: CliConfig): Promise<Cli
   const { driver, dialect, migrations } = config;
   const runner = new AsyncMigrationRunner(driver, dialect);
   const appliedAt: string = clock(config);
+  if (!Array.isArray(migrations)) {
+    throw new Error(
+      "`migrations` has to be a list here; only the tempest-db executable takes a directory, and `await loadMigrations(directory)` reads one",
+    );
+  }
 
   switch (command) {
     case "current": {

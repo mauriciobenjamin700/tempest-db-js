@@ -15,6 +15,26 @@ import { createVersionTableSql, findVersionTable, readApplied } from "./version-
 
 export { type Migration, Op } from "./migration.js";
 
+/** The dialects there are. The type is what keeps the list complete. */
+const DIALECTS: Readonly<Record<Dialect, true>> = {
+  sqlite: true,
+  postgresql: true,
+  mysql: true,
+};
+
+/**
+ * Refuse a dialect that does not exist.
+ *
+ * A config written in JavaScript can have any text there, and every comparison with it
+ * is just false: the commands would report an empty history as a success.
+ */
+function assertDialect(dialect: Dialect): void {
+  if (Object.hasOwn(DIALECTS, dialect)) return;
+  throw new Error(
+    `unknown dialect ${JSON.stringify(dialect)}; use ${Object.keys(DIALECTS).join(", ")}`,
+  );
+}
+
 /** Create the version table of the current schema, unless it is there. */
 function* ensureVersionTable(dialect: Dialect): Steps<void> {
   yield* query(createVersionTableSql(yield* findVersionTable(dialect)));
@@ -31,7 +51,9 @@ export class MigrationRunner {
   constructor(
     private readonly driver: SyncDriver,
     private readonly dialect: Dialect,
-  ) {}
+  ) {
+    assertDialect(dialect);
+  }
 
   /** Create the version-tracking table if it does not exist. */
   ensureVersionTable(): void {
@@ -87,7 +109,9 @@ export class AsyncMigrationRunner {
   constructor(
     private readonly driver: AsyncDriver | SyncDriver,
     private readonly dialect: Dialect,
-  ) {}
+  ) {
+    assertDialect(dialect);
+  }
 
   /** Create the version-tracking table if it does not exist. */
   async ensureVersionTable(): Promise<void> {

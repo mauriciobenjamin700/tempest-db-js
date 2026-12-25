@@ -39,6 +39,7 @@ import {
   runMigrationCli,
 } from "./index.js";
 import { type ParsedArgs, UsageError, parseArgs } from "./migrations/cli-args.js";
+import { USAGE } from "./migrations/cli.js";
 import { defaultExport, importFile } from "./migrations/import-file.js";
 
 /** Config file names looked up in the current directory, in order. */
@@ -49,6 +50,35 @@ const DEFAULT_CONFIG_NAMES: readonly string[] = [
   "tempest-db.config.js",
   "tempest-db.config.cjs",
 ];
+
+/** What `--help` prints. */
+const HELP = `usage: tempest-db [--config <path>] <command>
+
+${USAGE.replace("commands: ", "commands:\n  ").replaceAll(" | ", "\n  ")}
+  backup <file> [--url <database-url>] [--force]
+  restore <file> [--url <database-url>] [--force]
+
+options:
+  -c, --config <path>  the config, instead of tempest-db.config.* of this directory
+  -h, --help           print this and exit
+  --version            print the version and exit`;
+
+/**
+ * Answer what is about the program and not about a database, so it needs no config.
+ *
+ * @param argv The command and its arguments.
+ * @returns What to print, or `null` when a command was asked for.
+ * @throws UsageError When nothing was asked for.
+ */
+function describeProgram(argv: readonly string[]): string | null {
+  if (argv.includes("--help") || argv.includes("-h")) return HELP;
+  if (argv[0] === "--version") {
+    const load = createRequire(import.meta.url ?? __filename);
+    return (load("../package.json") as { version: string }).version;
+  }
+  if (argv.length === 0) throw new UsageError(`no command given\n${HELP}`);
+  return null;
+}
 
 /**
  * Pull the `--config <path>` flag out of the argv, returning the path (if any)
@@ -300,6 +330,11 @@ async function runWithConfig(config: CliConfig, rest: readonly string[]): Promis
 export async function main(argv: readonly string[]): Promise<void> {
   try {
     const { configPath, rest } = extractConfigFlag(argv);
+    const answer: string | null = describeProgram(rest);
+    if (answer !== null) {
+      process.stdout.write(`${answer}\n`);
+      return;
+    }
     if (await runBackupCommand(rest)) return;
     const resolved: string | null = resolveConfigPath(configPath);
     if (!resolved) {

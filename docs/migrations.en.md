@@ -523,6 +523,14 @@ await runMigrationCli(["revision", "-m", "x", "--autogenerate"], config);
     `downgrade base`, `downgrade -1`, `upgrade head` and a mistyped `--sql` exit with code
     1 and do not touch the database.
 
+`tempest-db --help` (or `-h`) lists the commands and `tempest-db --version` tells the
+version; neither needs a config.
+
+!!! note "A wrong config stops before the database"
+
+    A `dialect` that does not exist (`"postgres"` instead of `"postgresql"`) and two models
+    with the same `tablename` are errors, with exit code 1.
+
 The `tempest-db` executable does the same with the config of the directory (or of
 `--config`), **closes the driver** at the end and exits by itself. `runMigrationCli` leaves
 the driver open, because whoever opened it may still need it.

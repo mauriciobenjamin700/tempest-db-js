@@ -321,11 +321,21 @@ export function reflectTable(model: ModelClass): TableIR {
  *
  * @param models The model classes that make up the schema.
  * @returns The reflected schema IR.
+ * @throws Error When two models have the same table. Only one could be the target, and
+ *   the columns of the other would be dropped.
  */
 export function reflectSchema(models: readonly ModelClass[]): SchemaIR {
   const tables: Record<string, TableIR> = {};
+  const owners: Map<string, ModelClass> = new Map();
   for (const model of models) {
     const table = reflectTable(model);
+    const owner: ModelClass | undefined = owners.get(table.name);
+    if (owner && owner !== model) {
+      throw new Error(
+        `${owner.name} and ${model.name} are both models of the table "${table.name}"`,
+      );
+    }
+    owners.set(table.name, model);
     tables[table.name] = table;
   }
   return { tables };
