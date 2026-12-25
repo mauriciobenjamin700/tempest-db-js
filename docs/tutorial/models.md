@@ -129,14 +129,12 @@ await holidays.list({ day: { lt: noon } }); // encontra: a meia-noite vem antes 
 `eq`, `ne`, `in` e `notIn` perguntam pelo dia. `lt`, `lte`, `gt`, `gte` e `between`
 consideram a hora do operando, então `{ lt: new Date() }` inclui hoje.
 
-!!! warning "Linhas antigas do SQLite com hora"
+!!! info "Linhas antigas do SQLite com hora"
 
-    Antes, o SQLite guardava também a hora. Uma linha gravada com hora não casa mais com
-    uma igualdade. Para normalizar uma tabela:
-
-    ```sql
-    UPDATE holidays SET day = substr(day, 1, 10) || 'T00:00:00.000Z';
-    ```
+    Até a 0.11.3, o SQLite guardava também a hora. Essas linhas são lidas como o dia delas
+    e encontradas por ele, em toda comparação. Quem precisa delas normalizadas é chave
+    única, upsert, `orderBy` e agrupamento:
+    [Datas gravadas pela 0.11](../recipes/timestamps.md#datas-gravadas-pela-011-no-sqlite).
 
 ### Coluna numerada pelo banco (`identity`)
 

@@ -26,7 +26,7 @@ import {
   columnsOf,
 } from "./index.js";
 import { formatNumeric, toInteger } from "./numbers.js";
-import { readInstant } from "./sqlite-instant.js";
+import { readDay, readInstant } from "./sqlite-instant.js";
 
 /** Raised when `fromDict` input fails validation against the model. */
 export class ValidationError extends Error {
@@ -282,6 +282,11 @@ function decoderFor(type: ColumnType, asText: boolean): Decoder | null {
     case "bigint":
       return (v) => (v == null ? null : typeof v === "bigint" ? v : BigInt(v as string));
     case "date":
+      return (v) => {
+        if (v == null) return null;
+        if (v instanceof Date) return v;
+        return asText && typeof v === "string" ? readDay(v) : new Date(v as string);
+      };
     case "datetime":
     case "timestamp":
       return (v) => {

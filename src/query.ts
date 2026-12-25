@@ -23,12 +23,14 @@ import {
   toCondNode,
 } from "./conditions.js";
 import {
+  type ColumnKinds,
   type InferModel,
   type ModelClass,
   type NameMap,
   type SqlExpression,
   codecsOf,
   columnNamesOf,
+  kindsOf,
 } from "./index.js";
 import { projectedKeys } from "./projection.js";
 
@@ -116,6 +118,8 @@ export interface SelectNode {
   readonly codecs?:
     | Readonly<Record<string, import("./index.js").ColumnCodec>>
     | undefined;
+  /** The type of each column whose comparisons depend on it, by property name. */
+  readonly kinds?: ColumnKinds | undefined;
   /** `WITH` entries this statement carries, in order. */
   readonly with?: readonly import("./cte.js").CteNode[] | undefined;
   /**
@@ -849,6 +853,7 @@ export function select(
       offset: undefined,
       names: columnNamesOf(model) ?? undefined,
       codecs: codecsOf(model) ?? undefined,
+      kinds: kindsOf(model) ?? undefined,
     },
     model,
   );

@@ -102,6 +102,53 @@ console.log(fresh.updatedAt > fresh.createdAt); // true — updatedAt advanced o
     WHERE "createdAt" NOT LIKE '%T%';
     ```
 
+## Dates written by 0.11 on SQLite
+
+Up to 0.11.3, a `column.date()` on SQLite stored the time of the `Date` it was given:
+`2026-01-31T15:30:00.000Z`. The package now writes midnight, and reads an old row as its
+day. A comparison (`eq`, `ne`, `in`, `lt`, `between`, a `join`…) finds the rows of both
+kinds, so most applications have nothing to do.
+
+What SQLite does with the text on its own still sees two different values for one day:
+
+- a **unique key**, and with it `bulkUpsert` and `onConflictDoUpdate`: an old row is not
+  recognized as the same one, and a second row goes in;
+- `groupBy`, `distinct`, and the order of two rows of the same day.
+
+If the column is in one of those, normalize it once, with a backup at hand:
+
+```sql
+UPDATE bookings
+SET day = substr(day, 1, 10) || 'T00:00:00.000Z'
+WHERE day NOT LIKE '%T00:00:00.000Z';
+```
+
+### When the UPDATE answers `UNIQUE constraint failed`
+
+The table already has two rows for the same day, told apart by the time alone. The
+`UPDATE` changes nothing when it fails. List them first, here for a unique key over
+`(room, day)`:
+
+```sql
+SELECT room, substr(day, 1, 10) AS day, group_concat(id) AS ids
+FROM bookings
+WHERE room IS NOT NULL AND day IS NOT NULL
+GROUP BY room, substr(day, 1, 10)
+HAVING count(*) > 1;
+```
+
+Which one stays is up to the application: merge what matters into it, and delete the rest.
+To keep the newest one of each day, by `id`:
+
+```sql
+DELETE FROM bookings
+WHERE room IS NOT NULL AND day IS NOT NULL
+  AND id NOT IN (SELECT max(id) FROM bookings GROUP BY room, substr(day, 1, 10));
+```
+
+Then run the `UPDATE` again. Do it all in one transaction, and look at what the `SELECT`
+returns before the `DELETE`: it cannot be undone after the commit.
+
 ## Useful variations
 
 === "created_at only"

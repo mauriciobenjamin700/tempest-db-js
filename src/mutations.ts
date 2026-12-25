@@ -22,6 +22,7 @@ import {
 import {
   type Column,
   type ColumnCodec,
+  type ColumnKinds,
   type InferInsert,
   type InferModel,
   type ModelClass,
@@ -32,6 +33,7 @@ import {
   columnsOf,
   defaultAsWriteValue,
   isSqlExpression,
+  kindsOf,
   sql,
 } from "./index.js";
 import { type RowQuery, type RowSource, alignProjection } from "./projection.js";
@@ -283,6 +285,8 @@ export interface InsertNode {
   readonly kind: "insert";
   /** Per-column codecs for custom types, by property name. */
   readonly codecs?: Readonly<Record<string, ColumnCodec>> | undefined;
+  /** The type of each column whose comparisons depend on it, by property name. */
+  readonly kinds?: ColumnKinds | undefined;
   readonly table: string;
   readonly values: readonly Record<string, unknown>[];
   /**
@@ -478,6 +482,7 @@ export function insert<C extends ModelClass>(
       returning: null,
       names: columnNamesOf(model) ?? undefined,
       codecs: codecsOf(model) ?? undefined,
+      kinds: kindsOf(model) ?? undefined,
     },
     model,
   );
@@ -500,6 +505,8 @@ export interface ExtraSource {
   readonly names?: NameMap | undefined;
   /** Per-column codecs for custom types, by property name. */
   readonly codecs?: Readonly<Record<string, ColumnCodec>> | undefined;
+  /** The type of each column whose comparisons depend on it, by property name. */
+  readonly kinds?: ColumnKinds | undefined;
 }
 
 /**
@@ -515,6 +522,7 @@ function extraSource(model: ModelClass, alias: string): ExtraSource {
     alias,
     names: columnNamesOf(model) ?? undefined,
     codecs: codecsOf(model) ?? undefined,
+    kinds: kindsOf(model) ?? undefined,
   };
 }
 
@@ -523,6 +531,8 @@ export interface UpdateNode {
   readonly kind: "update";
   /** Per-column codecs for custom types, by property name. */
   readonly codecs?: Readonly<Record<string, ColumnCodec>> | undefined;
+  /** The type of each column whose comparisons depend on it, by property name. */
+  readonly kinds?: ColumnKinds | undefined;
   readonly table: string;
   /** Extra source tables (`UPDATE ... FROM other`), by alias. */
   readonly from?: readonly ExtraSource[];
@@ -694,6 +704,7 @@ export function update<C extends ModelClass>(
       returning: null,
       names: columnNamesOf(model) ?? undefined,
       codecs: codecsOf(model) ?? undefined,
+      kinds: kindsOf(model) ?? undefined,
     },
     model,
   );
@@ -708,6 +719,8 @@ export interface DeleteNode {
   readonly kind: "delete";
   /** Per-column codecs for custom types, by property name. */
   readonly codecs?: Readonly<Record<string, ColumnCodec>> | undefined;
+  /** The type of each column whose comparisons depend on it, by property name. */
+  readonly kinds?: ColumnKinds | undefined;
   readonly table: string;
   /** Extra source tables (`DELETE ... USING other`), by alias. */
   readonly using?: readonly ExtraSource[];
@@ -804,6 +817,7 @@ export function del<C extends ModelClass>(model: C): DeleteBuilder<InferModel<C>
       returning: null,
       names: columnNamesOf(model) ?? undefined,
       codecs: codecsOf(model) ?? undefined,
+      kinds: kindsOf(model) ?? undefined,
     },
     model,
   );

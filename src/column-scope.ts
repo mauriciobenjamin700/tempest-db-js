@@ -8,8 +8,7 @@
  * statement asks the same object.
  */
 
-import { toComparable } from "./calendar-date.js";
-import type { ColumnCodec, NameMap } from "./index.js";
+import type { ColumnCodec, ColumnKinds, ColumnTypeKind, NameMap } from "./index.js";
 
 /** How the columns of one table are named and converted. */
 export interface SourceColumns {
@@ -17,6 +16,8 @@ export interface SourceColumns {
   readonly names?: NameMap | undefined;
   /** Codecs by property name, when the table converts any. */
   readonly codecs?: Readonly<Record<string, ColumnCodec>> | undefined;
+  /** The type of each column whose comparisons depend on it, by property name. */
+  readonly kinds?: ColumnKinds | undefined;
 }
 
 /** The tables a statement can refer to, by the name each is read under. */
@@ -38,10 +39,10 @@ export interface ColumnScope {
    *
    * @param ref The reference.
    * @param value The value as written.
-   * @param operator The operator between them, which decides what a moment compared
-   *   with a day stands for.
    */
-  encode(ref: string, value: unknown, operator: string): unknown;
+  encode(ref: string, value: unknown): unknown;
+  /** The type of the column behind a reference, when a comparison depends on it. */
+  kind(ref: string): ColumnTypeKind | undefined;
   /** The names of the columns a bare reference points at. */
   readonly names: NameMap | undefined;
   /** Every table in reach, for the subqueries written inside this clause. */
@@ -61,7 +62,7 @@ export function withSource(
   name: string,
   columns: SourceColumns,
 ): SourceMap {
-  const plain = !columns.names && !columns.codecs;
+  const plain = !columns.names && !columns.codecs && !columns.kinds;
   if (plain && !outer.has(name)) return outer;
   return new Map(outer).set(name, columns);
 }
@@ -107,13 +108,19 @@ export function columnScope(
       const [table, prop] = parts;
       return `${quote(table)}.${quote(sources.get(table)?.names?.[prop] ?? prop)}`;
     },
-    encode(ref: string, value: unknown, operator: string): unknown {
+    kind(ref: string): ColumnTypeKind | undefined {
+      const kind = own.kinds?.[ref];
+      if (kind) return kind;
+      const parts = splitRef(ref);
+      return parts ? sources.get(parts[0])?.kinds?.[parts[1]] : undefined;
+    },
+    encode(ref: string, value: unknown): unknown {
       let codec = own.codecs?.[ref];
       if (!codec) {
         const parts = splitRef(ref);
         if (parts) codec = sources.get(parts[0])?.codecs?.[parts[1]];
       }
-      const stored = codec ? toComparable(codec.toDb(value), operator) : value;
+      const stored = codec ? codec.toDb(value) : value;
       if (isPlainObject(stored)) {
         throw new Error(
           `${JSON.stringify(ref)} is compared with an object that is neither a value of the column nor an operator object: { ${Object.keys(stored).join(", ")} }.`,

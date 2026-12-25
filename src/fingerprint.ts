@@ -7,6 +7,7 @@
  * through here instead.
  */
 
+import { startOfDay } from "./calendar-date.js";
 import {
   type Column,
   type ModelClass,
@@ -44,17 +45,19 @@ export function canonicalText(value: unknown): string {
 /**
  * The text of a column's value, by what the column **stores**.
  *
- * A custom type is converted first: two of its objects are the same value when the
- * database would hold the same thing for both. A SQL expression is not a value of
- * the type, and reads as itself.
+ * A custom type is converted first, and a `date` loses its time: two values are the
+ * same one when the database would hold the same thing for both. A SQL expression is
+ * not a value of the type, and reads as itself.
  *
  * @param column The column.
  * @param value The value, as the row holds it.
  * @returns The text.
  */
 export function fingerprint(column: Column<unknown>, value: unknown): string {
-  const domain: boolean = !isSqlExpression(value) && !isExpression(value);
-  return canonicalText(column.codec && domain ? column.codec.toDb(value) : value);
+  if (isSqlExpression(value) || isExpression(value)) return canonicalText(value);
+  const stored: unknown = column.codec ? column.codec.toDb(value) : value;
+  const isDay: boolean = column.type.kind === "date" && stored instanceof Date;
+  return canonicalText(isDay ? new Date(startOfDay(stored as Date)) : stored);
 }
 
 /**

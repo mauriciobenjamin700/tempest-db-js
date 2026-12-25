@@ -133,6 +133,14 @@ export function formatNumeric(value: unknown, scale: number | undefined): string
   return `${negative ? "-" : ""}${digits.slice(0, point)}${fraction && `.${fraction}`}`;
 }
 
+/** A decimal, in the notation the databases read. */
+const DECIMAL_TEXT: RegExp = /^\s*[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?\s*$/i;
+
+/** Whether a value is a text that a database reads as a number. */
+export function isDecimalText(value: unknown): value is string {
+  return typeof value === "string" && DECIMAL_TEXT.test(value);
+}
+
 /** The largest integer SQLite stores as one. */
 const MAX_INT64 = 2n ** 63n;
 

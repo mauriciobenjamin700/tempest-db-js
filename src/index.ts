@@ -630,6 +630,38 @@ export function codecsOf(model: ModelClass): Record<string, ColumnCodec> | null 
   return result;
 }
 
+/** The types a comparison depends on: how the value beside the column is written. */
+const COMPARED_KINDS: ReadonlySet<ColumnTypeKind> = new Set([
+  "date",
+  "datetime",
+  "timestamp",
+  "json",
+  "numeric",
+]);
+
+/** The type of some columns, by property name. */
+export type ColumnKinds = Readonly<Record<string, ColumnTypeKind>>;
+
+/** The compared types of a model, or `null` if none. */
+const kindCache = new WeakMap<ModelClass, ColumnKinds | null>();
+
+/**
+ * The type of each column whose comparisons depend on it, by property name.
+ *
+ * @param model The model class.
+ * @returns The types, or `null` when no column of the model needs it.
+ */
+export function kindsOf(model: ModelClass): ColumnKinds | null {
+  const cached = kindCache.get(model);
+  if (cached !== undefined) return cached;
+  const kinds = Object.entries(columnsOf(model))
+    .map(([prop, col]): [string, ColumnTypeKind] => [prop, col.type.kind])
+    .filter(([, kind]) => COMPARED_KINDS.has(kind));
+  const result = kinds.length > 0 ? Object.fromEntries(kinds) : null;
+  kindCache.set(model, result);
+  return result;
+}
+
 /** Build a `Column` of static type `T` from a kind + optional meta. */
 function makeColumn<T>(
   kind: ColumnTypeKind,
