@@ -184,12 +184,18 @@ export class UnitOfWork {
    *   identity map is keyed by it and a database-generated id is not known yet.
    * @returns The tracked row. After the flush it holds every column as stored, the
    *   database's defaults included.
-   * @throws Error When the key is incomplete.
+   * @throws Error When the key is incomplete, or when a row added before under the same
+   *   key still waits to be written: one of the two would be lost.
    */
   add<C extends ModelClass>(model: C, data: InferInsert<C>): Tracked<InferModel<C>> {
     const row = { ...(data as Record<string, unknown>) };
     const id = this.identity(model, row);
     const known = this.entries.get(id);
+    if (known && known.snapshot === null && !known.removed) {
+      throw new Error(
+        `A row of "${model.tablename}" was already added under this key and is not written yet: change that one, or remove it first.`,
+      );
+    }
     const entry = this.watch(model, row, null, id);
     entry.replaces = known?.removed ? known : (known?.replaces ?? null);
     return row as Tracked<InferModel<C>>;

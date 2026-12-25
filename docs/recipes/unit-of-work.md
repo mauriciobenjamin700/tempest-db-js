@@ -62,7 +62,8 @@ post.views;                              // 1, não a expressão
 
 O que será escrito é decidido **quando o `flush()` começa**. O que você mudar enquanto
 ele roda fica no objeto e sai no próximo. Um segundo `flush()` da mesma unit of work
-antes de o primeiro terminar lança.
+antes de o primeiro terminar lança, e também um segundo `add` com uma chave que ainda
+espera ser gravada: uma das duas linhas se perderia.
 
 ## Mudar a chave primária
 

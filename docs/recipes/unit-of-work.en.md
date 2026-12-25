@@ -62,7 +62,8 @@ post.views;                              // 1, not the expression
 
 What gets written is decided **when `flush()` starts**. Whatever you change while it runs
 stays on the object and goes out with the next one. A second `flush()` of the same unit
-of work before the first one ends throws.
+of work before the first one ends throws, and so does a second `add` under a key that is
+still waiting to be written: one of the two rows would be lost.
 
 ## Changing the primary key
 
