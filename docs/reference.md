@@ -317,7 +317,7 @@ detectDialect("sqlite://:memory:");        // "sqlite"
 | `parseDatabaseUrl(url)` | `ParsedDatabaseUrl` (dialeto + partes de conexão). |
 | `detectDialect(url)` | Só o `Dialect` (`"sqlite" \| "postgresql"`). |
 | `ParsedDatabaseUrl` | Tipo do resultado. |
-| `InvalidDatabaseUrl` | Erro lançado em URL sem scheme, dialeto desconhecido ou opção que o SQLite ignoraria. A mensagem mostra a URL com `***` no lugar da senha. |
+| `InvalidDatabaseUrl` | Erro lançado em URL sem scheme, dialeto desconhecido ou opção que o SQLite ignoraria. A mensagem mostra a URL com `***` no lugar da senha e do valor de cada opção. |
 
 ## Serialização
 
