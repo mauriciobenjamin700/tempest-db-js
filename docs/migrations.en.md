@@ -449,9 +449,39 @@ It is all `upgrade` would do: it creates the version table, puts each migration 
 transaction and records the revision. Whoever runs it by hand can go on with `upgrade`
 afterwards.
 
-```bash
-npx tempest-db upgrade --sql > pending.sql
-```
+=== "SQLite"
+
+    ```bash
+    npx tempest-db upgrade --sql > pending.sql
+    sqlite3 app.db < pending.sql
+    ```
+
+=== "PostgreSQL"
+
+    ```bash
+    npx tempest-db upgrade --sql > pending.sql
+    psql "$DATABASE_URL" -f pending.sql
+    ```
+
+Both clients go on after an error by default. The first lines of the script tell them to
+stop at the first one (`.bail on` and `\set ON_ERROR_STOP on`), and then the exit code says
+whether it went well.
+
+The script is for the database the command read, as it was then: it reads without changing
+anything, and refuses what `upgrade` would refuse. Running the same script twice, or after
+another migration, is an error and changes nothing.
+
+!!! warning "In another client, remove the lines that start with `.` or `\`"
+
+    They are commands of `sqlite3` and `psql`. Set your client to stop at the first error
+    and to use a single connection.
+
+    When it does not stop, the script still protects itself: each transaction checks at the
+    end that the migrations before it are there, that every row was copied and that none
+    was left without the row it references, and undoes itself when something is missing. The
+    error says what: `NOT NULL constraint failed: tempest_db_js_checks.every_row_was_copied`.
+    What it cannot see is a failed `op.execute()` on SQLite, or any failed statement of a
+    migration with `transaction: false`.
 
 ### Repairing a database that is not what its migrations say
 

@@ -118,7 +118,7 @@ export default defineMigrationConfig({
 ```bash
 npx tempest-db revision -m "add users" --autogenerate > migrations/0001_users.ts
 npx tempest-db upgrade                 # apply pending migrations
-npx tempest-db upgrade --sql           # print the script instead
+npx tempest-db upgrade --sql           # print the script instead, for sqlite3 or psql
 npx tempest-db downgrade 1             # revert the last one
 npx tempest-db current                 # also: history, heads, check
 ```

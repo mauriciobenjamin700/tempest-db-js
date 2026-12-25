@@ -179,7 +179,7 @@ export const revision = "7f3a9c2b";
 export const downRevision: string[] = ["a1b2c3d4"]; // lista → suporta merge (DAG)
 export const label = "add role to users";
 
-export const up = async (op: Op): Promise<void> => {
+export const up = (op: Op): void => {
   op.addColumn("users", {
     name: "role",
     type: { kind: "enum", meta: { values: ["admin", "user", "guest"] } },
@@ -189,7 +189,7 @@ export const up = async (op: Op): Promise<void> => {
   op.createIndex("users", { name: "ix_users_role", columns: ["role"] });
 };
 
-export const down = async (op: Op): Promise<void> => {
+export const down = (op: Op): void => {
   // autogerado invertendo up(), editável
   op.dropIndex("users", { name: "ix_users_role", columns: ["role"] });
   op.dropColumn("users", { name: "role", type: { kind: "enum", meta: { values: ["admin", "user", "guest"] } }, notNull: true, default: { kind: "literal", value: "user" } });
@@ -197,8 +197,8 @@ export const down = async (op: Op): Promise<void> => {
 ```
 
 `Op` é a fachada que o runtime injeta: cada método empilha uma `Operation`, e o
-runner a manda pro renderer do dialeto ativo. Em modo `--sql` (offline), o runner
-só **coleta o SQL** sem executar.
+runner a manda pro renderer do dialeto ativo. Em modo `--sql`, o SQL vira um script
+para outra pessoa rodar (§9).
 
 !!! danger "Operações irreversíveis"
     Quando o autogenerate não consegue inverter com segurança (ex.: `op.execute` de data
@@ -411,7 +411,7 @@ Espelha o vocabulário do Alembic (familiaridade) com nomes claros:
 | … `--autorename` / `--rename-table` / `--rename-column` | Renomeações, sem perguntar. |
 | `tempest-db revision -m "msg" --repair` | Diff banco × replay → operações `repair` (PostgreSQL). |
 | `tempest-db upgrade` | Aplica todas as pendentes. |
-| `tempest-db upgrade --sql` | **Offline**: imprime o script, com transações e tabela de versões. |
+| `tempest-db upgrade --sql` | Lê o banco e imprime o script, com transações e tabela de versões. |
 | `tempest-db downgrade [N]` | Reverte as `N` últimas (padrão 1). `N` é um inteiro a partir de 1. |
 | `tempest-db current` | Revisões aplicadas no banco. |
 | `tempest-db history` | Histórico em ordem de aplicação. |
@@ -421,6 +421,19 @@ Espelha o vocabulário do Alembic (familiaridade) com nomes claros:
 `tempest-db check` no CI é o que impede "esqueci de gerar a migração": se o diff
 models×replay não for vazio, falha o build.
 
+- **O script do `--sql` não confia em quem o roda.** O `sqlite3` e o `psql` seguem em frente
+  depois de um erro: uma cópia que falhava era seguida do `DROP TABLE` e do `COMMIT`. O
+  script começa com `.bail on` / `\set ON_ERROR_STOP on`, e também se confere. No SQLite
+  (`script-sqlite.ts`), a última coisa de cada transação é uma linha numa tabela temporária
+  cujas colunas `NOT NULL` são as condições (`every_row_was_copied`,
+  `no_row_lost_its_parent`…), e o registro da revisão lê o horário dela: sem a linha, é
+  `NULL`, e o `INSERT OR ROLLBACK` desfaz tudo. Um `SAVEPOINT` antes de cada `DROP TABLE` de
+  um rebuild abre uma transação quando um erro (disco cheio) já encerrou a que havia. No
+  PostgreSQL (`script-postgres.ts`), que recusa sozinho o resto da transação, cada migração
+  confere num `DO` se a anterior está registrada e se ninguém mais migra. Como as migrações
+  pendentes ainda não rodaram, um rebuild do script parte do histórico e da tabela lida
+  agora; os gatilhos e índices que ninguém declarou são seguidos pelos comandos do próprio
+  script (`sqlite-tracker.ts`).
 - **Argumento que o comando não conhece é erro**, com código 1, e nada roda. Não há `head`,
   `base`, `+1` nem `<rev>` como no Alembic: quando existiam só neste documento,
   `downgrade base` revertia uma migração e saía com 0.

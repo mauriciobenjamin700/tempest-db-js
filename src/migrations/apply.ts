@@ -50,7 +50,12 @@ import {
 
 /** One thing to run. */
 export type Task =
-  | { readonly kind: "sql"; readonly sql: string }
+  | {
+      readonly kind: "sql";
+      readonly sql: string;
+      /** Whether it comes from an `op.execute()`. */
+      readonly handWritten: boolean;
+    }
   | { readonly kind: "rebuild"; readonly from: TableIR; readonly to: TableIR };
 
 /** A migration rendered for one database at one point of the history. */
@@ -84,8 +89,13 @@ const LOCK_CLASS = 0x74646a73;
 /** How long to wait before asking for the advisory lock again. */
 const LOCK_POLL_MS = 100;
 
-/** The schema a database has, given what is applied to it. */
-function schemaOf(
+/**
+ * The schema a database has, given what is applied to it.
+ *
+ * @param migrations All known migrations.
+ * @param applied The revisions it has.
+ */
+export function schemaOf(
   migrations: readonly Migration[],
   applied: ReadonlySet<string>,
 ): SchemaIR {
@@ -139,19 +149,19 @@ class TaskList {
       this.dialect === "mysql" ||
       (this.dialect === "postgresql" && this.transactional)
     ) {
-      this.addSql(sql);
+      this.addSql(sql, true);
       return;
     }
     for (const statement of statements) {
       const pragma: boolean | null =
         this.dialect === "sqlite" ? foreignKeysPragma(statement) : null;
       if (pragma !== null) this.foreignKeys ??= pragma;
-      if (pragma === null || !this.transactional) this.addSql(statement.text);
+      if (pragma === null || !this.transactional) this.addSql(statement.text, true);
     }
   }
 
-  addSql(sql: string): void {
-    this.tasks.push({ kind: "sql", sql });
+  addSql(sql: string, handWritten = false): void {
+    this.tasks.push({ kind: "sql", sql, handWritten });
   }
 
   addRebuild(from: TableIR, to: TableIR): void {

@@ -53,6 +53,7 @@ const playground: Playground = {
     for (const statement of statements) driver.execute(statement, []);
     driver.execute(`PRAGMA foreign_keys=${enforced}`, []);
   },
+  send: (sql) => driver.execute(sql, []),
   async catalog() {
     const objects = rowsOf(
       "SELECT type, name, sql FROM sqlite_master WHERE sql IS NOT NULL AND name NOT LIKE '%tempest%'",

@@ -446,9 +446,39 @@ transformaria em renomeação.
 É o que o `upgrade` faria, completo: cria a tabela de versões, põe cada migração na sua
 transação e registra a revisão. Quem o roda à mão pode seguir com o `upgrade` depois.
 
-```bash
-npx tempest-db upgrade --sql > pendentes.sql
-```
+=== "SQLite"
+
+    ```bash
+    npx tempest-db upgrade --sql > pendentes.sql
+    sqlite3 app.db < pendentes.sql
+    ```
+
+=== "PostgreSQL"
+
+    ```bash
+    npx tempest-db upgrade --sql > pendentes.sql
+    psql "$DATABASE_URL" -f pendentes.sql
+    ```
+
+Os dois clientes seguem em frente depois de um erro, por padrão. As primeiras linhas do
+script mandam parar no primeiro (`.bail on` e `\set ON_ERROR_STOP on`), e então o código de
+saída diz se deu certo.
+
+O script vale para o banco que o comando leu, no estado em que estava: ele lê sem mudar
+nada, e recusa o que o `upgrade` recusaria. Rodar o mesmo script duas vezes, ou com uma
+migração no meio, dá erro e não muda nada.
+
+!!! warning "Em outro cliente, apague as linhas que começam com `.` ou `\`"
+
+    Elas são comandos do `sqlite3` e do `psql`. Configure o seu cliente para parar no
+    primeiro erro e para usar uma conexão só.
+
+    Se ele não parar, o script ainda se protege: cada transação confere no fim se as
+    migrações anteriores estão lá, se todas as linhas foram copiadas e se nenhuma ficou sem
+    a linha que referencia, e se desfaz inteira quando algo falta. O erro diz o que foi:
+    `NOT NULL constraint failed: tempest_db_js_checks.every_row_was_copied`. O que ele não
+    vê é a falha de um `op.execute()` no SQLite, ou de qualquer comando de uma migração com
+    `transaction: false`.
 
 ### Consertar um banco que não é o que as migrações dizem
 

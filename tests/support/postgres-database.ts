@@ -1,4 +1,5 @@
 /** A PostgreSQL database of a suite's own, for what reads the whole schema. */
+import postgres from "postgres";
 import { type AsyncDriver, type AsyncEngine, createEngine } from "../../src/index.js";
 
 /** The driver behind an engine. */
@@ -18,6 +19,7 @@ async function onAdminConnection(url: string, statement: string): Promise<void> 
 /** One database, created for a suite and dropped after it. */
 export class PostgresDatabase {
   private readonly engines: AsyncEngine[] = [];
+  private readonly sessions: postgres.Sql[] = [];
 
   private constructor(
     private readonly url: string,
@@ -45,8 +47,18 @@ export class PostgresDatabase {
     return driverOf(engine);
   }
 
+  /** A connection that keeps its session, for a script that brings its own `BEGIN`. */
+  session(): (sql: string) => Promise<unknown> {
+    const target = new URL(this.url);
+    target.pathname = `/${this.name}`;
+    const sql = postgres(target.toString(), { max: 1, onnotice: () => undefined });
+    this.sessions.push(sql);
+    return (statement) => sql.unsafe(statement).simple();
+  }
+
   /** Disconnect everybody and drop it. */
   async drop(): Promise<void> {
+    for (const session of this.sessions) await session.end();
     for (const engine of this.engines) await engine.close();
     await onAdminConnection(
       this.url,

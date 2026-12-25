@@ -74,6 +74,8 @@ export interface RebuildSource {
    * over the table points at it.
    */
   readonly rowid?: string | null | undefined;
+  /** What to run once the rows are copied, before the old table goes. */
+  readonly afterCopy?: readonly string[] | undefined;
 }
 
 /** The names SQLite has for the rowid, for as long as no column takes them. */
@@ -143,6 +145,7 @@ export function rebuildSqliteTable(
     ...(shared.length > 0
       ? [
           `INSERT INTO ${id(temporary)} (${columns}) SELECT ${columns} FROM ${id(from.name)}`,
+          ...(source.afterCopy ?? []),
         ]
       : []),
     `DROP TABLE ${id(from.name)}`,

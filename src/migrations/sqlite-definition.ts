@@ -12,19 +12,15 @@ import { renderCreateIndex } from "./ddl-common.js";
 import { createSqliteTable } from "./ddl-sqlite.js";
 import type { TableIR } from "./ir.js";
 import { uniqueId } from "./keys.js";
-import { skipOpaque } from "./sql-text.js";
-
-/** One word, name, string or sign of a statement. */
-interface Token {
-  /** The text as it was written. */
-  readonly text: string;
-  /** The word in upper case, or `null` for a quoted name, a string or a sign. */
-  readonly word: string | null;
-  /** How many parentheses are open around it. */
-  readonly depth: number;
-  readonly start: number;
-  readonly end: number;
-}
+import {
+  type Token,
+  folded,
+  group,
+  namesIn,
+  source,
+  tokenize,
+  unquote,
+} from "./sqlite-tokens.js";
 
 /** One thing a table has. */
 interface Trait {
@@ -46,56 +42,6 @@ const TABLE_CONSTRAINTS: ReadonlySet<string> = new Set([
 /** What may follow a column inside the parenthesis of a key. */
 const KEY_LIST_WORDS: ReadonlySet<string> = new Set(["AUTOINCREMENT", "COLLATE"]);
 
-const WORD = /[A-Za-z_\u0080-\uffff][\w$\u0080-\uffff]*/y;
-
-/** Break a statement into tokens, leaving out comments and blank space. */
-function tokenize(sql: string): Token[] {
-  const tokens: Token[] = [];
-  let depth = 0;
-  let index = 0;
-  const push = (end: number, word: string | null = null): void => {
-    tokens.push({ text: sql.slice(index, end), word, depth, start: index, end });
-  };
-  while (index < sql.length) {
-    const opaque = skipOpaque(sql, index, "sqlite", "");
-    if (opaque) {
-      if (!opaque.comment) push(opaque.end);
-      index = opaque.end;
-      continue;
-    }
-    WORD.lastIndex = index;
-    const word: string | undefined = WORD.exec(sql)?.[0];
-    if (word !== undefined) {
-      push(index + word.length, word.toUpperCase());
-      index += word.length;
-      continue;
-    }
-    const char: string = sql[index] as string;
-    if (char === ")") depth -= 1;
-    if (!/\s/.test(char)) push(index + 1);
-    if (char === "(") depth += 1;
-    index += 1;
-  }
-  return tokens;
-}
-
-/** Take the quotes off a name. */
-function unquote(text: string): string {
-  const quote: string = text[0] ?? "";
-  if (quote === "[") return text.slice(1, -1);
-  if (quote !== '"' && quote !== "`" && quote !== "'") return text;
-  return text.slice(1, -1).replaceAll(quote + quote, quote);
-}
-
-/** A name as SQLite compares it. */
-const folded = (text: string): string => unquote(text).toLowerCase();
-
-/** The part of a statement some tokens come from, on one line. */
-function source(sql: string, tokens: readonly Token[]): string {
-  const [first, last] = [tokens[0], tokens.at(-1)];
-  return first && last ? sql.slice(first.start, last.end).replace(/\s+/g, " ") : "";
-}
-
 /** Text that is equal for two spellings of one expression. */
 function expressionKey(tokens: readonly Token[]): string {
   return tokens
@@ -104,27 +50,6 @@ function expressionKey(tokens: readonly Token[]): string {
     )
     .join(" ")
     .replace(/^(?:\( )+|(?: \))+$/g, "");
-}
-
-/** The tokens of the parenthesis that opens at a position, both signs included. */
-function group(tokens: readonly Token[], open: number): Token[] {
-  const depth: number = tokens[open]?.depth ?? 0;
-  const close: number = tokens.findIndex(
-    (token, at) => at > open && token.depth === depth && token.text === ")",
-  );
-  return tokens.slice(open, close < 0 ? undefined : close + 1);
-}
-
-/** The names inside a parenthesis, separated by commas. */
-function namesIn(parenthesis: readonly Token[]): string[] {
-  const depth: number = (parenthesis[0]?.depth ?? 0) + 1;
-  return parenthesis
-    .filter(
-      (token, at) =>
-        token.depth === depth &&
-        (parenthesis[at - 1]?.text === "(" || parenthesis[at - 1]?.text === ","),
-    )
-    .map((token) => unquote(token.text));
 }
 
 /** A trait of a key over some columns. */
@@ -291,16 +216,14 @@ export interface LiveDefinition {
  * Something the old version declares and the new one does not was dropped on purpose.
  *
  * @param live The table that is there.
- * @param from The table as the history knows it.
- * @param to The table as it should be.
+ * @param versions The table as the history knows it, and as it should be.
  * @returns A name for each thing.
  */
 export function undeclaredTraits(
   live: LiveDefinition,
-  from: TableIR,
-  to: TableIR,
+  versions: readonly TableIR[],
 ): string[] {
-  const declared: Trait[] = [from, to].flatMap((table) => [
+  const declared: Trait[] = versions.flatMap((table) => [
     ...traitsOfTable(createSqliteTable(table)),
     uniqueTrait(table.primaryKey),
     ...table.indexes.flatMap((index) => [

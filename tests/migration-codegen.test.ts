@@ -188,7 +188,7 @@ describe("upgrade --sql", () => {
     const byHand = NodeSqliteDriver.open(file);
     const { lines } = await run(byHand, "upgrade", "--sql");
     const shell = new DatabaseSync(file);
-    shell.exec(lines.join("\n"));
+    shell.exec(lines.filter((line) => !line.startsWith(".")).join("\n"));
     shell.close();
     expect((await run(byHand, "current")).lines).toEqual(["a", "b"]);
     expect((await run(byHand, "upgrade")).lines).toEqual(["nothing to upgrade"]);
@@ -211,7 +211,8 @@ describe("upgrade --sql", () => {
     const driver = NodeSqliteDriver.open(":memory:");
     const { lines } = await run(driver, "upgrade", "--sql");
     driver.close();
-    expect(lines.filter((line) => /^(BEGIN|COMMIT|--)/.test(line))).toEqual([
+    const own = lines.slice(lines.indexOf("-- a (it's first)"));
+    expect(own.filter((line) => /^(BEGIN|COMMIT|--)/.test(line))).toEqual([
       "-- a (it's first)",
       "BEGIN IMMEDIATE;",
       "COMMIT;",
