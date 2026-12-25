@@ -187,6 +187,12 @@ export default defineMigrationConfig({
         status: 1,
         stderr: expect.stringContaining("migrations does not exist"),
       });
+      writeFileSync(join(project, "package.json"), '{ "type": "commonjs" }');
+      expect(run(project, "current")).toMatchObject({
+        status: 1,
+        stderr: expect.stringContaining("npm pkg set type=module"),
+      });
+      writeFileSync(join(project, "package.json"), '{ "type": "module" }');
       const created = run(
         project,
         ...["revision", "-m", "add users", "--autogenerate", "--out", "migrations"],

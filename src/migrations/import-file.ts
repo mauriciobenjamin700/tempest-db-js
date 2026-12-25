@@ -29,6 +29,10 @@ const NOT_BY_NODE: ReadonlySet<string> = new Set([
   "ERR_INVALID_TYPESCRIPT_SYNTAX",
 ]);
 
+/** What Node says of an ES module it took for CommonJS, because of `package.json`. */
+const TAKEN_FOR_COMMONJS =
+  /^(?:Cannot use import statement outside a module|Unexpected token 'export')$/;
+
 /** Load `tsx` from the project of a file, or answer `null` when it is not there. */
 async function findTsx(url: string): Promise<TsxApi | null> {
   try {
@@ -51,6 +55,9 @@ function hintFor(error: NodeJS.ErrnoException): string | null {
     if (!missing || !source || !existsSync(source)) return null;
     return `${basename(missing)} does not exist and ${basename(source)} does; import it by the name it has, or ${install}`;
   }
+  if (TAKEN_FOR_COMMONJS.test(error.message)) {
+    return 'the package.json next to it does not say `"type": "module"`, so Node takes it for CommonJS; run `npm pkg set type=module`';
+  }
   return error.code?.includes("TYPESCRIPT") ||
     /Unknown file extension "\.[cm]?ts"/.test(error.message)
     ? `Node ${process.versions.node} does not run this TypeScript; ${install}${error.code === "ERR_UNKNOWN_FILE_EXTENSION" ? ", or use Node 22.18 or later" : ""}`
@@ -72,7 +79,9 @@ export async function importFile(path: string): Promise<ModuleExports> {
     )) as ModuleExports;
   } catch (cause) {
     const error = cause as NodeJS.ErrnoException;
-    if (!NOT_BY_NODE.has(error.code ?? "")) throw error;
+    if (!NOT_BY_NODE.has(error.code ?? "") && !TAKEN_FOR_COMMONJS.test(error.message)) {
+      throw error;
+    }
     const tsx: TsxApi | null = await findTsx(url);
     if (tsx) return tsx.tsImport(url, url);
     const hint: string | null = hintFor(error);
