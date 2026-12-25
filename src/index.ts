@@ -630,6 +630,38 @@ export function codecsOf(model: ModelClass): Record<string, ColumnCodec> | null 
   return result;
 }
 
+/** The types a comparison depends on: how the value beside the column is written. */
+const COMPARED_KINDS: ReadonlySet<ColumnTypeKind> = new Set([
+  "date",
+  "datetime",
+  "timestamp",
+  "json",
+  "numeric",
+]);
+
+/** The type of some columns, by property name. */
+export type ColumnKinds = Readonly<Record<string, ColumnTypeKind>>;
+
+/** The compared types of a model, or `null` if none. */
+const kindCache = new WeakMap<ModelClass, ColumnKinds | null>();
+
+/**
+ * The type of each column whose comparisons depend on it, by property name.
+ *
+ * @param model The model class.
+ * @returns The types, or `null` when no column of the model needs it.
+ */
+export function kindsOf(model: ModelClass): ColumnKinds | null {
+  const cached = kindCache.get(model);
+  if (cached !== undefined) return cached;
+  const kinds = Object.entries(columnsOf(model))
+    .map(([prop, col]): [string, ColumnTypeKind] => [prop, col.type.kind])
+    .filter(([, kind]) => COMPARED_KINDS.has(kind));
+  const result = kinds.length > 0 ? Object.fromEntries(kinds) : null;
+  kindCache.set(model, result);
+  return result;
+}
+
 /** Build a `Column` of static type `T` from a kind + optional meta. */
 function makeColumn<T>(
   kind: ColumnTypeKind,
@@ -1082,11 +1114,22 @@ export function dbColumn(names: NameMap | null | undefined, prop: string): strin
  * @throws Error When the model declares no primary key.
  */
 export function primaryKeysOf(model: ModelClass): string[] {
+  return [...keysOf(model)];
+}
+
+/** Memoized primary keys, by property name. */
+const keysCache = new WeakMap<ModelClass, readonly string[]>();
+
+/** The primary key of a model; every write asks for it. */
+function keysOf(model: ModelClass): readonly string[] {
+  const cached = keysCache.get(model);
+  if (cached) return cached;
   const keys: string[] = [];
   for (const [name, col] of Object.entries(columnsOf(model))) {
     if (col.flags.primaryKey) keys.push(name);
   }
   if (keys.length === 0) throw new Error(`${model.tablename} has no primary key`);
+  keysCache.set(model, keys);
   return keys;
 }
 
@@ -1107,7 +1150,7 @@ export function primaryKeyFilter(
   model: ModelClass,
   id: unknown,
 ): Record<string, unknown> {
-  const keys = primaryKeysOf(model);
+  const keys = keysOf(model);
   const asObject =
     typeof id === "object" && id !== null && !Array.isArray(id) && !(id instanceof Date)
       ? (id as Record<string, unknown>)
@@ -1222,6 +1265,7 @@ export {
   cast,
   type CastType,
   col,
+  type CondFields,
   type CondNode,
   type Condition,
   Expression,
@@ -1254,27 +1298,33 @@ export {
 export {
   Agg,
   type AggregateTerm,
+  type ArrayOperators,
   avg,
+  type BaseOperators,
   count,
   type LockClause,
   type LockOptions,
   max,
   min,
   exists,
+  type ExpressionValue,
   firstOf,
   type FirstOfOptions,
   isSubquery,
   notExists,
   scalar,
   type SubqueryLike,
+  type Operand,
   type Operator,
   type OperatorsFor,
   OPERATORS,
+  type OrderedOperators,
   type OrderTerm,
   type SelectNode,
   SelectBuilder,
   select,
   type SortDirection,
+  type StringOperators,
   type Subquery,
   sum,
   type WhereInput,
@@ -1329,6 +1379,12 @@ export {
   SqliteDialect,
 } from "./dialect.js";
 
+export type {
+  ColumnScope,
+  SourceColumns,
+  SourceMap,
+} from "./column-scope.js";
+
 export {
   type ColRef,
   join,
@@ -1378,6 +1434,7 @@ export {
 } from "./signals.js";
 
 export {
+  type Branch as SetBranch,
   except,
   intersect,
   SetBuilder,
@@ -1463,6 +1520,7 @@ export {
   type PaginationFilter,
   type PaginationResult,
   RecordNotFound,
+  type UpdatedRows,
 } from "./repository.js";
 
 export {

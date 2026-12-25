@@ -128,14 +128,12 @@ await holidays.list({ day: { lt: noon } }); // finds it: midnight comes before n
 `eq`, `ne`, `in` and `notIn` ask for the day. `lt`, `lte`, `gt`, `gte` and `between` take
 the time of the operand into account, so `{ lt: new Date() }` includes today.
 
-!!! warning "Older SQLite rows with a time"
+!!! info "Older SQLite rows with a time"
 
-    SQLite used to store the time as well. A row written with one no longer matches an
-    equality. To normalize a table:
-
-    ```sql
-    UPDATE holidays SET day = substr(day, 1, 10) || 'T00:00:00.000Z';
-    ```
+    Up to 0.11.3, SQLite stored the time as well. Those rows are read as their day and
+    found by it, in every comparison. What needs them normalized is a unique key, an
+    upsert, `orderBy` and grouping:
+    [Dates written by 0.11](../recipes/timestamps.en.md#dates-written-by-011-on-sqlite).
 
 ### A column the database numbers (`identity`)
 

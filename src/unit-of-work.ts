@@ -14,13 +14,12 @@
  */
 
 import type { AsyncSession } from "./engine.js";
-import { fingerprint, keyText } from "./fingerprint.js";
+import { type Mark, keyText, markedColumns } from "./fingerprint.js";
 import {
   type InferInsert,
   type InferModel,
   type ModelClass,
   type WhereInput,
-  columnsOf,
   primaryKeyFilter,
 } from "./index.js";
 import { BaseRepository, type UpdatedRows } from "./repository.js";
@@ -46,6 +45,12 @@ export interface FlushResult {
   readonly deleted: number;
 }
 
+/**
+ * What a row held at some moment: one mark per column of the model, in the order of
+ * `markedColumns`. `undefined` stands for a column the row did not carry.
+ */
+type Marks = readonly (Mark | undefined)[];
+
 /** One row being tracked, with the snapshot the diff is taken against. */
 interface Entry {
   readonly model: ModelClass;
@@ -59,8 +64,8 @@ interface Entry {
    * statement that writes the change has to find the old one.
    */
   key: Record<string, unknown>;
-  /** What each column stores, as text; `null` for a row not in the database yet. */
-  snapshot: Record<string, string> | null;
+  /** What the database holds; `null` for a row not in there yet. */
+  snapshot: Marks | null;
   /** Whether the next flush deletes it. */
   removed: boolean;
   /** The removed row whose key this new one takes over; it is deleted first. */
@@ -72,8 +77,8 @@ interface Planned {
   readonly entry: Entry;
   /** The columns as they were when the flush started. */
   readonly values: Record<string, unknown>;
-  /** The same columns, as text. */
-  readonly prints: Record<string, string>;
+  /** The same columns, marked. */
+  readonly marks: Marks;
 }
 
 /** An update and the columns it writes. */
@@ -158,10 +163,13 @@ export class UnitOfWork {
    * @returns The tracked object — the same one, if this row is already known.
    */
   track<C extends ModelClass>(model: C, row: InferModel<C>): Tracked<InferModel<C>> {
-    const known = this.find(model, row) ?? this.entries.get(this.identity(model, row));
+    const held = this.find(model, row);
+    if (held) return held.row as Tracked<InferModel<C>>;
+    const id = this.identity(model, row);
+    const known = this.entries.get(id);
     if (known) return known.row as Tracked<InferModel<C>>;
     const tracked = { ...(row as Record<string, unknown>) };
-    this.watch(model, tracked, printsOf(model, tracked));
+    this.watch(model, tracked, marksOf(model, tracked), id);
     return tracked as Tracked<InferModel<C>>;
   }
 
@@ -176,12 +184,19 @@ export class UnitOfWork {
    *   identity map is keyed by it and a database-generated id is not known yet.
    * @returns The tracked row. After the flush it holds every column as stored, the
    *   database's defaults included.
-   * @throws Error When the key is incomplete.
+   * @throws Error When the key is incomplete, or when a row added before under the same
+   *   key still waits to be written: one of the two would be lost.
    */
   add<C extends ModelClass>(model: C, data: InferInsert<C>): Tracked<InferModel<C>> {
     const row = { ...(data as Record<string, unknown>) };
-    const known = this.entries.get(this.identity(model, row));
-    const entry = this.watch(model, row, null);
+    const id = this.identity(model, row);
+    const known = this.entries.get(id);
+    if (known && known.snapshot === null && !known.removed) {
+      throw new Error(
+        `A row of "${model.tablename}" was already added under this key and is not written yet: change that one, or remove it first.`,
+      );
+    }
+    const entry = this.watch(model, row, null, id);
     entry.replaces = known?.removed ? known : (known?.replaces ?? null);
     return row as Tracked<InferModel<C>>;
   }
@@ -197,10 +212,12 @@ export class UnitOfWork {
    * @param row The row to delete.
    */
   remove<C extends ModelClass>(model: C, row: InferModel<C>): void {
-    const known = this.find(model, row) ?? this.entries.get(this.identity(model, row));
+    const held = this.find(model, row);
+    const id = held?.id ?? this.identity(model, row);
+    const known = held ?? this.entries.get(id);
     if (!known) {
       const doomed = { ...(row as Record<string, unknown>) };
-      this.watch(model, doomed, printsOf(model, doomed)).removed = true;
+      this.watch(model, doomed, marksOf(model, doomed), id).removed = true;
       return;
     }
     if (known.snapshot !== null || this.inserting?.has(known)) {
@@ -251,21 +268,29 @@ export class UnitOfWork {
     try {
       const stored = new Map<Planned, Record<string, unknown>>();
       const result = await this.session.transaction(async (tx) => {
+        const repositories = new Map<ModelClass, FlushRepository>();
+        const repositoryOf = (model: ModelClass): FlushRepository => {
+          const known = repositories.get(model);
+          if (known) return known;
+          const repository = new FlushRepository(model, tx);
+          repositories.set(model, repository);
+          return repository;
+        };
+        const erase = ({ model, key }: Entry): Promise<number> =>
+          repositoryOf(model).delete(key as WhereInput<InferModel<ModelClass>>);
         let updated = 0;
         let deleted = 0;
-        const erase = async ({ model, key }: Entry): Promise<number> =>
-          new BaseRepository(model, tx).delete(key as WhereInput<InferModel<ModelClass>>);
         for (const planned of inserts) {
           const { model, replaces } = planned.entry;
           if (replaces) deleted += await erase(replaces);
-          const row = await new BaseRepository(model, tx).create({
+          const row = await repositoryOf(model).create({
             ...planned.values,
           } as InferInsert<ModelClass>);
           stored.set(planned, row as Record<string, unknown>);
         }
         for (const planned of updates) {
           const { model, key } = planned.entry;
-          const written = await new FlushRepository(model, tx).store(key, planned.patch);
+          const written = await repositoryOf(model).store(key, planned.patch);
           updated += written.affected;
           const [row] = written.rows;
           if (row) stored.set(planned, row as Record<string, unknown>);
@@ -306,18 +331,19 @@ export class UnitOfWork {
    * @param row The row as stored.
    */
   private settle(planned: Planned, row: Record<string, unknown>): void {
-    const { entry, values, prints } = planned;
-    const columns = columnsOf(entry.model);
-    const stored = printsOf(entry.model, row);
-    for (const [name, print] of Object.entries(stored)) {
-      const column = columns[name];
-      if (!column) continue;
-      const held = entry.row[name];
-      const now = name in entry.row ? fingerprint(column, held) : undefined;
-      const chosen: boolean = now !== prints[name] || !Object.is(held, values[name]);
-      if (!chosen && now !== print) entry.row[name] = row[name];
-    }
-    entry.snapshot = { ...entry.snapshot, ...stored };
+    const { entry, values, marks } = planned;
+    const held = entry.row;
+    entry.snapshot = markedColumns(entry.model).map(({ name, mark }, index) => {
+      if (!(name in row)) return entry.snapshot?.[index];
+      const stored: Mark = mark(row[name]);
+      const value: unknown = held[name];
+      if (!Object.is(value, values[name])) return stored;
+      const before: Mark | undefined = marks[index];
+      const now: Mark | undefined =
+        typeof value === "object" && value !== null ? mark(value) : before;
+      if (Object.is(now, before) && !Object.is(now, stored)) held[name] = row[name];
+      return stored;
+    });
     entry.key = primaryKeyFilter(entry.model, row);
     entry.replaces = null;
     const id = this.identity(entry.model, entry.key);
@@ -333,23 +359,25 @@ export class UnitOfWork {
    * @param model The model class.
    * @param row The object handed to the caller.
    * @param snapshot What the database holds, or `null` for a new row.
+   * @param id Where the identity map holds it.
    * @returns The entry.
    */
   private watch(
     model: ModelClass,
     row: Record<string, unknown>,
-    snapshot: Record<string, string> | null,
+    snapshot: Marks | null,
+    id: string,
   ): Entry {
     const entry: Entry = {
       model,
       row,
-      id: this.identity(model, row),
+      id,
       key: primaryKeyFilter(model, row),
       snapshot,
       removed: false,
       replaces: null,
     };
-    this.entries.set(entry.id, entry);
+    this.entries.set(id, entry);
     this.byRow.set(row, entry);
     return entry;
   }
@@ -400,24 +428,19 @@ export class UnitOfWork {
 }
 
 /**
- * What each column a row carries stores, as text.
+ * Mark every column a row carries.
  *
  * Only real columns are read, so a property somebody hung on the object does not
  * turn into a write.
  *
  * @param model The model class.
  * @param row The row.
- * @returns The text per column.
+ * @returns The marks.
  */
-function printsOf(
-  model: ModelClass,
-  row: Record<string, unknown>,
-): Record<string, string> {
-  const prints: Record<string, string> = {};
-  for (const [name, column] of Object.entries(columnsOf(model))) {
-    if (name in row) prints[name] = fingerprint(column, row[name]);
-  }
-  return prints;
+function marksOf(model: ModelClass, row: Record<string, unknown>): Marks {
+  return markedColumns(model).map(({ name, mark }) =>
+    name in row ? mark(row[name]) : undefined,
+  );
 }
 
 /**
@@ -430,7 +453,7 @@ function plan(entry: Entry): Planned {
   return {
     entry,
     values: { ...entry.row },
-    prints: printsOf(entry.model, entry.row),
+    marks: marksOf(entry.model, entry.row),
   };
 }
 
@@ -446,10 +469,10 @@ function plan(entry: Entry): Planned {
 function planUpdate(entry: Entry): PlannedUpdate {
   const planned = plan(entry);
   const patch: Record<string, unknown> = {};
-  for (const [name, print] of Object.entries(planned.prints)) {
-    if (print !== (entry.snapshot?.[name] ?? "null")) {
-      patch[name] = entry.row[name] ?? null;
-    }
-  }
+  markedColumns(entry.model).forEach(({ name }, index) => {
+    const mark = planned.marks[index];
+    if (mark === undefined || Object.is(mark, entry.snapshot?.[index] ?? null)) return;
+    patch[name] = entry.row[name] ?? null;
+  });
   return { ...planned, patch };
 }

@@ -37,39 +37,23 @@ export function columnsWritten(rows: readonly object[]): string[] {
   return [...new Set(rows.flatMap((row) => Object.keys(row)))];
 }
 
-/** Rows of a batch that carry the same columns. */
-export interface RowGroup<T> {
-  /** The property names, in the order of the group's first row. */
-  readonly columns: readonly string[];
-  readonly members: T[];
-}
-
-/**
- * Split a batch into groups of rows that carry the same columns.
- *
- * @param rows The rows being written.
- * @returns The groups, in the order their first row appears.
- */
-export function groupByColumns<T extends object>(rows: readonly T[]): RowGroup<T>[] {
-  const groups = new Map<string, RowGroup<T>>();
-  for (const row of rows) {
-    const columns = Object.keys(row);
-    const id = JSON.stringify([...columns].sort());
-    const group = groups.get(id);
-    if (group) group.members.push(row);
-    else groups.set(id, { columns, members: [row] });
-  }
-  return [...groups.values()];
-}
-
 /**
  * A row without the properties set to `undefined`, which a write reads as absent.
  *
  * @param row The row or patch.
- * @returns A copy holding only the values given.
+ * @returns The row itself when it has none, a copy without them otherwise.
  */
 export function definedOnly<T extends object>(row: T): T {
+  const values = row as Record<string, unknown>;
+  for (const name of Object.keys(row)) {
+    if (values[name] === undefined) return withoutUndefined(values) as T;
+  }
+  return row;
+}
+
+/** Copy a row, leaving out what is `undefined`. */
+function withoutUndefined(row: Record<string, unknown>): Record<string, unknown> {
   return Object.fromEntries(
     Object.entries(row).filter(([, value]) => value !== undefined),
-  ) as T;
+  );
 }

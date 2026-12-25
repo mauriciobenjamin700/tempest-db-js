@@ -114,6 +114,19 @@ describe("UnitOfWork", () => {
     expect(await users.getByIdOrNull(9)).toBeNull();
   });
 
+  it("refuses a second new row under the same key, and takes it once the first is gone", async () => {
+    const uow = engine.session().unitOfWork();
+    const first = uow.add(Post, { id: 10, userId: 1, title: "first" });
+    expect(() => uow.add(Post, { id: 10, userId: 2, title: "second" })).toThrow(
+      /posts.*already added/,
+    );
+    uow.remove(Post, first);
+    uow.add(Post, { id: 10, userId: 2, title: "second" });
+    expect((await uow.flush()).inserted).toBe(1);
+    const posts = new BaseRepository(Post, engine.session());
+    expect(await posts.list()).toEqual([{ id: 10, userId: 2, title: "second" }]);
+  });
+
   it("leaves nothing half-applied when a statement fails", async () => {
     const uow = engine.session().unitOfWork();
     const ana = (await uow.get(User, 1)) as Tracked<{ visits: number }>;

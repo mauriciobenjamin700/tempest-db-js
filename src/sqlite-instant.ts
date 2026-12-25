@@ -11,7 +11,7 @@
  * one bound on the bare column on each side, so an index on it can still be used.
  */
 
-import { CalendarDate } from "./calendar-date.js";
+import { type Ordering, startOfDay } from "./calendar-date.js";
 import { type SqlExpression, isSqlExpression, sql } from "./index.js";
 
 /** The length of a UTC day. */
@@ -72,9 +72,7 @@ export function instantTexts(operand: unknown): InstantTexts | null {
     return operand.expression === "current_date" ? today(operand) : null;
   }
   if (!(operand instanceof Date) || Number.isNaN(operand.getTime())) return null;
-  return dateTexts(
-    operand instanceof CalendarDate ? new CalendarDate(operand.toDay()) : operand,
-  );
+  return dateTexts(operand);
 }
 
 /**
@@ -117,14 +115,14 @@ export function sameInstant(operand: unknown): readonly unknown[] {
  * At midnight there is nothing within the day to keep apart, and the bare day is the
  * bound.
  *
- * @param operator `gt`, `gte`, `lt` or `lte`.
+ * @param operator The operator.
  * @param operand The operand, in stored representation.
  * @param column Renders the column.
  * @param put Renders a value.
  * @returns The predicate, or `null` when the operand is not an instant.
  */
 export function orderInstant(
-  operator: "gt" | "gte" | "lt" | "lte",
+  operator: Ordering,
   operand: unknown,
   column: () => string,
   put: (value: unknown) => string,
@@ -133,12 +131,6 @@ export function orderInstant(
   if (!at) return null;
   const is = (symbol: string, value: unknown): string =>
     `${column()} ${symbol} ${put(value)}`;
-  if (operand instanceof CalendarDate) {
-    const upTo = operator === "gt" || operator === "lte";
-    const day = new Date(operand.getTime() + (upTo ? MS_PER_DAY : 0));
-    const bound = new CalendarDate(day).toDay();
-    return is(operator === "gt" || operator === "gte" ? ">=" : "<", bound);
-  }
   switch (operator) {
     case "gt":
       return `${is(">", at.clock)} AND (${is(">", at.exact)} OR ${is("<", at.dayStart)})`;
@@ -164,4 +156,17 @@ export function orderInstant(
  */
 export function readInstant(text: string): Date {
   return new Date(CLOCK_TEXT.test(text) ? `${text.replace(" ", "T")}Z` : text);
+}
+
+/**
+ * Read a day from the text of a `date` column.
+ *
+ * Versions up to 0.11 stored the time of the value as well. It is dropped here, so
+ * that the value read is the one the row is found by.
+ *
+ * @param text The text SQLite holds.
+ * @returns Midnight of the day.
+ */
+export function readDay(text: string): Date {
+  return new Date(startOfDay(readInstant(text)));
 }

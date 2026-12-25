@@ -47,6 +47,13 @@ await orders.list({ total: new Money(900n) });   // compara em centavos, no banc
     resultado de uma função, e `having({ sum: { gt: 900 } })` um número que o banco
     calculou.
 
+!!! note "Um padrão é um texto, não um valor de domínio"
+
+    `like`, `ilike` e `iContains` procuram um texto **no que a coluna guarda**, então o
+    padrão não passa pelo `toDb`. O mesmo vale para uma coluna JSON:
+    `{ data: { like: "%abc%" } }` procura no texto do documento. O PostgreSQL não tem
+    `LIKE` sobre `jsonb`: lá, escreva `cast("data", "text").like("%abc%")`.
+
 !!! info "O schema não sabe do tipo custom — e é por isso que não gera drift"
 
     O DDL emite o tipo `base` (`BIGINT`), então introspecção e `tempest-db check` veem uma

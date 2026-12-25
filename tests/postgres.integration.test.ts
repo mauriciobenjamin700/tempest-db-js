@@ -138,7 +138,7 @@ describe.skipIf(!url)("PostgreSQL — real execution", () => {
 
     const drift = await checkDriftPostgres(driver, [Account]);
     // Other stray tables in the database may produce entries; assert OUR table is clean.
-    expect(drift.filter((d) => d.includes("accounts"))).toEqual([]);
+    expect(drift.filter((d) => /\baccounts\b/.test(d))).toEqual([]);
   });
 
   it("deletes rows behind the guard", async () => {

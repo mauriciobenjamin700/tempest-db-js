@@ -369,6 +369,7 @@ const compiled = sqlite.compile(
 | `SqliteDialect` / `PostgresDialect` | Concrete implementations. |
 | `CompiledQuery` | `{ sql: string; params: readonly unknown[] }`. |
 | `QueryNode` | The union of compilable ASTs. |
+| `Params`, `ColumnScope`, `SourceMap`, `SourceColumns` | What the protected methods of a dialect take, to name when you extend one. |
 
 Differences per dialect: placeholder (`?` vs `$1`), `ilike` (native `ILIKE` in
 Postgres; `LIKE` in SQLite, case-insensitive in ASCII), `like` (case-sensitive in
@@ -408,7 +409,7 @@ Database identified by URL; execution **async by default**, sync optional for SQ
 | `outboxModel(table)` / `OutboxRepository` | The outbox schema and the relay: `publish`, `pending`, `claim` (a lease, `leaseMs`), `markSent`, `markFailed`. |
 | `TenantScopedRepository(Model, session, { column, id })` | Injects the tenant into every read and stamps every write; another tenant throws. |
 | `repo.existsExcluding(filters, key)` | Uniqueness on an update, ignoring the row itself. |
-| `repo.bulkUpsert(rows, opts)` | Batch `ON CONFLICT`; each row overwrites only the columns it carries. |
+| `repo.bulkUpsert(rows, opts)` | Batch `ON CONFLICT`; each row overwrites only the columns it carries, and the last one wins when a key repeats. |
 | `repo.bulkInsertIgnore(rows, opts)` | Batch `ON CONFLICT DO NOTHING`, split at the parameter limit; returns how many went in. |
 | `repo.softDelete(key)` / `repo.restore(key)` | Require `deletedAt` (mixin); throw without it. |
 | `repo.deleteBatch(keys)` | `DELETE ... IN (...)`, split over the parameter limit; a composite PK throws. |

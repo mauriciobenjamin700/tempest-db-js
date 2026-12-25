@@ -89,9 +89,11 @@ own, one with a key such as `in` or `contains` reads as operators.
 ??? info "Texts an older version stored on SQLite"
 
     Up to 0.11.3, a string went into a SQLite JSON column without quotes. A text that is not
-    JSON is still read as that string, but a stored `123` or `true` cannot be told from a
-    number or a boolean, and `where({ value: { eq: "hello" } })` looks for the quoted form.
-    To convert the ones that are not JSON:
+    JSON is still read as that string, and `eq`, `ne`, `in` and `notIn` find it in either
+    form. The same goes for a number stored as `42.0`. What cannot be told apart: a stored
+    `123` or `true` that was a string reads as a number or a boolean, and `1.0` reads as the
+    number even when it was `true` (`eq: true` finds it, and so does `eq: 1`). To convert
+    the strings that are not JSON:
 
     ```sql
     UPDATE settings SET value = json_quote(value) WHERE NOT json_valid(value);
