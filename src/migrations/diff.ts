@@ -383,6 +383,17 @@ function sqliteAlterations(current: TableIR, target: TableIR): Operation[] | nul
   const removed: ColumnIR[] = Object.values(current.columns).filter(
     (col) => !target.columns[col.name],
   );
+  const removals: Operation[] = removed.map((column) => ({
+    kind: "drop_column",
+    table,
+    column,
+  }));
+  const additions: Operation[] = added.map((column) => ({
+    kind: "add_column",
+    table,
+    column,
+  }));
+  const nothingStays: boolean = removed.length === Object.keys(current.columns).length;
   const changedIndexes = (from: TableIR, other: TableIR): IndexIR[] =>
     from.indexes.filter(
       (ix) => !other.indexes.some((candidate) => canonical(candidate) === canonical(ix)),
@@ -391,8 +402,7 @@ function sqliteAlterations(current: TableIR, target: TableIR): Operation[] | nul
     ...changedIndexes(current, target).map(
       (index): Operation => ({ kind: "drop_index", table, index }),
     ),
-    ...removed.map((column): Operation => ({ kind: "drop_column", table, column })),
-    ...added.map((column): Operation => ({ kind: "add_column", table, column })),
+    ...(nothingStays ? [...additions, ...removals] : [...removals, ...additions]),
     ...changedIndexes(target, current).map(
       (index): Operation => ({ kind: "create_index", table, index }),
     ),

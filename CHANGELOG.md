@@ -5,6 +5,21 @@ Todas as mudanças notáveis deste projeto são documentadas aqui.
 O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o
 projeto adota [Versionamento Semântico](https://semver.org/lang/pt-BR/).
 
+## [0.12.1] — 2026-12-25
+
+Atualize se você usa migrações no SQLite.
+
+### Corrigido
+
+- **SQLite, uma migração apagava todas as linhas** de uma tabela quando nenhuma coluna
+  permanecia, como ao trocar a chave `id` por `uid`, e era registrada como aplicada. Desde a
+  0.12.0, o `--autogenerate` gerava essa migração. As linhas são mantidas, também no script de
+  `upgrade --sql`. Se uma coluna obrigatória não tem valor para elas, a migração para, diz o que
+  fazer e nada muda.
+- **SQLite, uma chave inteira com outro nome** recebe os números da antiga. Antes as linhas eram
+  numeradas de novo.
+- **SQLite, trocar a única coluna de uma tabela** gerava uma migração que falhava.
+
 ## [0.12.0] — 2026-12-25
 
 Revisão completa da biblioteca: cada área foi lida por quem não a escreveu, e o que deu para

@@ -7,7 +7,7 @@
  */
 
 import { quoteId } from "./ddl-common.js";
-import { type RebuildSource, rowidToCopy } from "./ddl-sqlite.js";
+import { type RebuildSource, rowidName, rowidToCopy } from "./ddl-sqlite.js";
 import { type Steps, query } from "./effects.js";
 import type { TableIR } from "./ir.js";
 import { hasRowid, undeclaredTraits } from "./sqlite-definition.js";
@@ -134,13 +134,13 @@ function* assertNothingLost(
  * Read what a rebuild has to copy from the live table.
  *
  * @param request The rebuild.
- * @returns The columns, and the name of the rowid when it has to be copied too.
+ * @returns The columns, and the names of the rowid.
  * @throws Error When the table has something the migrations do not know. Rebuilding it
  *   would delete a column and its data, or a rule nobody decided to drop.
  */
 export function* readRebuildSource(
   request: RebuildRequest,
-): Steps<Pick<RebuildSource, "columns" | "rowid">> {
+): Steps<Pick<RebuildSource, "columns" | "rowid" | "oldRowid">> {
   const { from, to, read = from } = request;
   const live: string[] = (yield* liveColumns(read.name)).map((column) => column.name);
   const known: string[] = [read, from, to].flatMap((table) => Object.keys(table.columns));
@@ -161,9 +161,11 @@ export function* readRebuildSource(
           ...Object.keys(from.columns).filter((name) => !findName(absent, name)),
           ...live.filter((name) => !findName(were, name)),
         ];
+  const numbered: boolean = hasRowid(sql);
   return {
     columns: Object.keys(to.columns).filter((name) => findName(there, name)),
-    rowid: hasRowid(sql) ? rowidToCopy(to, there) : null,
+    rowid: numbered ? rowidToCopy(to, there) : null,
+    oldRowid: numbered ? rowidName(there) : null,
   };
 }
 

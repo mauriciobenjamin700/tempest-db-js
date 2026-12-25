@@ -32,6 +32,24 @@ import {
 /** Quote a name for a `PRAGMA`, which takes no parameters. */
 const id = (name: string): string => quoteId(name, "sqlite");
 
+/** The column SQLite names when a copied row has no value for it. */
+const WITHOUT_VALUE = /NOT NULL constraint failed: __new_.*\.([^.]+)$/;
+
+/**
+ * Say what to do about a copy that failed for want of a value.
+ *
+ * @param error What the database said.
+ * @param table The table that is rebuilt.
+ */
+function explainCopyError(error: unknown, table: string): unknown {
+  const [, missing] = WITHOUT_VALUE.exec((error as Error).message) ?? [];
+  if (!missing) return error;
+  return new Error(
+    `table ${table} has rows with no value for ${missing}, which is required now (${(error as Error).message}). If ${missing} is the new name of a column, generate the migration again with --rename-column. Otherwise give it a default, fill it in a migration before this one, or delete the rows with op.execute() first.`,
+    { cause: error },
+  );
+}
+
 /**
  * Rebuild a table, or finish a rebuild that was cut short.
  *
@@ -84,6 +102,8 @@ export function* rebuildTable(
   );
   try {
     for (const statement of statements) yield* query(statement);
+  } catch (error) {
+    throw explainCopyError(error, from.name);
   } finally {
     const value: string = Number(legacy?.legacy_alter_table) === 1 ? "ON" : "OFF";
     yield* query(`PRAGMA legacy_alter_table=${value}`);

@@ -74,6 +74,8 @@ export interface RebuildSource {
    * over the table points at it.
    */
   readonly rowid?: string | null | undefined;
+  /** The name to read the rowid of the old table by; `null` when it has none. */
+  readonly oldRowid?: string | null | undefined;
   /** What to run once the rows are copied, before the old table goes. */
   readonly afterCopy?: readonly string[] | undefined;
 }
@@ -82,23 +84,34 @@ export interface RebuildSource {
 const ROWID_NAMES: readonly string[] = ["rowid", "_rowid_", "oid"];
 
 /**
+ * A name that reaches the rowid of a table, or `null` when its columns took them all.
+ *
+ * @param taken The columns of the table.
+ */
+export function rowidName(taken: readonly string[]): string | null {
+  const names: Set<string> = new Set(taken.map((name) => name.toLowerCase()));
+  return ROWID_NAMES.find((name) => !names.has(name)) ?? null;
+}
+
+/** The column that is the rowid of a table, when its key is one integer. */
+function rowidColumn(table: TableIR): ColumnIR | undefined {
+  const [key, ...others] = table.primaryKey;
+  const column: ColumnIR | undefined = table.columns[key ?? ""];
+  return column &&
+    others.length === 0 &&
+    renderColumnType(column.type, DIALECT).toUpperCase() === "INTEGER"
+    ? column
+    : undefined;
+}
+
+/**
  * The name to copy the rowid by, or `null` when the key already is the rowid.
  *
  * @param to The table as it should be.
  * @param taken The columns the live table has.
  */
 export function rowidToCopy(to: TableIR, taken: readonly string[]): string | null {
-  const [key] = to.primaryKey;
-  const column: ColumnIR | undefined = to.columns[key ?? ""];
-  const keyIsRowid: boolean =
-    to.primaryKey.length === 1 &&
-    column !== undefined &&
-    renderColumnType(column.type, DIALECT).toUpperCase() === "INTEGER";
-  if (keyIsRowid) return null;
-  const names: Set<string> = new Set(
-    [...taken, ...Object.keys(to.columns)].map((name) => name.toLowerCase()),
-  );
-  return ROWID_NAMES.find((name) => !names.has(name)) ?? null;
+  return rowidColumn(to) ? null : rowidName([...taken, ...Object.keys(to.columns)]);
 }
 
 /**
@@ -121,6 +134,37 @@ export function sameSqliteTable(from: TableIR, to: TableIR): boolean {
 }
 
 /**
+ * The columns a rebuild writes, and what it reads for each one.
+ *
+ * There is always at least one, so that every old row leaves a new one. A new integer
+ * key takes the number the row had. A table with nothing to copy is filled from the
+ * default of its first column; `NULL` makes SQLite number an integer key.
+ */
+function copiedColumns(
+  from: TableIR,
+  to: TableIR,
+  source: RebuildSource,
+): (readonly [target: string, value: string])[] {
+  const shared: readonly string[] =
+    source.columns ?? Object.keys(to.columns).filter((name) => name in from.columns);
+  const key: ColumnIR | undefined = rowidColumn(to);
+  const copied: (readonly [string, string])[] = [
+    ...(source.rowid ? [source.rowid] : []),
+    ...shared.map(id),
+  ].map((name) => [name, name]);
+  if (key && source.oldRowid && !shared.includes(key.name)) {
+    copied.unshift([id(key.name), source.oldRowid]);
+  }
+  if (copied.length > 0) return copied;
+  return Object.values(to.columns)
+    .slice(0, 1)
+    .map((col) => [
+      id(col.name),
+      col.default === null ? "NULL" : renderDefault(col.default, DIALECT, col.type),
+    ]);
+}
+
+/**
  * The statements that rebuild a table, to run with foreign keys off.
  *
  * @param from The table as it is.
@@ -134,20 +178,13 @@ export function rebuildSqliteTable(
   source: RebuildSource = {},
 ): string[] {
   const temporary: string = rebuildName(to.name);
-  const shared: readonly string[] =
-    source.columns ?? Object.keys(to.columns).filter((name) => name in from.columns);
-  const columns: string = [
-    ...(source.rowid ? [source.rowid] : []),
-    ...shared.map(id),
-  ].join(", ");
+  const copied = copiedColumns(from, to, source);
+  const targets: string = copied.map(([target]) => target).join(", ");
+  const values: string = copied.map(([, value]) => value).join(", ");
   return [
     createSqliteTable(to, temporary),
-    ...(shared.length > 0
-      ? [
-          `INSERT INTO ${id(temporary)} (${columns}) SELECT ${columns} FROM ${id(from.name)}`,
-          ...(source.afterCopy ?? []),
-        ]
-      : []),
+    `INSERT INTO ${id(temporary)} (${targets}) SELECT ${values} FROM ${id(from.name)}`,
+    ...(source.afterCopy ?? []),
     `DROP TABLE ${id(from.name)}`,
     ...finishRebuild(to, source.restore ?? []),
   ];
