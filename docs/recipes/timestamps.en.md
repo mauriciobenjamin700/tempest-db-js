@@ -107,7 +107,15 @@ console.log(fresh.updatedAt > fresh.createdAt); // true — updatedAt advanced o
 Up to 0.11.3, a `column.date()` on SQLite stored the time of the `Date` it was given:
 `2026-01-31T15:30:00.000Z`. The package now writes midnight, and reads an old row as its
 day. A comparison (`eq`, `ne`, `in`, `lt`, `between`, a `join`…) finds the rows of both
-kinds, so most applications have nothing to do.
+kinds. If you use the column only as a day, your filters need no change.
+
+!!! danger "If you filtered by the time, change the column before you upgrade"
+
+    An old row now counts as the **midnight** of its day, so `lt`, `lte`, `gt`, `gte` and
+    `between` may pick other rows. With a row written on January 31 at 15:00,
+    `delete({ day: { lt: new Date("2026-01-31T12:00:00Z") } })` left it alone on 0.11 and
+    deletes it now. If the time matters, declare the column as `column.datetime()` before you
+    upgrade, and do not run the `UPDATE` below: it drops the time.
 
 What SQLite does with the text on its own still sees two different values for one day:
 

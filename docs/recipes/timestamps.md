@@ -108,7 +108,15 @@ console.log(fresh.updatedAt > fresh.createdAt); // true — updatedAt avançou s
 Até a 0.11.3, uma `column.date()` no SQLite guardava a hora do `Date` recebido:
 `2026-01-31T15:30:00.000Z`. O pacote agora grava a meia-noite, e lê uma linha antiga como o
 dia dela. Uma comparação (`eq`, `ne`, `in`, `lt`, `between`, um `join`…) encontra as linhas
-dos dois tipos, então a maioria das aplicações não tem nada a fazer.
+dos dois tipos. Quem usa a coluna só como dia não tem nada a mudar nos filtros.
+
+!!! danger "Se você filtrava pela hora, mude a coluna antes de atualizar"
+
+    Uma linha antiga agora vale como a **meia-noite** do dia dela, e `lt`, `lte`, `gt`, `gte`
+    e `between` podem escolher outras linhas. Com uma linha gravada em 31/01 às 15h,
+    `delete({ day: { lt: new Date("2026-01-31T12:00:00Z") } })` não a apagava na 0.11 e a
+    apaga agora. Se a hora importa, declare a coluna como `column.datetime()` antes de
+    atualizar, e não rode o `UPDATE` abaixo: ele descarta a hora.
 
 O que o SQLite faz sozinho com o texto ainda vê dois valores diferentes para o mesmo dia:
 
