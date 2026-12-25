@@ -5,6 +5,95 @@ O tempest-db-js tem um sistema de migrações inspirado no **Alembic** (SQLAlche
 por uma **Schema IR + operações tipadas**, e o SQL só nasce no renderer do dialeto.
 Você nunca escreve nem versiona um `.sql` solto.
 
+## Comece pela linha de comando
+
+O dia a dia são três arquivos e três comandos. Num projeto com o `tempest-db-js` instalado,
+o modelo:
+
+```ts
+// models.ts
+import { Model, column, sql } from "tempest-db-js";
+
+export class User extends Model {
+  static tablename = "users";
+  id = column.integer().primaryKey();
+  email = column.text().notNull().unique();
+  createdAt = column.timestamp().notNull().default(sql.now());
+}
+```
+
+O config, na raiz do projeto. O `engine.driver` é a conexão, e `migrations` é a pasta:
+
+```ts
+// tempest-db.config.ts
+import { createEngine } from "tempest-db-js";
+import { defineMigrationConfig } from "tempest-db-js/migrations";
+import { User } from "./models.ts";
+
+const engine = createEngine(process.env.DATABASE_URL ?? "sqlite:///app.db");
+
+export default defineMigrationConfig({
+  driver: engine.driver,
+  dialect: engine.dialect,
+  migrations: "./migrations",
+  models: [User],
+});
+```
+
+E os comandos:
+
+```bash
+npm pkg set type=module   # o config é um módulo ES
+npx tempest-db revision -m "create users" --autogenerate --out migrations
+npx tempest-db upgrade
+npx tempest-db check
+```
+
+O `revision --out` cria a pasta, numera o arquivo e só o escreve quando o conteúdo está
+pronto: aqui, `migrations/0001_create_users.ts`. Leia, versione no git, e aplique. Mudou o
+modelo? Rode `revision` de novo.
+
+Para o PostgreSQL, instale o driver (`npm install postgres`) e aponte a `DATABASE_URL`. Nada
+mais muda.
+
+!!! info "Qual Node roda TypeScript"
+
+    O 22.18 e os seguintes rodam sozinhos. Num mais antigo, instale o `tsx`
+    (`npm install -D tsx`): o `tempest-db` o encontra e usa. Também o usa quando o Node não dá
+    conta, como num `enum` ou num `./models.js` que quer dizer `models.ts`.
+
+    Sem TypeScript, escreva `tempest-db.config.mjs` e `models.mjs`: a migração sai em
+    JavaScript.
+
+!!! warning "SQLite no Node 20"
+
+    O `node:sqlite` não existe nele. Instale o `better-sqlite3` e passe
+    `{ driver: "better-sqlite3" }` ao `createEngine`.
+
+O resto desta página é o que acontece por baixo, e o que fazer quando o caso não é o comum.
+
+### A pasta das migrações
+
+Todo script da pasta é uma migração, com qualquer nome: a ordem vem do `downRevision` de
+cada uma, e não do número. Ficam de fora subpastas, testes, `.d.ts`, `index.*` e nomes que
+começam com `_` ou `.`. Um arquivo que não é migração, um vazio e duas revisões iguais são
+erros, e não algo pulado em silêncio.
+
+Se você mantém a lista à mão, `migrations: [m1, m2]` continua valendo. Para ler a pasta no
+código, no início da aplicação por exemplo:
+
+```ts
+import { AsyncMigrationRunner, loadMigrations } from "tempest-db-js/migrations";
+
+const migrations = await loadMigrations(new URL("./migrations", import.meta.url));
+await new AsyncMigrationRunner(engine.driver, engine.dialect).upgrade(
+  migrations,
+  new Date().toISOString(),
+);
+```
+
+## A API por baixo
+
 Importe de `tempest-db-js/migrations`:
 
 ```ts
@@ -417,6 +506,7 @@ await runMigrationCli(["revision", "-m", "x", "--autogenerate"], config);
 | `downgrade [N]` | Reverte as `N` últimas; sem `N`, uma. |
 | `check` | Compara banco, migrações e modelos. Sai com 1 se algo difere, se há migração pendente ou se o banco tem uma revisão que nenhum arquivo tem. |
 | `revision -m <msg>` | Imprime uma migração vazia. |
+| … `--out <pasta>` | Escreve num arquivo novo da pasta, em vez de imprimir. |
 | … `--autogenerate` | Preenche com a diferença entre as migrações e os modelos. |
 | … `--autorename` | Trata como renomeação todo par sem ambiguidade. |
 | … `--rename-table <de>:<para>` | Diz uma renomeação de tabela. Pode repetir. |
@@ -434,10 +524,10 @@ O executável `tempest-db` faz o mesmo com o config do diretório (ou de `--conf
 porque quem o abriu ainda pode precisar dele.
 
 ```bash
-npx tempest-db revision -m "add role" --autogenerate > migrations/0002_role.ts
+npx tempest-db revision -m "add role" --autogenerate --out migrations
 ```
 
-A migração vai para a saída padrão. As perguntas sobre renomeação e os avisos vão para a
+Sem o `--out`, a migração vai para a saída padrão, em TypeScript. As perguntas sobre renomeação e os avisos vão para a
 de erro, e cada tabela ou coluna que a migração apaga ganha um aviso com o comando que a
 transformaria em renomeação. Também há aviso quando o tipo novo guarda menos que o antigo
 (`numeric` para `integer`, `timestamp` para `date`, um `varchar` mais curto), com o que
@@ -492,7 +582,7 @@ banco não, então o `--autogenerate` não vê nada. O `check` vê, e avisa:
 
 ```bash
 npx tempest-db check
-npx tempest-db revision -m "repair" --repair > migrations/0009_repair.ts
+npx tempest-db revision -m "repair" --repair --out migrations
 npx tempest-db upgrade
 ```
 
@@ -504,27 +594,6 @@ que está certo, e reverter também não.
 
     Uma restrição que nenhuma migração declara é apagada, e pode ter sido criada à mão de
     propósito. Cada uma aparece num aviso ao gerar.
-
-### PostgreSQL pelo CLI
-
-O mesmo config, com um driver async — nada mais muda:
-
-```ts
-// tempest-db.config.mjs
-import { defineMigrationConfig } from "tempest-db-js/migrations";
-import { createEngine } from "tempest-db-js";
-
-const engine = createEngine("postgresql://app@localhost/app");
-
-export default defineMigrationConfig({
-  driver: engine.driver,                 // (1)!
-  dialect: "postgresql",
-  migrations,
-  models: [User, Post],
-});
-```
-
-1. Qualquer objeto que satisfaça `AsyncDriver` serve.
 
 !!! info "Sync e async pelo mesmo caminho"
 

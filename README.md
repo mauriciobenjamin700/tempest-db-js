@@ -98,30 +98,34 @@ Typed extras, each with a [docs recipe](https://mauriciobenjamin700.github.io/te
 
 ## Migrations CLI
 
-Alembic-style migrations ship with a `tempest-db` binary, running on **every dialect** — point it at a config that exports your driver (sync or async), dialect, migrations, and models:
+Alembic-style migrations ship with a `tempest-db` binary, running on **every dialect** — point it at a config with your driver (sync or async), dialect, models, and the directory of the migrations:
 
 ```ts
-// tempest-db.config.mjs
+// tempest-db.config.ts
+import { createEngine } from "tempest-db-js";
 import { defineMigrationConfig } from "tempest-db-js/migrations";
-import { NodeSqliteDriver } from "tempest-db-js";
-import { migrations } from "./migrations/index.js";
-import { User } from "./models.js";
+import { User } from "./models.ts";
+
+const engine = createEngine(process.env.DATABASE_URL ?? "sqlite:///app.db");
 
 export default defineMigrationConfig({
-  driver: NodeSqliteDriver.open("app.db"),
-  dialect: "sqlite",
-  migrations,
+  driver: engine.driver,
+  dialect: engine.dialect,
+  migrations: "./migrations",
   models: [User],
 });
 ```
 
 ```bash
-npx tempest-db revision -m "add users" --autogenerate > migrations/0001_users.ts
+npm pkg set type=module                # the config is an ES module
+npx tempest-db revision -m "create users" --autogenerate --out migrations
 npx tempest-db upgrade                 # apply pending migrations
 npx tempest-db upgrade --sql           # print the script instead, for sqlite3 or psql
 npx tempest-db downgrade 1             # revert the last one
 npx tempest-db current                 # also: history, heads, check
 ```
+
+Every file of the directory is a migration, so there is no list to keep. Node 22.18 and later run TypeScript by themselves; on an older one install `tsx`, which the command finds. A `tempest-db.config.mjs` works too, and then the migrations are written in JavaScript.
 
 Renames are asked about on a terminal. Each migration and the row that records it run in one transaction, under a lock on PostgreSQL and SQLite. An argument a command does not take is an error, and nothing runs.
 

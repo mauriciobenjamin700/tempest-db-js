@@ -36,7 +36,8 @@ const src = generateMigration({
 // `src` is the content of an editable .ts file, with an inverted up()/down().
 ```
 
-Save `src` to `migrations/0001_init.ts` and commit it to git.
+Save `src` to `migrations/0001_init.ts` and commit it to git. From the command line,
+`tempest-db revision -m "init" --autogenerate --out migrations` does both.
 
 ## 2. Apply
 

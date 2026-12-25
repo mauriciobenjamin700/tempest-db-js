@@ -416,6 +416,7 @@ Espelha o vocabulário do Alembic (familiaridade) com nomes claros:
 |---|---|
 | `tempest-db revision -m "msg"` | Imprime uma migração **vazia**. |
 | `tempest-db revision -m "msg" --autogenerate` | Diff models × replay → migração preenchida. |
+| … `--out <pasta>` | Escreve num arquivo novo da pasta em vez de imprimir. |
 | … `--autorename` / `--rename-table` / `--rename-column` | Renomeações, sem perguntar. |
 | `tempest-db revision -m "msg" --repair` | Diff banco × replay → operações `repair` (PostgreSQL). |
 | `tempest-db upgrade` | Aplica todas as pendentes. |
@@ -442,6 +443,13 @@ models×replay não for vazio, falha o build.
   pendentes ainda não rodaram, um rebuild do script parte do histórico e da tabela lida
   agora; os gatilhos e índices que ninguém declarou são seguidos pelos comandos do próprio
   script (`sqlite-tracker.ts`).
+- **A pasta é a lista.** `migrations: "./migrations"` no config lê todo script da pasta
+  (`files.ts`), a partir do arquivo de config. Uma lista mantida à mão esquecia arquivos, e
+  um arquivo esquecido virava "nothing to upgrade", com código 0. `revision --out <pasta>`
+  cria a pasta e escreve o arquivo pronto e numerado, na língua dos que já estão lá: com
+  `> arquivo`, o shell cria um vazio antes de o comando ler a pasta.
+- **TypeScript roda no que o projeto tiver** (`import-file.ts`): primeiro o próprio Node, e o
+  `tsx` do projeto quando ele não dá conta. Sem nenhum dos dois, o erro diz o que instalar.
 - **Argumento que o comando não conhece é erro**, com código 1, e nada roda. Não há `head`,
   `base`, `+1` nem `<rev>` como no Alembic: quando existiam só neste documento,
   `downgrade base` revertia uma migração e saía com 0.
