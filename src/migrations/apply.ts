@@ -29,7 +29,13 @@ import {
 } from "./migration.js";
 import type { Operation } from "./operations.js";
 import { orderOperations } from "./order.js";
-import { foreignKeysPragma, splitStatements, transactionControl } from "./sql-text.js";
+import {
+  type SqlStatement,
+  foreignKeysPragma,
+  splitStatements,
+  transactionControl,
+  uselessPragma,
+} from "./sql-text.js";
 import { guardIntegrity, rebuildTable } from "./sqlite-rebuild.js";
 import { applyOperation } from "./state.js";
 import {
@@ -92,6 +98,17 @@ function schemaOf(
   return schema;
 }
 
+/** Refuse a pragma that would be recorded as applied without having changed anything. */
+function refuseUseless(statements: readonly SqlStatement[]): void {
+  for (const statement of statements) {
+    const name: string | null = uselessPragma(statement);
+    if (name === null) continue;
+    throw new Error(
+      `PRAGMA ${name} has no effect inside a transaction, and the migration runs in one. Move it to a migration of its own and add \`transaction: false\` to that migration.`,
+    );
+  }
+}
+
 /** Collects the tasks of one migration and what its raw SQL asks for. */
 class TaskList {
   readonly tasks: Task[] = [];
@@ -107,6 +124,7 @@ class TaskList {
   addScript(sql: string): void {
     const statements = splitStatements(sql, this.dialect);
     if (statements.length === 0) return;
+    if (this.dialect === "sqlite" && this.transactional) refuseUseless(statements);
     for (const statement of statements) {
       const control = transactionControl(statement);
       if (control === null) continue;

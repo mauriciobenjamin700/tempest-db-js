@@ -389,7 +389,9 @@ schema (`findVersionTable`). Um nome sem schema passa pelo `search_path` inteiro
   passa a ser de sessão; no SQLite não há trava que conviva com `VACUUM`.
 - O SQL de `op.execute()` é lido antes de rodar (`sql-text.ts`): `BEGIN`/`COMMIT`
   próprios são recusados com explicação, o script é dividido em comandos no SQLite,
-  `PRAGMA foreign_keys` é aplicado fora da transação, onde faz efeito.
+  `PRAGMA foreign_keys` é aplicado fora da transação, onde faz efeito, e os pragmas que
+  uma transação ignora (`journal_mode`, `synchronous`, `auto_vacuum`, `page_size`) são
+  recusados.
 - `up()` e `down()` são síncronos. O que uma função `async` registra depois do primeiro
   `await` chega quando a migração já foi gravada como aplicada, então a promise é recusada
   (`AsyncMigration`) antes da primeira migração da rodada.

@@ -178,7 +178,9 @@ espera a trava, relê o que está aplicado e segue.
 
 ### Quando o comando não aceita transação
 
-`CREATE INDEX CONCURRENTLY` e `VACUUM` se recusam a rodar dentro de uma transação.
+`CREATE INDEX CONCURRENTLY` e `VACUUM` se recusam a rodar dentro de uma transação. No
+SQLite, `PRAGMA journal_mode`, `synchronous`, `auto_vacuum` e `page_size` não têm efeito
+nela, e o runner os recusa em vez de registrar uma migração que não mudou nada.
 Coloque o comando numa migração só dele e desligue a transação:
 
 ```ts

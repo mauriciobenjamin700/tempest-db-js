@@ -180,7 +180,9 @@ waits for the lock, reads again what is applied, and carries on.
 
 ### When a statement does not take a transaction
 
-`CREATE INDEX CONCURRENTLY` and `VACUUM` refuse to run inside a transaction. Put
+`CREATE INDEX CONCURRENTLY` and `VACUUM` refuse to run inside a transaction. On SQLite,
+`PRAGMA journal_mode`, `synchronous`, `auto_vacuum` and `page_size` have no effect in one,
+and the runner refuses them instead of recording a migration that changed nothing. Put
 the statement in a migration of its own and turn the transaction off:
 
 ```ts
