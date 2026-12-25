@@ -77,6 +77,24 @@ linhas de volta pros tipos nativos (bigint, `Date`, boolean, JSON):
 O tipo já vem do builder — `session.execute(select(User)).all()` é `UserRow[]` sem
 anotação.
 
+Numa escrita cujo resultado não interessa, `await` direto basta: espera a instrução
+terminar e lança se ela falhar.
+
+```ts
+await session.execute(insert(User).values({ name: "Ana" }));
+```
+
+!!! tip "O `await` devolve o resultado já buscado"
+
+    `await session.execute(query)` é um `SyncResult`, com os mesmos terminais, sem
+    `Promise`. A query roda **uma** vez, não importa quantos terminais você chame:
+
+    ```ts
+    const result = await session.execute(select(User).limit(20));
+    result.all();   // UserRow[]
+    result.first(); // UserRow | null
+    ```
+
 ## Passo 3 — O guard de mutação na execução
 
 Lembra do guard tipado do `update`/`del`? Ele vale **na borda de execução**:
@@ -84,8 +102,8 @@ Lembra do guard tipado do `update`/`del`? Ele vale **na borda de execução**:
 `.unguarded()`):
 
 ```ts
-session.execute(update(User).set({ age: 31 }).where({ id: 1 })); // ✅
-// session.execute(update(User).set({ age: 0 }));  // ❌ erro de compilação
+await session.execute(update(User).set({ age: 31 }).where({ id: 1 })); // ✅
+// await session.execute(update(User).set({ age: 0 }));  // ❌ erro de compilação
 ```
 
 ## Passo 4 — Transações
@@ -138,6 +156,52 @@ for await (const user of engine.session().stream(select(User))) {
   await process(user);
 }
 ```
+
+No PostgreSQL as linhas vêm de um cursor, 1000 por vez; no SQLite, uma a uma. No MySQL o
+resultado inteiro ainda é lido antes da primeira linha.
+
+!!! info "No PostgreSQL, um `stream()` segura uma conexão até a última leva chegar"
+
+    O cursor vive numa transação, que o `stream()` abre e fecha sozinho. Ela termina quando a
+    última leva de linhas chega, mesmo que o laço ainda as esteja lendo: um resultado de até
+    999 linhas não segura conexão nenhuma. Sair com `break` ou lançar um erro também devolve
+    a conexão ao pool. Dentro de `transaction()` ele usa a conexão da própria transação.
+
+    O que você roda dentro do laço usa outra conexão, então os streams nunca ocupam a última
+    do pool: a partir daí, e sempre num pool de 1, as linhas são lidas todas de uma vez. O
+    mesmo vale para `RETURNING`, que não tem cursor no PostgreSQL, e para `.forUpdate()` e
+    `.forShare()`, cujos travamentos durariam o laço inteiro.
+
+### Fechar o engine com um stream aberto
+
+O `engine.close()` recusa trabalho novo e espera o que está rodando: instruções,
+transações e streams. Um stream é esperado enquanto o laço continua pedindo linhas. Quando
+ninguém pede nenhuma por **5 segundos**, ele termina ali, e o próximo pedido lança um erro
+com `CONNECTION_ENDED`. É o que acontece quando o próprio laço chama o `close()`:
+
+```ts
+for await (const user of session.stream(select(User))) {
+  if (stopping) {
+    await engine.close(); // (1)!
+  }
+}
+```
+
+1. O laço espera o `close()`, e o `close()` espera o laço. Use `break` antes de fechar.
+
+O engine síncrono não espera: o `close()` termina os streams na hora.
+
+!!! warning "Não faça `await engine.close()` dentro de `transaction()`"
+
+    No PostgreSQL o `close()` espera a transação terminar, e ela espera o `close()`: os dois
+    ficam parados para sempre. No MySQL e no SQLite a conexão fecha no meio do bloco, que
+    falha e é desfeito.
+
+!!! info "Um iterador largado no meio"
+
+    Quem chama `stream(...).next()` na mão e larga o iterador nunca avisa que acabou. O
+    stream dele termina quando o coletor de lixo do Node o recolhe, o que pode demorar, e até
+    lá segura a conexão. Prefira `for await`, ou chame `.return()` no fim.
 
 !!! tip "Pool (PostgreSQL)"
 

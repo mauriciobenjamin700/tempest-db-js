@@ -115,6 +115,10 @@ await session
   .rowsAffected();
 ```
 
+A `null` element comes back as `null`, and every element type makes the round trip,
+`boolean`, `bigint`, `Date` and `Uint8Array` included. The same goes for a loose array in
+a `session.raw` parameter, as in `id = ANY($1)`.
+
 !!! tip "Expression defaults"
 
     `default(["send"])` becomes `ARRAY['send']::TEXT[]`. For a default the builder

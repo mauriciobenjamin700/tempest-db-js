@@ -112,6 +112,35 @@ describe("transactional outbox", () => {
     expect(await outbox.pending(10)).toEqual([]);
   });
 
+  it("ignores a failure reported after the event was sent or given up", async () => {
+    const [sent, dead] = await outbox.publish([
+      { topic: "a", payload: {} },
+      { topic: "b", payload: {} },
+    ]);
+    await outbox.markSent([sent?.id as bigint]);
+    await outbox.markFailed(dead?.id as bigint, "poison", { permanent: true });
+    expect(await outbox.markFailed(sent?.id as bigint, "too late")).toBe(0);
+    expect(await outbox.markFailed(dead?.id as bigint, "too late")).toBe(0);
+    expect((await outbox.getById(sent?.id as bigint)).status).toBe("sent");
+    expect((await outbox.getById(dead?.id as bigint)).status).toBe("failed");
+  });
+
+  it("takes a backoff that is not a whole number of milliseconds", async () => {
+    const [event] = await outbox.publish({ topic: "a", payload: {}, delayMs: 0.5 });
+    const id = event?.id as bigint;
+    const before = Date.now();
+    expect(await outbox.markFailed(id, "down", { retryInMs: 1000 * 1.1 ** 5 })).toBe(1);
+    expect(Number((await outbox.getById(id)).availableAt)).toBeGreaterThanOrEqual(
+      before + 1610,
+    );
+  });
+
+  it("pending() leaves an expired claim to claim()", async () => {
+    const [event] = await outbox.publish({ topic: "a", payload: {} });
+    await outbox.update({ id: event?.id as bigint }, { status: "sending" });
+    expect(await outbox.pending(10)).toEqual([]);
+  });
+
   it("filters by topic", async () => {
     await outbox.publish([
       { topic: "order.created", payload: {} },

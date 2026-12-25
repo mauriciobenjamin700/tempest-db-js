@@ -60,9 +60,20 @@ const page = await products.paginate({
 
     A typo in the order-by field becomes a compile error, not a `500` in production.
 
+!!! info "The primary key breaks ties"
+
+    Ordering by `price` with several products at the same price leaves the database free
+    to return them in a different order for each page, and then one shows up twice and
+    another never. So the primary key always goes at the end of the `ORDER BY`, in the
+    same direction, and is the order you get when you pass no `orderBy`. It is only left
+    out when the column is `unique().notNull()`, which cannot tie.
+
 ## Serving on an HTTP route
 
 Since the structure of `PaginationResult` is JSON-safe, you can return it directly:
+
+`page` and `pageSize` can come straight from the query string: `NaN` and infinity become the
+default (1 and 20), a fraction is truncated, and the minimum is 1.
 
 ```ts
 // pseudo-route (see the REST API example for a complete app)
@@ -173,6 +184,7 @@ instead of reading everything before it again.
 
 - `repository.paginate({ page, pageSize, orderBy, ascending, filters })`.
 - `orderBy` is a typed column of the model — typo = compile error.
+- The primary key completes the ordering, so no row repeats or goes missing between pages.
 - Result: `{ items, total, page, pageSize, pages }`.
 - Structure identical to `tempest-fastapi-sdk`'s `BasePaginationSchema<T>`.
 - `cursorPaginate` for large tables: no `COUNT(*)`, stable boundary, opaque cursor.

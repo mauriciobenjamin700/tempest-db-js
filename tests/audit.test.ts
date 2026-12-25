@@ -103,10 +103,96 @@ describe("audit log", () => {
     expect(await engine.session().execute(select(AuditLog)).all()).toEqual([]);
   });
 
+  it("records an update that changes the column it filtered by", async () => {
+    await orders.create({ id: 1, total: 10 });
+    await orders.create({ id: 2, total: 10 });
+    await orders.update({ total: 10 }, { total: 20 });
+    const entries = await log.list({ action: "update" });
+    expect(entries.map((entry) => [entry.rowKey, entry.changes])).toEqual([
+      [{ id: 1 }, { total: [10, 20] }],
+      [{ id: 2 }, { total: [10, 20] }],
+    ]);
+  });
+
+  it("records a primary-key change, under the key the row has now", async () => {
+    await orders.create({ id: 1, total: 10 });
+    await orders.update({ id: 1 }, { id: 5 });
+    const [entry] = await log.list({ action: "update" });
+    expect(entry?.rowKey).toEqual({ id: 5 });
+    expect(entry?.changes).toEqual({ id: [1, 5] });
+  });
+
+  it("records no delete that the database refused", async () => {
+    // biome-ignore lint/suspicious/noExplicitAny: driver access for DDL in tests.
+    await (engine as any).driver.execute(
+      "CREATE TABLE lines (id INTEGER PRIMARY KEY, orderId INTEGER REFERENCES orders(id))",
+      [],
+    );
+    await orders.create({ id: 1, total: 10 });
+    await engine.session().raw("INSERT INTO lines VALUES (1, 1)").all();
+    await expect(orders.delete({ id: 1 })).rejects.toThrow(/FOREIGN KEY/);
+    expect(await log.count({ action: "delete" })).toBe(0);
+  });
+
+  it("keeps two trails of the same model apart", async () => {
+    class OtherLog extends auditLogModel("other_log") {}
+    for (const stmt of renderOperation(
+      { kind: "create_table", table: reflectTable(OtherLog) },
+      "sqlite",
+    )) {
+      // biome-ignore lint/suspicious/noExplicitAny: driver access for DDL in tests.
+      await (engine as any).driver.execute(stmt, []);
+    }
+    enableAudit(Order, { log: OtherLog });
+    await orders.create({ id: 1, total: 10, secret: "hide" });
+    await orders.update({ id: 1 }, { total: 20 });
+    const [mine] = await log.list({ action: "update" });
+    const [other] = await new BaseRepository(OtherLog, engine.session()).list({
+      action: "update",
+    });
+    expect(mine?.changes).toEqual({ total: [10, 20] });
+    expect(other?.changes).toEqual({ total: [10, 20] });
+  });
+
   it("stops when disabled", async () => {
     disable();
     await orders.create({ id: 2, total: 5 });
     expect(await log.count()).toBe(0);
+  });
+});
+
+describe("audit log of a model with a bigInteger key", () => {
+  class Ledger extends Model {
+    static override tablename = "ledgers";
+    id = column.bigInteger().primaryKey();
+    rate = column.double();
+  }
+
+  it("records each write, with the key as a string", async () => {
+    const engine = createEngine("sqlite://:memory:");
+    for (const model of [AuditLog, Ledger]) {
+      for (const stmt of renderOperation(
+        { kind: "create_table", table: reflectTable(model) },
+        "sqlite",
+      )) {
+        // biome-ignore lint/suspicious/noExplicitAny: driver access for DDL in tests.
+        await (engine as any).driver.execute(stmt, []);
+      }
+    }
+    const session = engine.session();
+    const disable = enableAudit(Ledger, { log: AuditLog });
+    const ledgers = new BaseRepository(Ledger, session);
+    await ledgers.create({ id: 9n, rate: 1 });
+    await ledgers.update({ id: 9n }, { rate: Number.POSITIVE_INFINITY });
+    await ledgers.delete({ id: 9n });
+    disable();
+    const entries = await new BaseRepository(AuditLog, session).list();
+    expect(entries.map((entry) => [entry.action, entry.rowKey])).toEqual([
+      ["insert", { id: "9" }],
+      ["update", { id: "9" }],
+      ["delete", { id: "9" }],
+    ]);
+    expect(entries[1]?.changes).toEqual({ rate: [1, "Infinity"] });
   });
 });
 

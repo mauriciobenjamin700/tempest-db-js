@@ -13,17 +13,19 @@ migration, apply it, change a model, generate the next one, and lock down **drif
 
 ## 1. Initial state → first migration
 
-You have the models and an empty database. `reflectSchema` reads the classes and `diffSchema`
+You have the models and an empty database. `reflectSchema` reads the classes and `planMigration`
 compares them with the empty one to emit the operations; `generateMigration` turns it into
 a TS file:
 
 ```ts
 import {
-  reflectSchema, diffSchema, emptySchema, generateMigration,
+  reflectSchema, planMigration, emptySchema, generateMigration,
 } from "tempest-db-js/migrations";
 
 const target = reflectSchema([User, Post]);          // IR of the current models
-const ops = diffSchema(emptySchema(), target);        // [] → target  ⇒  create_table...
+const ops = planMigration(emptySchema(), target, {    // [] → target  ⇒  create_table...
+  dialect: "sqlite",
+});
 
 const src = generateMigration({
   revision: "0001_init",
@@ -34,7 +36,8 @@ const src = generateMigration({
 // `src` is the content of an editable .ts file, with an inverted up()/down().
 ```
 
-Save `src` to `migrations/0001_init.ts` and commit it to git.
+Save `src` to `migrations/0001_init.ts` and commit it to git. From the command line,
+`tempest-db revision -m "init" --autogenerate --out migrations` does both.
 
 ## 2. Apply
 
@@ -59,11 +62,15 @@ compute it — `replaySchema` reconstructs the "current" state from the migratio
 written, and you compare it with the new models:
 
 ```ts
-import { replaySchema, diffSchema, reflectSchema, generateMigration } from "tempest-db-js/migrations";
+import {
+  replaySchema, planMigration, reflectSchema, generateMigration,
+} from "tempest-db-js/migrations";
 
 const current = replaySchema(migrations);            // state according to the history
 const target = reflectSchema([User, Post]);          // new models (with `published`)
-const ops = diffSchema(current, target);             // ⇒ add_column published
+const ops = planMigration(current, target, {         // ⇒ add_column published
+  dialect: "sqlite",
+});
 
 const next = generateMigration({
   revision: "0002_post_published",
@@ -81,12 +88,17 @@ const next = generateMigration({
     import { runMigrationCli } from "tempest-db-js/migrations";
 
     const config = { driver, dialect: "sqlite" as const, migrations, models: [User, Post] };
-    runMigrationCli(["revision", "-m", "add published", "--autogenerate"], config);
-    runMigrationCli(["upgrade"], config);          // applies pending ones
-    runMigrationCli(["upgrade", "--sql"], config); // only prints the SQL (offline)
-    runMigrationCli(["downgrade", "1"], config);   // reverts the last one
-    runMigrationCli(["history"], config);          // shows the DAG
+    const { lines, warnings } = await runMigrationCli(
+      ["revision", "-m", "add published", "--autogenerate"],
+      config,
+    );
+    await runMigrationCli(["upgrade"], config);          // applies pending ones
+    await runMigrationCli(["upgrade", "--sql"], config); // only prints the script
+    await runMigrationCli(["downgrade", "1"], config);   // reverts the last one
+    await runMigrationCli(["history"], config);          // shows the DAG
     ```
+
+    `lines` is the generated file, and `warnings` says what it deletes.
 
 ## 4. Revert
 
@@ -124,7 +136,7 @@ applied a manual SQL to the database), the build **breaks** before reaching prod
 
 ## Recap
 
-- `reflectSchema` + `diffSchema` + `generateMigration` → first migration from the models.
+- `reflectSchema` + `planMigration` + `generateMigration` → first migration from the models.
 - `replaySchema` reconstructs the current state to compute the **next** migration's diff.
 - `MigrationRunner.upgrade/downgrade` applies/reverts for real, with a version table and DAG.
 - `runMigrationCli` provides the Alembic-style commands; `checkDrift` is your CI gate.

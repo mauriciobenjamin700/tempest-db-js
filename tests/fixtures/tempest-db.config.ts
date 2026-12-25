@@ -1,10 +1,14 @@
 import { NodeSqliteDriver } from "../../src/engine.js";
 // Fixture migration config loaded by the bin tests via `--config`.
 // A `.ts` fixture so Vitest's module runner resolves the `../../src` imports;
-// real users author a `.mjs`/`.js`/`.cjs` config (see the docs).
+// real projects import the package by its name (see the docs).
 import { Model, column } from "../../src/index.js";
-import { defineMigrationConfig } from "../../src/migrations/cli.js";
-import { type Migration, type Op, reflectTable } from "../../src/migrations/index.js";
+import {
+  type Migration,
+  type Op,
+  defineMigrationConfig,
+  reflectTable,
+} from "../../src/migrations/index.js";
 
 class User extends Model {
   static override tablename = "users";
@@ -22,8 +26,19 @@ const initial: Migration = {
   down: (op: Op): void => op.dropTable(usersTable),
 };
 
+/**
+ * How often the driver was asked to close. It stays open, because the module, and the
+ * database in it, is loaded once for every test.
+ */
+export const closing = { times: 0 };
+
+const driver = NodeSqliteDriver.open(":memory:");
+driver.close = (): void => {
+  closing.times += 1;
+};
+
 export default defineMigrationConfig({
-  driver: NodeSqliteDriver.open(":memory:"),
+  driver,
   dialect: "sqlite",
   migrations: [initial],
   models: [User],

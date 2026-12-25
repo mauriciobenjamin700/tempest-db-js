@@ -16,6 +16,7 @@ import {
   type PoolOptions,
   column,
   createEngine,
+  select,
 } from "../src/index.js";
 import { reflectTable, renderOperation } from "../src/migrations/index.js";
 
@@ -290,6 +291,45 @@ describe.skipIf(!url)("PostgreSQL — pool health options", () => {
     },
   );
 
+  it("closes once the transaction that is running ends, and twice is fine", async () => {
+    const engine: AsyncEngine = victimEngine({ size: 2 });
+    const session = engine.session();
+    let entered: () => void = () => undefined;
+    const inside = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    const work = session.transaction(async (tx) => {
+      await tx.raw("SELECT 1");
+      entered();
+      await settle();
+      return tx.raw("SELECT 2 AS two").one();
+    });
+    await inside;
+    const closing = engine.close();
+    await expect(session.raw("SELECT 1").all()).rejects.toThrow("CONNECTION_ENDED");
+    expect(await work).toEqual({ two: 2 });
+    await closing;
+    await engine.close();
+  }, 5_000);
+
+  it("closes once the stream that is running ends", async () => {
+    const engine: AsyncEngine = victimEngine({ size: 2 });
+    await adminDriver.execute(
+      "INSERT INTO pool_rows (id, label) VALUES (901, 'a'), (902, 'b') ON CONFLICT DO NOTHING",
+      [],
+    );
+    const seen: number[] = [];
+    let closing: Promise<void> | undefined;
+    for await (const row of engine.session().stream(select(PoolRow))) {
+      closing ??= engine.close();
+      await settle();
+      seen.push(row.id);
+    }
+    await closing;
+    expect(seen).toEqual(expect.arrayContaining([901, 902]));
+    await adminDriver.execute("DELETE FROM pool_rows WHERE id IN (901, 902)", []);
+  }, 5_000);
+
   it("does not open a pool for work that arrives after close", async () => {
     const engine = victimEngine({ size: 1 });
     const running = engine.session().raw("SELECT pg_sleep(5)").all();
@@ -304,6 +344,33 @@ describe.skipIf(!url)("PostgreSQL — pool health options", () => {
     await expect(engine.session().transaction(async () => 1)).rejects.toThrow(
       /CONNECTION_ENDED/,
     );
+  });
+
+  it("stays closed when nothing had run before", async () => {
+    const engine = victimEngine({ size: 1 });
+    await engine.close();
+    const session = engine.session();
+    await expect(session.raw("SELECT 1").all()).rejects.toThrow(/CONNECTION_ENDED/);
+    await expect(session.stream(select(PoolRow)).next()).rejects.toThrow(
+      /CONNECTION_ENDED/,
+    );
+    await engine.close();
+  });
+
+  it("answers what was sent before a close that comes while the pool opens", async () => {
+    const engine = victimEngine({ size: 1 });
+    const session = engine.session();
+    const first = session.raw("SELECT 1 AS one").one();
+    const block = session.transaction((tx) => tx.raw("SELECT 2 AS two").one());
+    const closing = engine.close();
+    const late = expect(session.raw("SELECT 1").all()).rejects.toThrow(
+      /CONNECTION_ENDED/,
+    );
+    expect(await first).toEqual({ one: 1 });
+    expect(await block).toEqual({ two: 2 });
+    await closing;
+    await late;
+    await expect(session.raw("SELECT 1").all()).rejects.toThrow(/CONNECTION_ENDED/);
   });
 
   it("accepts recycleMs as a connection max lifetime", async () => {

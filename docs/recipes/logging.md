@@ -22,8 +22,8 @@ O hook roda para **todo** statement da session: `execute`, `stream`, e os
 
 !!! warning "O logger nunca quebra a query"
 
-    Se o seu `onQuery` lançar, o erro é **engolido** — logging jamais derruba a
-    execução. Não confie nele para lógica de negócio.
+    Se o seu `onQuery` lançar, ou for `async` e rejeitar, o erro é **engolido** —
+    logging jamais derruba a execução. Não confie nele para lógica de negócio.
 
 !!! tip "Tracing / métricas"
 
@@ -90,7 +90,7 @@ try {
   session.execute(insert(User).values({ id: 1, name: "dup" })); // PK duplicada
 } catch (err) {
   if (err instanceof QueryExecutionError) {
-    console.error(err.message); // inclui "SQL: INSERT INTO ... params: [...]"
+    console.error(err.message); // inclui "SQL: INSERT INTO ... parameters: 2"
     err.sql;    // o SQL exato que falhou
     err.params; // os params ligados, em ordem
     err.cause;  // o erro original do driver
@@ -98,8 +98,13 @@ try {
 }
 ```
 
-A `message` já traz um preview seguro (valores longos truncados, blobs como
-`<N bytes>`); as props `sql`/`params` têm o conteúdo completo para você logar.
+A `message` tem o SQL e quantos parâmetros ele levou, nunca os valores: é ela que chega ao
+log e ao rastreador de erros, e os parâmetros de um cadastro são um e-mail e um hash de
+senha. A prop `params` tem os valores, para você logar só o que puder.
+
+!!! warning "O que o driver escreve"
+    A mensagem do próprio banco vem primeiro na `message`, e algumas citam um valor: o MySQL
+    responde a uma duplicata com `Duplicate entry 'ana@example.com' for key ...`.
 
 ## Notices do servidor (`onNotice`)
 
@@ -157,7 +162,8 @@ for (const plan of report.plans) {
 ```
 
 O bloco recebe uma session **gravadora**: os planos saem dos statements e dos parâmetros
-que o código realmente usou.
+que o código realmente usou. `transaction()` lá dentro funciona como sempre; `BEGIN`,
+`COMMIT` e savepoints não têm plano e ficam de fora do relatório.
 
 | | PostgreSQL | SQLite |
 | --- | --- | --- |
@@ -167,8 +173,15 @@ que o código realmente usou.
 !!! danger "`analyze: true` **executa** o statement"
 
     É assim que ele mede. Por isso é recusado para qualquer coisa que não seja leitura —
-    analisar um `UPDATE` o aplicaria uma segunda vez. Para explicar só as leituras de um
-    bloco misto, passe `{ filter: isReadOnlyStatement }`.
+    analisar um `UPDATE` o aplicaria uma segunda vez. Um `INSERT`, `UPDATE`, `DELETE` ou
+    `MERGE` dentro de um `WITH` conta, e um `SELECT … INTO` também.
+
+    A medição acontece numa transação somente leitura, então o servidor recusa o que o texto
+    não mostra, como uma função que escreve. A exceção é um statement com
+    `FOR UPDATE`/`FOR SHARE`, que uma transação somente leitura não permite: ali, só o texto
+    é conferido.
+
+    Para explicar só as leituras de um bloco misto, passe `{ filter: isReadOnlyStatement }`.
 
 !!! warning "Ferramenta de desenvolvimento"
 

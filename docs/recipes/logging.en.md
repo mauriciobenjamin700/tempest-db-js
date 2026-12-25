@@ -22,8 +22,8 @@ The hook fires for **every** session statement: `execute`, `stream`, and the
 
 !!! warning "The logger never breaks a query"
 
-    If your `onQuery` throws, the error is **swallowed** — logging never brings
-    execution down. Don't rely on it for business logic.
+    If your `onQuery` throws, or is `async` and rejects, the error is **swallowed** —
+    logging never brings execution down. Don't rely on it for business logic.
 
 !!! tip "Tracing / metrics"
 
@@ -90,7 +90,7 @@ try {
   session.execute(insert(User).values({ id: 1, name: "dup" })); // duplicate PK
 } catch (err) {
   if (err instanceof QueryExecutionError) {
-    console.error(err.message); // includes "SQL: INSERT INTO ... params: [...]"
+    console.error(err.message); // includes "SQL: INSERT INTO ... parameters: 2"
     err.sql;    // the exact SQL that failed
     err.params; // the bound params, in order
     err.cause;  // the original driver error
@@ -98,8 +98,13 @@ try {
 }
 ```
 
-The `message` carries a safe preview (long values truncated, blobs as
-`<N bytes>`); the `sql`/`params` props hold the full content for you to log.
+The `message` has the SQL and how many parameters it took, never their values: it is
+what reaches the log and the error tracker, and the parameters of a sign-up are an email
+and a password hash. The `params` prop has them, for you to log only what you may.
+
+!!! warning "What the driver writes"
+    The database's own message comes first in `message`, and some of them quote a value:
+    MySQL answers a duplicate with `Duplicate entry 'ana@example.com' for key ...`.
 
 ## Server-side notices (`onNotice`)
 
@@ -159,7 +164,8 @@ for (const plan of report.plans) {
 ```
 
 The block gets a **recording** session: the plans come from the statements and the
-parameters the code actually used.
+parameters the code actually used. `transaction()` in there works as usual; `BEGIN`,
+`COMMIT` and savepoints have no plan and are left out of the report.
 
 | | PostgreSQL | SQLite |
 | --- | --- | --- |
@@ -169,8 +175,15 @@ parameters the code actually used.
 !!! danger "`analyze: true` **executes** the statement"
 
     That is how it measures. Which is why it is refused for anything that is not a read —
-    analyzing an `UPDATE` would apply it a second time. To explain only the reads of a
-    mixed block, pass `{ filter: isReadOnlyStatement }`.
+    analyzing an `UPDATE` would apply it a second time. An `INSERT`, `UPDATE`, `DELETE` or
+    `MERGE` inside a `WITH` counts, and so does `SELECT … INTO`.
+
+    The measuring happens in a read-only transaction, so the server refuses what the text
+    does not show, such as a function that writes. The exception is a statement with
+    `FOR UPDATE`/`FOR SHARE`, which a read-only transaction does not allow: there, only the
+    text is checked.
+
+    To explain only the reads of a mixed block, pass `{ filter: isReadOnlyStatement }`.
 
 !!! warning "A development tool"
 

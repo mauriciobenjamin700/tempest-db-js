@@ -65,6 +65,17 @@ mesma coerção de `bigint`, `Date`, `boolean` e JSON, mesmo `RETURNING`, mesmo
     assíncrono o driver síncrono é embrulhado. SQLite não tem driver async de
     verdade no Node; a diferença é a forma da API que você escreve, não I/O.
 
+    No engine assíncrono, uma transação segura a conexão até terminar e os outros
+    chamadores esperam a vez. Veja
+    [quem participa do bloco](transactions.md#quem-participa-do-bloco).
+
+!!! warning "No `better-sqlite3`, nada escreve durante um `stream()`"
+
+    Enquanto um `stream()` está aberto, ele recusa qualquer escrita e qualquer
+    transação na mesma conexão, com `This database connection is busy executing a
+    query`. Termine o `stream()` antes, use `.all()`, ou fique no `node:sqlite`, que
+    aceita as duas coisas.
+
 ## Opções do driver
 
 `driverOptions` vai direto para o construtor do driver escolhido, então cada um
@@ -79,6 +90,11 @@ using reader = createSyncEngine("sqlite:///app.db", {
 
 1. Opção do `better-sqlite3`. No `node:sqlite` a mesma ideia se escreve
    `{ readOnly: true }` — nomes diferentes, porque é a API do driver, não a nossa.
+
+Para abrir só para leitura, a URL serve nos dois drivers: `sqlite:///app.db?mode=ro`. O
+arquivo precisa existir. `mode=rwc` é o padrão, e qualquer outra opção (`mode=rw`,
+`cache=shared`) lança `InvalidDatabaseUrl` em vez de ser ignorada. Um `?` que faz parte do
+nome do arquivo se escreve `%3F`.
 
 ## Pragmas de conexão
 

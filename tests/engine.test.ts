@@ -431,15 +431,16 @@ describe("DX — query logging + error context", () => {
     try {
       // duplicate PK → driver throws; session wraps it
       s.execute(insert(Item).values({ id: 1, name: "a" }));
-      s.execute(insert(Item).values({ id: 1, name: "b" }));
+      s.execute(insert(Item).values({ id: 1, name: "s3cret" }));
     } catch (err) {
       caught = err;
     }
     expect(caught).toBeInstanceOf(QueryExecutionError);
     const qe = caught as QueryExecutionError;
     expect(qe.sql).toContain("INSERT INTO");
-    expect(qe.params).toEqual([1, "b"]);
+    expect(qe.params).toEqual([1, "s3cret"]);
     expect(qe.message).toContain("SQL:");
+    expect(`${qe.message}${qe.stack}`).not.toContain("s3cret");
     expect(qe.cause).toBeDefined();
     engine.close();
   });

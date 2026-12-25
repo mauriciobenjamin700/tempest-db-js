@@ -85,6 +85,23 @@ Cada item abaixo lança **erro explícito**, nunca degrada em silêncio:
 - **Upsert** simples via `ON DUPLICATE KEY UPDATE`.
 - **[Nomes de coluna](naming.md)** e naming strategy.
 
+## Datas e inteiros grandes
+
+O `mysql2` entrega um `DATE` como meia-noite no fuso do processo, e arredonda um
+`BIGINT` acima de 2^53. Aqui os dois chegam como nos outros bancos: a data é meia-noite
+**UTC** do dia, e o inteiro vem exato, como `bigint` quando não cabe num `number`. Vale
+também para o `session.raw`.
+
+Se você pediu texto ao driver (`driverOptions: { dateStrings: true }` ou
+`bigNumberStrings: true`), continua recebendo texto. Um `typeCast` seu substitui tudo
+isso.
+
+!!! warning "Datas gravadas por versões anteriores"
+
+    Um `Date` era gravado com o dia que ele tem no fuso do processo. A oeste de
+    Greenwich, meia-noite UTC virava o dia **anterior**. Essas linhas não são corrigidas:
+    confira as que vieram de um processo fora de UTC.
+
 ## Diferenças de DDL
 
 O renderer emite `INT`/`BIGINT`, `VARCHAR(n)`, `DATETIME`, `TINYINT(1)` para

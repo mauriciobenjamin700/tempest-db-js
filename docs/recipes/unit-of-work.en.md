@@ -40,9 +40,44 @@ scheduleLater(await users.getById(1));   // ❌ compile error
 
 !!! info "The diff is by value, not by reference"
 
-    `Date` and `Uint8Array` are compared by **content**: reassigning the same instant is
-    not a change. Comparing by reference would rewrite every row holding a `Date` on every
-    flush.
+    Each column is compared by what it **stores**: reassigning the same instant is not a
+    change, and changing an object from the inside (`doc.meta.tags.push("x")`,
+    `doc.seenAt.setTime(0)`) is one. The same goes for a `customType`, compared by the
+    value of its `toDb`.
+
+## After a flush, the object holds what the database stored
+
+The columns you did not give are filled in: the database's default on an insert, a
+refreshed `updatedAt` on an update, the result of a SQL expression.
+
+```ts
+const post = uow.add(Post, { id: 10, userId: 1, title: "new" });
+await uow.flush();
+post.createdAt;                          // the database's default
+
+post.views = sql.raw("views + 1") as never;
+await uow.flush();
+post.views;                              // 1, not the expression
+```
+
+What gets written is decided **when `flush()` starts**. Whatever you change while it runs
+stays on the object and goes out with the next one. A second `flush()` of the same unit
+of work before the first one ends throws, and so does a second `add` under a key that is
+still waiting to be written: one of the two rows would be lost.
+
+## Changing the primary key
+
+It works like any column: the `UPDATE` finds the row by the key it was loaded with, and
+after the flush `get()` finds it by the new one.
+
+```ts
+ana.id = 7;
+await uow.flush();                       // UPDATE ... SET id = 7 WHERE id = 1
+await uow.get(User, 7) === ana;          // true
+```
+
+To swap a row for another one under the same key, `remove()` the old one and `add()` the
+new one: the flush deletes before it inserts.
 
 !!! warning "The order is inserts → updates → deletes, not a topological sort"
 
@@ -55,6 +90,12 @@ scheduleLater(await users.getById(1));   // ❌ compile error
     Everything runs in one transaction. A failing statement rolls the set back, and the
     tracked state is left **untouched** — fix it and call `flush()` again.
 
+!!! warning "A rollback after the flush"
+
+    A `flush()` inside a `transaction()` of yours joins it. If that transaction rolls back
+    **after** the flush, the objects are ahead of the database: call `clear()` and load
+    them again.
+
 !!! tip "Explicit scope"
 
     One `unitOfWork()` per request, per job, per use case. Nothing global, nothing shared
@@ -65,4 +106,5 @@ scheduleLater(await users.getById(1));   // ❌ compile error
 - `session.unitOfWork()` → an identity map plus a change log.
 - `get`/`track`/`add`/`remove`, and one `flush()` in a transaction.
 - An update writes **only** what changed; nothing changed ⇒ no statement.
+- After a flush, the object holds the stored values, defaults included.
 - The plain-object default path is untouched. 🚀

@@ -25,6 +25,10 @@ const rows = await session
 `compute()` projeta expressões por alias — e, ao contrário do `aggregate()`, **não
 agrupa**: toda linha continua lá.
 
+Um valor que vem de uma coluna é lido como essa coluna: `lag("createdAt")` é um `Date` e
+`lag("active")` um booleano, em qualquer banco, e o mesmo vale para um simples
+`col("createdAt")` com alias. Contagens, somas e posições são números.
+
 ## As funções
 
 | Função | O que dá |

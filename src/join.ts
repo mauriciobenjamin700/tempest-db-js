@@ -10,17 +10,19 @@
  */
 
 import { aliasOf } from "./aliased.js";
-import { type CondNode, type Condition, toCondNode } from "./conditions.js";
+import { type CondNode, type Condition, narrow } from "./conditions.js";
 import {
   type ColumnCodec,
+  type ColumnKinds,
   type InferModel,
   type ModelClass,
   type NameMap,
   codecsOf,
   columnNamesOf,
   columnsOf,
+  kindsOf,
 } from "./index.js";
-import type { OperatorsFor, SortDirection } from "./query.js";
+import type { Operand, OperatorsFor, SortDirection } from "./query.js";
 
 // ---------------------------------------------------------------------------
 // AST
@@ -60,12 +62,15 @@ export type JoinWhereInput<S extends Sources> = Partial<
     {
       [A in keyof S]: {
         [C in keyof NonNullable<S[A]> & string as `${A & string}.${C}`]:
-          | NonNullable<S[A]>[C]
+          | Operand<NonNullable<S[A]>[C]>
           | OperatorsFor<NonNullable<NonNullable<S[A]>[C]>>;
       };
     }[keyof S]
   >
 >;
+
+/** What each source of a join has, by the alias it is read under. */
+type ByAlias<T> = Readonly<Record<string, T>> | undefined;
 
 /** Serializable AST for a multi-table SELECT. */
 export interface JoinNode {
@@ -81,11 +86,13 @@ export interface JoinNode {
   readonly limit: number | undefined;
   readonly offset: number | undefined;
   /** Per-alias property → column maps, for the sources that rename columns. */
-  readonly names?: Readonly<Record<string, NameMap>> | undefined;
-  /** Per-column codecs of every source, by `alias.column`. */
-  readonly codecs?: Readonly<Record<string, ColumnCodec>> | undefined;
+  readonly names?: ByAlias<NameMap>;
+  /** Per-alias codecs, for the sources that convert columns. */
+  readonly codecs?: ByAlias<Readonly<Record<string, ColumnCodec>>>;
+  /** Per-alias column types, for the sources whose comparisons depend on them. */
+  readonly kinds?: ByAlias<ColumnKinds>;
   /**
-   * Project only this source, with **bare** column names instead of the
+   * Project only this source, under its table's column names instead of the
    * `alias.column` labels a composite row needs.
    *
    * Set by {@link JoinBuilder.pick}. It is what lets a join stand where a plain
@@ -130,44 +137,15 @@ function selectionsFor(alias: string, model: ModelClass): JoinSelection[] {
 }
 
 /**
- * Register a source's property → column map under its alias, or keep the node
- * map untouched when the model renames nothing.
+ * Register what a source has under its alias.
  *
- * @param current The node's existing per-alias maps.
+ * @param current The node's map.
  * @param alias The alias the model is joined under.
- * @param model The joined model.
- * @returns The updated map, or `undefined` when no source renames anything.
+ * @param own What the joined model has, if anything.
+ * @returns The updated map, or `undefined` when no source has any.
  */
-function withAliasNames(
-  current: Readonly<Record<string, NameMap>> | undefined,
-  alias: string,
-  model: ModelClass,
-): Readonly<Record<string, NameMap>> | undefined {
-  const names = columnNamesOf(model);
-  if (!names) return current;
-  return { ...(current ?? {}), [alias]: names };
-}
-
-/**
- * Add a source's codecs under `alias.column`, the way a join's `where` names it.
- *
- * @param current The node's existing codecs.
- * @param alias The alias the model is joined under.
- * @param model The joined model.
- * @returns The updated map, or `undefined` when no source converts anything.
- */
-function withAliasCodecs(
-  current: Readonly<Record<string, ColumnCodec>> | undefined,
-  alias: string,
-  model: ModelClass,
-): Readonly<Record<string, ColumnCodec>> | undefined {
-  const codecs = codecsOf(model);
-  if (!codecs) return current;
-  const qualified = Object.entries(codecs).map(([key, codec]) => [
-    `${alias}.${key}`,
-    codec,
-  ]);
-  return { ...current, ...Object.fromEntries(qualified) };
+function withAlias<T>(current: ByAlias<T>, alias: string, own: T | null): ByAlias<T> {
+  return own === null ? current : { ...current, [alias]: own };
 }
 
 /**
@@ -194,8 +172,9 @@ export class JoinBuilder<S extends Sources> {
         ...this.node,
         joins: [...this.node.joins, clause],
         selections: [...this.node.selections, ...selectionsFor(clause.alias, model)],
-        names: withAliasNames(this.node.names, clause.alias, model),
-        codecs: withAliasCodecs(this.node.codecs, clause.alias, model),
+        names: withAlias(this.node.names, clause.alias, columnNamesOf(model)),
+        codecs: withAlias(this.node.codecs, clause.alias, codecsOf(model)),
+        kinds: withAlias(this.node.kinds, clause.alias, kindsOf(model)),
       },
       { ...this.sources, [clause.alias]: model },
     );
@@ -207,6 +186,11 @@ export class JoinBuilder<S extends Sources> {
     alias: string,
     on: Record<string, string>,
   ): JoinClause {
+    if (Object.keys(on).length === 0) {
+      throw new Error(
+        `Joining "${model.tablename}" as "${alias}" needs a condition: name at least one pair of columns.`,
+      );
+    }
     return {
       kind,
       table: aliasOf(model)?.tablename ?? model.tablename,
@@ -274,10 +258,17 @@ export class JoinBuilder<S extends Sources> {
     ) as JoinBuilder<S> & { readonly __row: NonNullable<S[A]> };
   }
 
-  /** Filter by `alias.column` references (object form) or an `and`/`or`/`not`. */
+  /**
+   * Filter by `alias.column` references (object form) or an `and`/`or`/`not`.
+   *
+   * A second call narrows the first — both have to match.
+   */
   where(input: JoinWhereInput<S> | Condition): JoinBuilder<S> {
     return new JoinBuilder<S>(
-      { ...this.node, where: toCondNode(input as Record<string, unknown>) },
+      {
+        ...this.node,
+        where: narrow(this.node.where, input as Record<string, unknown>),
+      },
       this.sources,
     );
   }
@@ -327,8 +318,9 @@ export function join<C extends ModelClass, A extends string>(
       orderBy: [],
       limit: undefined,
       offset: undefined,
-      names: withAliasNames(undefined, alias, model),
-      codecs: withAliasCodecs(undefined, alias, model),
+      names: withAlias(undefined, alias, columnNamesOf(model)),
+      codecs: withAlias(undefined, alias, codecsOf(model)),
+      kinds: withAlias(undefined, alias, kindsOf(model)),
     },
     { [alias]: model },
   );

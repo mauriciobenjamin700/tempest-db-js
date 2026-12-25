@@ -31,7 +31,7 @@ You get two columns:
 const row = await articles.create({ title: "hello" });  // no timestamps passed
 row.createdAt;  // Date
 await articles.update({ id: row.id }, { title: "hi" });
-// UPDATE articles SET "title" = ?, "updatedAt" = CURRENT_TIMESTAMP WHERE ...
+// UPDATE articles SET "title" = ?, "updatedAt" = now() WHERE ...
 ```
 
 !!! info "`onUpdate` is applied on the write path, not in the schema"

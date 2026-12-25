@@ -7,6 +7,8 @@
  * update, delete and join all share one condition language.
  */
 
+import { hasBrand } from "./brand.js";
+import type { SqlExpression } from "./index.js";
 import type { Operator, WhereInput } from "./query.js";
 
 /** Field-map condition (implicit AND of its entries). */
@@ -115,6 +117,9 @@ export type CondNode =
 
 const CONDITION = Symbol.for("tempest-db-js.condition");
 
+/** The mark of an {@link Expression}. */
+const OPERAND = Symbol.for("tempest-db-js.operand");
+
 /** A composed condition produced by `and`/`or`/`not`. */
 export interface Condition {
   readonly [CONDITION]: true;
@@ -133,6 +138,56 @@ export function isCondition(value: unknown): value is Condition {
 /** Normalize a where argument (object form or `Condition`) to a `CondNode`. */
 export function toCondNode(input: Condition | Record<string, unknown>): CondNode {
   return isCondition(input) ? input.node : { kind: "fields", fields: input };
+}
+
+/**
+ * Add a condition to the one a builder already carries.
+ *
+ * A second `.where()` narrows: replacing the first would drop a filter without a
+ * trace, and on an `UPDATE` or a `DELETE` that widens what is written.
+ *
+ * @param current The condition so far, if any.
+ * @param input The condition to add.
+ * @returns Both, joined by `AND`.
+ */
+export function narrow(
+  current: CondNode | undefined,
+  input: Condition | Record<string, unknown>,
+): CondNode {
+  const added: CondNode = toCondNode(input);
+  if (!current) return added;
+  const parts = current.kind === "and" ? current.parts : [current];
+  return { kind: "and", parts: [...parts, added] };
+}
+
+/**
+ * Whether a condition has the same answer for every row, whatever the row holds.
+ *
+ * An empty object and an empty `and()` are always true, an empty `or()` is always
+ * false, and `not` swaps the two. It has to be known **before** rendering: a branch
+ * that makes its siblings irrelevant must not leave their parameters behind.
+ *
+ * @param node The condition.
+ * @returns The constant answer, or `undefined` when it depends on the row.
+ */
+export function constantCondition(node: CondNode): boolean | undefined {
+  switch (node.kind) {
+    case "fields":
+      return Object.keys(node.fields).length === 0 ? true : undefined;
+    case "not": {
+      const inner = constantCondition(node.part);
+      return inner === undefined ? undefined : !inner;
+    }
+    case "and":
+    case "or": {
+      const decisive = node.kind === "or";
+      const parts = node.parts.map(constantCondition);
+      if (parts.includes(decisive)) return decisive;
+      return parts.includes(undefined) ? undefined : !decisive;
+    }
+    default:
+      return undefined;
+  }
 }
 
 function wrap(node: CondNode): Condition {
@@ -187,6 +242,16 @@ export function isExpression(value: unknown): value is Expression {
  * parameter, so `.eq(probe)` stays safe by default.
  */
 export class Expression<T = unknown> {
+  /** Recognise an instance of another copy of the library. See {@link hasBrand}. */
+  static [Symbol.hasInstance](value: unknown): boolean {
+    return hasBrand(value, OPERAND);
+  }
+
+  /** The mark {@link hasBrand} looks for. */
+  get [OPERAND](): true {
+    return true;
+  }
+
   /** Phantom: the value type this expression produces, read only by the types. */
   declare readonly __t?: T;
 
@@ -224,7 +289,10 @@ export class Expression<T = unknown> {
   lte(operand: unknown): Condition {
     return this.compare("lte", operand);
   }
-  /** `LIKE` — `%` and `_` in the operand are wildcards. */
+  /**
+   * `LIKE` — `%` and `_` in the operand are wildcards, `\` escapes them. Case-sensitive
+   * on PostgreSQL; not on SQLite, for ASCII letters.
+   */
   like(pattern: string | Expression): Condition {
     return this.compare("like", pattern);
   }
@@ -386,16 +454,19 @@ export function caseWhen<Row = Record<string, unknown>>(
  * // WHERE CAST("externalId" AS INTEGER) = $1
  * ```
  */
-export function cast(operand: Expression | string, to: CastType): Expression {
+export function cast(operand: FunctionArg, to: CastType): Expression {
   return new Expression({ kind: "cast", operand: toArg(operand), to });
 }
 
 /** Function names are interpolated verbatim, so they must be plain identifiers. */
 const FUNCTION_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
+/** What a function takes: a column name, an expression, or a `sql.*` fragment. */
+export type FunctionArg = Expression | SqlExpression | string;
+
 /** Coerce a function argument: a bare string is a column, everything else a value. */
-function toArg(arg: Expression | string): ExprNode {
-  return typeof arg === "string" ? { kind: "column", name: arg } : arg.node;
+function toArg(arg: FunctionArg): ExprNode {
+  return typeof arg === "string" ? { kind: "column", name: arg } : toExprNode(arg);
 }
 
 /**
@@ -412,7 +483,7 @@ function toArg(arg: Expression | string): ExprNode {
  * @returns An expression for the call.
  * @throws Error When `name` is not a plain SQL identifier.
  */
-function call(name: string, ...args: (Expression | string)[]): Expression {
+function call(name: string, ...args: FunctionArg[]): Expression {
   if (!FUNCTION_NAME.test(name)) {
     throw new Error(
       `fn.call() takes a plain SQL function name; got ${JSON.stringify(name)}.`,
@@ -436,17 +507,17 @@ function call(name: string, ...args: (Expression | string)[]): Expression {
  */
 export const fn = {
   /** `lower(x)`. */
-  lower: (arg: Expression | string): Expression => call("lower", arg),
+  lower: (arg: FunctionArg): Expression => call("lower", arg),
   /** `upper(x)`. */
-  upper: (arg: Expression | string): Expression => call("upper", arg),
+  upper: (arg: FunctionArg): Expression => call("upper", arg),
   /** `trim(x)`. */
-  trim: (arg: Expression | string): Expression => call("trim", arg),
+  trim: (arg: FunctionArg): Expression => call("trim", arg),
   /** `length(x)`. */
-  length: (arg: Expression | string): Expression => call("length", arg),
+  length: (arg: FunctionArg): Expression => call("length", arg),
   /** `abs(x)`. */
-  abs: (arg: Expression | string): Expression => call("abs", arg),
+  abs: (arg: FunctionArg): Expression => call("abs", arg),
   /** `coalesce(a, b, ...)`. */
-  coalesce: (...args: (Expression | string)[]): Expression => call("coalesce", ...args),
+  coalesce: (...args: FunctionArg[]): Expression => call("coalesce", ...args),
   /**
    * Any other SQL function, by name. Portability is the caller's problem —
    * `date_trunc` is PostgreSQL, `strftime` is SQLite.
@@ -454,7 +525,15 @@ export const fn = {
   call,
 } as const;
 
-/** Combine conditions with `AND`. */
+/**
+ * Combine conditions with `AND`.
+ *
+ * With no condition at all it is always true, as an empty conjunction is: a list of
+ * filters built at runtime can end up empty and still mean "no restriction".
+ *
+ * @param inputs The conditions.
+ * @returns The combined condition.
+ */
 export function and<Row = Record<string, unknown>>(
   ...inputs: WhereArg<NoInfer<Row>>[]
 ): Condition {
@@ -464,7 +543,16 @@ export function and<Row = Record<string, unknown>>(
   });
 }
 
-/** Combine conditions with `OR`. */
+/**
+ * Combine conditions with `OR`.
+ *
+ * With no condition at all it is always **false**: "any of these" over an empty list
+ * matches nothing, the way `{ in: [] }` does. A part that is always true (an empty
+ * object, an empty `and()`) makes the whole `OR` always true.
+ *
+ * @param inputs The conditions.
+ * @returns The combined condition.
+ */
 export function or<Row = Record<string, unknown>>(
   ...inputs: WhereArg<NoInfer<Row>>[]
 ): Condition {
@@ -474,7 +562,14 @@ export function or<Row = Record<string, unknown>>(
   });
 }
 
-/** Negate a condition with `NOT`. */
+/**
+ * Negate a condition with `NOT`.
+ *
+ * The negation of a condition that is always true (`{}`, `and()`) matches nothing.
+ *
+ * @param input The condition.
+ * @returns Its negation.
+ */
 export function not<Row = Record<string, unknown>>(
   input: WhereArg<NoInfer<Row>>,
 ): Condition {

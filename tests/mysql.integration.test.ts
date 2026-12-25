@@ -8,7 +8,7 @@
  *   docker run -d -e MYSQL_ROOT_PASSWORD=test -e MYSQL_DATABASE=tdbjs -p 3307:3306 mysql:8
  *   TEST_MYSQL_URL=mysql://root:test@localhost:3307/tdbjs npm test
  */
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import {
   type AsyncDriver,
   type AsyncEngine,
@@ -19,8 +19,10 @@ import {
   column,
   createEngine,
   del,
+  escapeLike,
   fn,
   insert,
+  not,
   select,
   sql,
   update,
@@ -45,6 +47,13 @@ class Note extends Model {
   body = column.text().notNull();
 }
 
+class Doc extends Model {
+  static override tablename = "docs";
+  static override naming = "snake_case" as const;
+  id = column.integer().primaryKey();
+  theData = column.json<unknown>();
+}
+
 describe.skipIf(!url)("MySQL — real execution", () => {
   let engine: AsyncEngine;
   let driver: AsyncDriver;
@@ -52,10 +61,10 @@ describe.skipIf(!url)("MySQL — real execution", () => {
   beforeAll(async () => {
     engine = createEngine(url as string);
     driver = (engine as unknown as { driver: AsyncDriver }).driver;
-    for (const table of ["tasks", "notes"]) {
+    for (const table of ["tasks", "notes", "docs"]) {
       await driver.execute(`DROP TABLE IF EXISTS \`${table}\``, []);
     }
-    for (const model of [Task, Note]) {
+    for (const model of [Task, Note, Doc]) {
       for (const stmt of renderOperation(
         { kind: "create_table", table: reflectTable(model) },
         "mysql",
@@ -66,10 +75,65 @@ describe.skipIf(!url)("MySQL — real execution", () => {
   });
 
   afterAll(async () => {
-    for (const table of ["tasks", "notes"]) {
+    for (const table of ["tasks", "notes", "docs"]) {
       await driver.execute(`DROP TABLE IF EXISTS \`${table}\``, []);
     }
     await engine.close();
+  });
+
+  it("gives back every kind of JSON value, and finds a row by it", async () => {
+    const session = engine.session();
+    const values = [
+      "hello",
+      "",
+      "123",
+      "null",
+      '{"a":1}',
+      true,
+      7,
+      [true, "x"],
+      { a: "1" },
+    ];
+    for (const [index, theData] of values.entries()) {
+      const id = index + 1;
+      const row = await session
+        .execute(insert(Doc).values({ id, theData }).returning())
+        .one();
+      expect(row).toEqual({ id, theData });
+    }
+    for (const [index, theData] of values.entries()) {
+      const id = index + 1;
+      const found = await session
+        .execute(select(Doc, ["id"]).where({ theData: { eq: theData } }))
+        .all();
+      expect(found, JSON.stringify(theData)).toEqual([{ id }]);
+    }
+    const matching = (where: unknown) =>
+      session.execute(select(Doc, ["id"]).where(where as never)).all();
+    expect(await matching({ theData: { like: "%ell%" } })).toEqual([{ id: 1 }]);
+    const others = await matching(not({ theData: { like: "%ell%" } } as never));
+    expect(others).toHaveLength(values.length - 1);
+  });
+
+  it("matches a literal with escapeLike and iContains", async () => {
+    const session = engine.session();
+    await session
+      .execute(
+        insert(Note).values([
+          { id: "00000000-0000-0000-0000-0000000000a1", body: "50% off" },
+          { id: "00000000-0000-0000-0000-0000000000a2", body: "50 units" },
+        ]),
+      )
+      .rowsAffected();
+    for (const body of [
+      { like: `${escapeLike("50%")}%` },
+      { ilike: `${escapeLike("50%")}%` },
+      { iContains: "50%" },
+    ]) {
+      const found = await session.execute(select(Note, ["body"]).where({ body })).all();
+      expect(found).toEqual([{ body: "50% off" }]);
+    }
+    await session.execute(del(Note).unguarded()).rowsAffected();
   });
 
   it("creates the snake_case schema and round-trips a plain insert", async () => {
@@ -88,6 +152,18 @@ describe.skipIf(!url)("MySQL — real execution", () => {
     const rows = await session.execute(select(Task).where({ ownerName: "Ana" })).all();
     expect(rows[0]?.title).toBe("ship");
     expect(rows[0]?.done).toBe(false);
+  });
+
+  it("reads back the right row of inserts that run together in a transaction", async () => {
+    const titles = ["a", "b", "c", "d"];
+    const rows = await engine.transaction((tx) =>
+      Promise.all(
+        titles.map((title) =>
+          tx.execute(insert(Task).values({ ownerName: "ana", title }).returning()).one(),
+        ),
+      ),
+    );
+    expect(rows.map((row) => row.title)).toEqual(titles);
   });
 
   it("honors .returning() on a single-row insert via LAST_INSERT_ID", async () => {
@@ -328,5 +404,124 @@ describe.skipIf(!url)("MySQL — real execution", () => {
       .execute(del(Task).where({ ownerName: "queue" }))
       .rowsAffected();
     expect(removed).toBe(6);
+  });
+});
+
+class Entry extends Model {
+  static override tablename = "entries";
+  id = column.bigInteger().primaryKey();
+  day = column.date();
+  at = column.datetime();
+}
+
+describe.skipIf(!url)("MySQL — values a round trip used to change", () => {
+  const zone = process.env.TZ;
+  let engine: AsyncEngine;
+
+  beforeAll(async () => {
+    process.env.TZ = "America/Sao_Paulo";
+    engine = createEngine(url as string);
+    const session = engine.session();
+    await session.raw("DROP TABLE IF EXISTS entries").all();
+    for (const ddl of renderOperation(
+      { kind: "create_table", table: reflectTable(Entry) },
+      "mysql",
+    )) {
+      await session.raw(ddl).all();
+    }
+  });
+
+  beforeEach(async () => {
+    await engine.session().raw("DELETE FROM entries").all();
+  });
+
+  afterAll(async () => {
+    await engine.session().raw("DROP TABLE IF EXISTS entries").all();
+    await engine.close();
+    if (zone === undefined) Reflect.deleteProperty(process.env, "TZ");
+    else process.env.TZ = zone;
+  });
+
+  it("closes twice without an error, used or not", async () => {
+    for (const statements of [0, 3]) {
+      const own = createEngine(url as string);
+      const queries = Array.from({ length: statements }, () =>
+        own.session().raw("SELECT 1 AS one").all(),
+      );
+      await Promise.all(queries);
+      await own.close();
+      await own.close();
+    }
+  });
+
+  it("keeps a 64-bit integer exact, and a small one a number in raw()", async () => {
+    const session = engine.session();
+    const ids = [1n, 9_007_199_254_740_993n, 9_223_372_036_854_775_807n];
+    await session.execute(insert(Entry).values(ids.map((id) => ({ id }))));
+    const rows = await session.execute(select(Entry).orderBy("id")).all();
+    expect(rows.map((row) => row.id)).toEqual(ids);
+    const raw = await session.raw("SELECT id FROM entries ORDER BY id").all();
+    expect(raw).toEqual([{ id: 1 }, { id: ids[1] }, { id: ids[2] }]);
+  });
+
+  it("keeps the day of a date when the process is west of Greenwich", async () => {
+    expect(new Date(0).getTimezoneOffset()).toBeGreaterThan(0);
+    const session = engine.session();
+    const day = new Date("2026-01-15T00:00:00.000Z");
+    const at = new Date("2026-01-15T10:20:30.000Z");
+    await session.execute(insert(Entry).values({ id: 1n, day, at }));
+    const stored = await session
+      .raw("SELECT DATE_FORMAT(day, '%Y-%m-%d') AS day FROM entries")
+      .one();
+    expect(stored).toEqual({ day: "2026-01-15" });
+    const row = await session.execute(select(Entry).where({ day })).one();
+    expect(row).toEqual({ id: 1n, day, at });
+    expect(await session.raw("SELECT day FROM entries").one()).toEqual({ day });
+  });
+
+  it("undoes the work of a savepoint and of a repository on the outer session", async () => {
+    const session = engine.session();
+    const entries = new BaseRepository(Entry, session);
+    await session.transaction(async (tx) => {
+      await entries.create({ id: 1n });
+      await tx.beginNested(async () => entries.create({ id: 2n }));
+      await tx
+        .beginNested(async () => {
+          await entries.create({ id: 3n });
+          throw new Error("only this");
+        })
+        .catch(() => undefined);
+    });
+    expect((await entries.list()).map((row) => row.id)).toEqual([1n, 2n]);
+    await expect(
+      session.transaction(async () => {
+        await entries.create({ id: 4n });
+        throw new Error("boom");
+      }),
+    ).rejects.toThrow("boom");
+    expect(await entries.count()).toBe(2);
+  });
+});
+
+describe.skipIf(!url)("MySQL — closing the engine", () => {
+  it("stays closed when nothing had run before", async () => {
+    const engine = createEngine(url as string);
+    await engine.close();
+    await expect(engine.session().raw("SELECT 1").all()).rejects.toThrow(
+      /CONNECTION_ENDED/,
+    );
+    await expect(engine.transaction(async () => 1)).rejects.toThrow(/CONNECTION_ENDED/);
+    await engine.close();
+  });
+
+  it("answers what was sent before, and nothing after", async () => {
+    const engine = createEngine(url as string, { pool: { size: 1 } });
+    const session = engine.session();
+    const sent = [1, 2, 3].map((n) => session.raw("SELECT ? AS n", [n]).one());
+    const closing = engine.close();
+    await expect(session.raw("SELECT 1").all()).rejects.toThrow(/CONNECTION_ENDED/);
+    expect(await Promise.all(sent)).toEqual([{ n: 1 }, { n: 2 }, { n: 3 }]);
+    await closing;
+    await expect(session.raw("SELECT 1").all()).rejects.toThrow(/CONNECTION_ENDED/);
   });
 });

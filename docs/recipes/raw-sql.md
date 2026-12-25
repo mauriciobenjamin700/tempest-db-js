@@ -93,6 +93,12 @@ const claimed = await session
 claimed[0].createdAt instanceof Date;  // true
 ```
 
+!!! info "Inteiros de 64 bits sem `as`"
+
+    No SQLite e no MySQL um inteiro vem como `number` enquanto ele o representa com
+    exatidão, e como `bigint` acima de 2^53. No PostgreSQL um `BIGINT` vem como texto,
+    qualquer que seja o tamanho: é assim que o `postgres.js` o entrega.
+
 ## Quando *não* usar
 
 `raw` é a exceção, não o padrão. Antes de alcançá-lo, confira se o builder já

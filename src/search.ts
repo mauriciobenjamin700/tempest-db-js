@@ -43,10 +43,9 @@ export interface ContainsOptions {
  * Escape the `LIKE` wildcards in a literal, for use with `like` / `ilike`.
  *
  * `%` and `_` are wildcards, and `\` escapes them — so a user searching for
- * `100%` matches every row unless the literal is escaped first. The pattern this
- * produces is meant to be used with an `ESCAPE '\'` clause, which is what the
- * {@link ContainsOptions} operator emits; PostgreSQL assumes that escape by
- * default, SQLite has none until it is given one.
+ * `100%` matches every row unless the literal is escaped first. Every `like` and
+ * `ilike` this package compiles reads `\` as the escape character, so the result can
+ * go into any of them, on any dialect.
  *
  * @param value The literal the user typed.
  * @returns The same text with `\`, `%` and `_` escaped.

@@ -7,10 +7,12 @@
  */
 
 export {
+  type CheckIR,
   type ColumnIR,
   type DefaultIR,
   emptySchema,
   type ForeignKeyIR,
+  type IndexIR,
   type NamedConstraint,
   reflectSchema,
   reflectTable,
@@ -24,19 +26,24 @@ export {
   invertAll,
   IrreversibleMigration,
   type Operation,
+  type RepairFix,
 } from "./operations.js";
 
 export {
+  type RenderContext,
   renderColumnDef,
   renderColumnType,
   renderDefault,
   renderOperation,
 } from "./ddl.js";
 
-export { diffSchema } from "./diff.js";
+export { diffSchema, type DiffOptions } from "./diff.js";
+
+export { planMigration, type PlanOptions } from "./plan.js";
 
 export {
   CyclicMigrationGraph,
+  DuplicateRevision,
   heads,
   type RevisionNode,
   topoOrder,
@@ -48,6 +55,10 @@ export {
   makeRevisionId,
   type MigrationDraft,
 } from "./codegen.js";
+
+export { type FailureDetails, type FailureState, MigrationFailed } from "./failure.js";
+
+export type { Direction as MigrationDirection } from "./migration.js";
 
 export {
   AsyncMigrationRunner,
@@ -73,12 +84,12 @@ export { applyOperation, replaySchema } from "./replay.js";
 export {
   applyRenames,
   detectRenames,
+  detectSchemaRenames,
   type RenameCandidate,
 } from "./renames.js";
 
-export {
-  type CliConfig,
-  type CliResult,
-  defineMigrationConfig,
-  runMigrationCli,
-} from "./cli.js";
+export { type CliResult, runMigrationCli } from "./cli.js";
+
+export { type CliConfig, defineMigrationConfig, type MigrationConfig } from "./config.js";
+
+export { loadMigrations } from "./files.js";

@@ -41,6 +41,12 @@ session.execute(
 The first argument is the conflicting column(s) (a unique/PK constraint). The
 second is what to overwrite on conflict.
 
+The patch is a write like `update().set()`: a [custom type](custom-types.md) is converted,
+a column with [`.onUpdate(...)`](timestamps.md) that the patch does not name takes that
+value — an upsert that hits a stored row refreshes its `updatedAt` — and a key whose value
+is `undefined` is left out. A patch with no column throws; `onConflictDoNothing` is the one
+that keeps the row.
+
 !!! tip "Combine with RETURNING"
 
     `.returning()` works alongside — grab the final row (inserted or updated):
@@ -97,11 +103,37 @@ insert(Outbound)
 
 See the [durable queue recipe](queue.md) for the full use case.
 
+## Reading the stored row and the incoming one
+
+Two rows meet in a `DO UPDATE`. A bare column is the **stored** one; `sql.excluded` is the
+one being inserted — in the patch and in `updateWhere` alike:
+
+```ts
+import { col, sql } from "tempest-db-js";
+
+insert(Reading)
+  .values(readings)
+  .onConflictDoUpdate(
+    ["sensor"],
+    {
+      value: sql.excluded("value"),
+      samples: sql.expr`${col("samples")} + 1`,
+    },
+    { updateWhere: { readAt: { lt: sql.excluded("readAt") } } },  // newer readings only
+  );
+// DO UPDATE SET "value" = excluded."value", "samples" = "readings"."samples" + 1
+//  WHERE "readings"."readAt" < excluded."readAt"
+```
+
 ## Portability
 
 `ON CONFLICT` works identically on **SQLite** and **PostgreSQL** — the dialect
 emits the same clause, predicate included. The `SET` values are parameterized
 (bound after the row values), never interpolated.
+
+The index predicate is the exception: a value in `where`/`indexWhere` is written into the
+statement, quoted, the way `CREATE INDEX` writes it. The database has to recognize the
+predicate of an index in it, and SQLite does not recognize one with a parameter.
 
 !!! warning "MySQL"
 

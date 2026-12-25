@@ -85,6 +85,23 @@ Each of these throws an **explicit error**, never degrading silently:
 - **Plain upsert** via `ON DUPLICATE KEY UPDATE`.
 - **[Column names](naming.md)** and the naming strategy.
 
+## Dates and large integers
+
+`mysql2` delivers a `DATE` as midnight in the process's zone, and rounds a `BIGINT`
+beyond 2^53. Here both arrive as on the other databases: the date is midnight **UTC** of
+its day, and the integer is exact, a `bigint` when a `number` cannot hold it. The same
+goes for `session.raw`.
+
+If you asked the driver for text (`driverOptions: { dateStrings: true }` or
+`bigNumberStrings: true`), you still get text. A `typeCast` of your own replaces all of
+this.
+
+!!! warning "Dates written by earlier versions"
+
+    A `Date` was stored as the day it has in the process's zone. West of Greenwich,
+    midnight UTC became the day **before**. Those rows are not corrected: check the ones
+    that came from a process outside UTC.
+
 ## DDL differences
 
 The renderer emits `INT`/`BIGINT`, `VARCHAR(n)`, `DATETIME`, `TINYINT(1)` for

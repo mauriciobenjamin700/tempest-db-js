@@ -6,7 +6,7 @@ Every table in tempest-db-js is a **class** that extends `Model`. The class fiel
 ## Step 1 — Declare the table
 
 ```ts
-import { Model, column } from "tempest-db-js";
+import { Model, column, sql } from "tempest-db-js";
 
 class User extends Model {
   static tablename = "users";
@@ -14,7 +14,7 @@ class User extends Model {
   name = column.text().notNull();
   age = column.integer().notNull();
   nickname = column.text();                  // no .notNull() → nullable
-  createdAt = column.timestamp().default(new Date());
+  createdAt = column.timestamp().default(sql.now());
 }
 ```
 
@@ -66,9 +66,11 @@ generic types. Each one is a **distinct SQL type** mapped to the right TS type:
     - `varchar(n)` is bounded (`VARCHAR(n)`); `text` is unbounded (`TEXT`) — distinct
       SQL types, just like in SQLAlchemy.
     - `bigInteger` maps to **`bigint`** (not `number`) to preserve 64 bits without
-      losing precision.
+      losing precision. An `integer` column that holds a value beyond 2^53 throws when
+      read: a `number` could only round it.
     - `numeric`/`decimal` map to **`string`** — JS has no exact decimal, and
-      stringifying preserves precision instead of throwing it into a float.
+      stringifying preserves precision instead of throwing it into a float. Declare the
+      scale: see [Decimals on SQLite](#decimals-on-sqlite).
     - `enum("admin", "user")` infers the **literal union** `"admin" | "user"`.
 
 And the modifiers that change the **inferred shape** or the behavior:
@@ -80,6 +82,58 @@ And the modifiers that change the **inferred shape** or the behavior:
 | `.default(v)` | Default on insert → optional on insert. Accepts a value or a {@link sql} expression. |
 | `.onUpdate(v)` | Reapplies the value on every UPDATE (e.g. `updated_at`). |
 | `.identity()` | The database numbers the column → non-nullable and optional on insert. |
+
+### Decimals on SQLite
+
+PostgreSQL and MySQL store the exact decimal. SQLite has no such type: it stores `10.50`
+as the number `10.5`, with 15 significant digits. tempest-db-js covers the difference at
+both ends:
+
+```ts
+class Product extends Model {
+  static override tablename = "products";
+  id = column.integer().primaryKey();
+  price = column.numeric(10, 2);
+}
+
+await session.execute(insert(Product).values({ id: 1, price: "10.50" }));
+(await session.execute(select(Product))).one().price; // "10.50"
+```
+
+- **On read**, the value comes out with the declared scale, rounded to it the way
+  PostgreSQL does when it stores one.
+- **On write**, a decimal with more than 15 significant digits throws
+  `ValidationError` instead of being silently rounded.
+
+!!! warning "Without a scale, SQLite loses the trailing zeros"
+
+    `column.numeric()` does not say how many decimals to show: `"10.50"` comes back as
+    `"10.5"` on SQLite, and as `"10.50"` on PostgreSQL. On MySQL, `DECIMAL` without a
+    scale keeps no decimals at all. Declare `column.numeric(10, 2)`.
+
+### A `date` is a day
+
+`column.date()` stores the **day** of the `Date`, in UTC, and gives it back as midnight
+UTC. A time that comes with it is dropped on write, on every database:
+
+```ts
+const noon = new Date("2026-01-15T12:00:00Z");
+await holidays.create({ id: 1, day: noon });
+
+(await holidays.getById(1)).day;            // 2026-01-15T00:00:00.000Z
+await holidays.list({ day: noon });         // finds it: an equality compares the day
+await holidays.list({ day: { lt: noon } }); // finds it: midnight comes before noon
+```
+
+`eq`, `ne`, `in` and `notIn` ask for the day. `lt`, `lte`, `gt`, `gte` and `between` take
+the time of the operand into account, so `{ lt: new Date() }` includes today.
+
+!!! info "Older SQLite rows with a time"
+
+    Up to 0.11.3, SQLite stored the time as well. Those rows are read as their day and
+    found by it, in every comparison. What needs them normalized is a unique key, an
+    upsert, `orderBy` and grouping:
+    [Dates written by 0.11](../recipes/timestamps.en.md#dates-written-by-011-on-sqlite).
 
 ### A column the database numbers (`identity`)
 
@@ -107,7 +161,7 @@ the model.
 ### Portable defaults (`sql`)
 
 Beyond constant values, `.default()` accepts **portable expressions** from the
-`sql` namespace — the dialect renders the right SQL (`CURRENT_TIMESTAMP` on SQLite,
+`sql` namespace — the dialect renders the right SQL (`strftime(...)` on SQLite,
 `now()` on Postgres). It's the equivalent of SQLAlchemy's `func.now()`/`server_default`.
 
 ```ts
@@ -127,6 +181,12 @@ Available expressions: `sql.now()`, `sql.currentDate()`, `sql.currentTime()`,
 `sql.uuidv4()`, and `sql.raw("...")` (escape hatch). The default is **stored on the
 column** (`column.createdAt.defaultValue`) — it's what feeds the migration IR in
 Phase 6.
+
+!!! warning "`.default(new Date())` is not the time of the insert"
+
+    The model is read once, when the process starts, and its date goes into every row. It is
+    also another one in every process, so each `revision --autogenerate` finds a different
+    default and `check` never passes; both warn about it. Use `sql.now()`.
 
 ## Step 3 — Infer the row type (SELECT)
 

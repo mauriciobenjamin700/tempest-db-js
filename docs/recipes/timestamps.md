@@ -5,13 +5,14 @@ atualizada pela última vez — mas setar isso na mão em todo `insert`/`update`
 esquecer e fácil de errar.
 
 **Solução:** deixe o **banco** preencher, com defaults portáveis (`sql.now()`) e
-`onUpdate(...)`. O tempest-db-js renderiza a SQL certa por dialeto (`CURRENT_TIMESTAMP`
-no SQLite, `now()` no PostgreSQL).
+`onUpdate(...)`. O tempest-db-js renderiza a SQL certa por dialeto (`strftime(...)` no
+SQLite, `now()` no PostgreSQL).
 
 ## A teoria em uma frase
 
 - `.default(sql.now())` → o valor é preenchido **no INSERT** se você não passar nada.
-- `.onUpdate(sql.now())` → o valor é **reaplicado a cada UPDATE**, automaticamente.
+- `.onUpdate(sql.now())` → o valor é **reaplicado a cada UPDATE**, automaticamente —
+  inclusive no `DO UPDATE` de um [upsert](upsert.md).
 
 É o mesmo modelo do `server_default` + `onupdate` do SQLAlchemy.
 
@@ -81,6 +82,87 @@ console.log(fresh.updatedAt > fresh.createdAt); // true — updatedAt avançou s
     repetida no fim do horário de verão é ambígua, e mudar o `TimeZone` do servidor muda o
     significado das linhas antigas. `column.datetime({ timezone: true })` (`TIMESTAMPTZ`)
     não tem nenhum dos dois problemas.
+
+!!! info "No SQLite, uma data é um texto"
+
+    O SQLite não tem tipo para data e hora: a coluna guarda o texto
+    `2026-01-31T10:00:00.000Z`, e `sql.now()` grava nesse mesmo formato.
+    `sql.currentDate()` grava o dia como uma coluna `date` o guarda,
+    `2026-01-31T00:00:00.000Z`.
+
+    Uma tabela criada fora do pacote costuma ter `DEFAULT CURRENT_TIMESTAMP`, que grava
+    `2026-01-31 10:00:00`, em UTC. O pacote lê esse texto como UTC, e um filtro
+    (`eq`, `gt`, `in`, `between`…) sobre a coluna acerta as linhas dos dois formatos,
+    ainda usando o índice. O que o banco faz sozinho com o texto continua errado dentro
+    do mesmo dia: `orderBy`, `min`/`max`, comparação entre duas colunas e SQL cru. Se a
+    tabela mistura os dois formatos, converta as linhas antigas e troque o default:
+
+    ```sql
+    UPDATE articles
+    SET "createdAt" = strftime('%Y-%m-%dT%H:%M:%fZ', "createdAt")
+    WHERE "createdAt" NOT LIKE '%T%';
+    ```
+
+## Datas gravadas pela 0.11 no SQLite
+
+Até a 0.11.3, uma `column.date()` no SQLite guardava a hora do `Date` recebido:
+`2026-01-31T15:30:00.000Z`. O pacote agora grava a meia-noite, e lê uma linha antiga como o
+dia dela. Uma comparação (`eq`, `ne`, `in`, `lt`, `between`, um `join`…) encontra as linhas
+dos dois tipos. Quem usa a coluna só como dia não tem nada a mudar nos filtros.
+
+!!! danger "Se você filtrava pela hora, mude a coluna antes de atualizar"
+
+    Uma linha antiga agora vale como a **meia-noite** do dia dela, e `lt`, `lte`, `gt`, `gte`
+    e `between` podem escolher outras linhas. Com uma linha gravada em 31/01 às 15h,
+    `delete({ day: { lt: new Date("2026-01-31T12:00:00Z") } })` não a apagava na 0.11 e a
+    apaga agora. Se a hora importa, declare a coluna como `column.datetime()` antes de
+    atualizar, e não rode o `UPDATE` abaixo: ele descarta a hora.
+
+O que o SQLite faz sozinho com o texto ainda vê dois valores diferentes para o mesmo dia:
+
+- uma **chave única**, e com ela o `bulkUpsert` e o `onConflictDoUpdate`: a linha antiga não
+  é reconhecida como a mesma, e entra uma segunda;
+- `groupBy`, `distinct` e a ordem de duas linhas do mesmo dia.
+
+Se a coluna está em um desses casos, normalize-a uma vez, com um backup à mão:
+
+```sql
+UPDATE bookings
+SET day = substr(day, 1, 10) || 'T00:00:00.000Z'
+WHERE day NOT LIKE '%T00:00:00.000Z';
+```
+
+!!! tip "Indexe um dia que junta duas tabelas"
+
+    No SQLite, um `join` compara duas colunas `date` por um intervalo, para encontrar as
+    linhas dos dois tipos. O SQLite usa um índice da tabela para isso, mas não cria um
+    temporário como faz com `=`. Se o dia é a **única** chave do join, crie um índice nele em
+    uma das duas tabelas: sem nenhum, duas tabelas de 5.000 linhas levam segundos.
+
+### Quando o UPDATE responde `UNIQUE constraint failed`
+
+A tabela já tem duas linhas para o mesmo dia, distintas só pela hora. O `UPDATE` não muda
+nada quando falha. Liste-as antes, aqui para uma chave única sobre `(room, day)`:
+
+```sql
+SELECT room, substr(day, 1, 10) AS day, group_concat(id) AS ids
+FROM bookings
+WHERE room IS NOT NULL AND day IS NOT NULL
+GROUP BY room, substr(day, 1, 10)
+HAVING count(*) > 1;
+```
+
+Qual delas fica é decisão da aplicação: junte nela o que importa e apague o resto. Para
+ficar com a mais nova de cada dia, pelo `id`:
+
+```sql
+DELETE FROM bookings
+WHERE room IS NOT NULL AND day IS NOT NULL
+  AND id NOT IN (SELECT max(id) FROM bookings GROUP BY room, substr(day, 1, 10));
+```
+
+Depois rode o `UPDATE` de novo. Faça tudo em uma transação, e olhe o que o `SELECT` devolve
+antes do `DELETE`: depois do commit não há como desfazer.
 
 ## Variações úteis
 

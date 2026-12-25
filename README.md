@@ -12,7 +12,7 @@
 You define a model **once**, as a class — tempest-db-js infers everything else:
 
 ```ts
-import { Model, column, type InferModel, type InferInsert } from "tempest-db-js";
+import { Model, column, sql, type InferModel, type InferInsert } from "tempest-db-js";
 
 class User extends Model {
   static tablename = "users";
@@ -20,7 +20,7 @@ class User extends Model {
   name = column.text().notNull();
   age = column.integer().notNull();
   nickname = column.text();                 // nullable
-  createdAt = column.timestamp().default(new Date());
+  createdAt = column.timestamp().default(sql.now());
 }
 
 type UserRow    = InferModel<typeof User>;
@@ -82,8 +82,8 @@ Typed extras, each with a [docs recipe](https://mauriciobenjamin700.github.io/te
 - **Query surface** — CTEs (`cte` / `cteRecursive`, for walking a tree in one statement), window functions through `select().compute({ rank: over(rowNumber(), …) })`, set operations (`union`/`intersect`/`except`) with branch shapes checked at compile time, `exists`/`scalar` subqueries, `caseWhen`/`cast`, and writes that read another table (`insert().fromSelect`, `update().from`, `del().using`).
 - **Text search** — `contains(["name", "email"], term)` tokenizes and **escapes** what the user typed (a raw `ilike` turns `100%` into "everything"), and `fullText`/`fullTextRank` use PostgreSQL's `to_tsvector`/`ts_rank`, falling back to substring matching elsewhere.
 - **`parseIntegrityError`** — reads the driver's error back into `{ violation, constraint, columns }`, so `409 {"code":"EMAIL_TAKEN","field":"email"}` does not need a regex per service.
-- **Repository signals, audit and multi-tenancy** — `onSignal(Model, "postSave", …)` (a throwing `preSave` vetoes the write), an append-only audit trail with a before/after diff written in the change's own transaction, and `TenantScopedRepository`, which injects the tenant into every read and stamps it on every write.
-- **Transactional outbox** — `outboxModel(...)` plus a relay (`claim`/`markSent`/`markFailed`) whose concurrent workers take disjoint batches.
+- **Repository signals, audit and multi-tenancy** — `onSignal(Model, "postSave", …)` (a throwing `preSave` vetoes the write), an append-only audit trail with a before/after diff written on the change's own session, so both commit or neither does inside a `transaction()`, and `TenantScopedRepository`, which injects the tenant into every read and stamps it on every write.
+- **Transactional outbox** — `outboxModel(...)` plus a relay (`claim`/`markSent`/`markFailed`) whose concurrent workers take disjoint batches, and whose claims are leases: a dead worker's events are handed out again.
 - **Unit of work (opt-in)** — `session.unitOfWork()` gives an identity map and a batched `flush()`; the plain-object default is unchanged.
 - **Durable queues** — `select(Job).where(...).limit(10).forUpdate({ skipLocked: true })` inside a transaction hands each worker a disjoint batch, and `set({ attempts: sql.raw("attempts + 1") })` increments in the database instead of read-modify-write. SQLite throws rather than emitting an unlocked `SELECT`.
 - **Partial-index upsert** — `onConflictDoNothing(["consumer", "idempotencyKey"], { where: { idempotencyKey: { isNull: false } } })` repeats the index predicate PostgreSQL requires to match a **partial** unique index as a conflict target.
@@ -98,28 +98,36 @@ Typed extras, each with a [docs recipe](https://mauriciobenjamin700.github.io/te
 
 ## Migrations CLI
 
-Alembic-style migrations ship with a `tempest-db` binary, running on **every dialect** — point it at a config that exports your driver (sync or async), dialect, migrations, and models:
+Alembic-style migrations ship with a `tempest-db` binary, running on **every dialect** — point it at a config with your driver (sync or async), dialect, models, and the directory of the migrations:
 
 ```ts
-// tempest-db.config.mjs
+// tempest-db.config.ts
+import { createEngine } from "tempest-db-js";
 import { defineMigrationConfig } from "tempest-db-js/migrations";
-import { NodeSqliteDriver } from "tempest-db-js";
-import { migrations } from "./migrations/index.js";
-import { User } from "./models.js";
+import { User } from "./models.ts";
+
+const engine = createEngine(process.env.DATABASE_URL ?? "sqlite:///app.db");
 
 export default defineMigrationConfig({
-  driver: NodeSqliteDriver.open("app.db"),
-  dialect: "sqlite",
-  migrations,
+  driver: engine.driver,
+  dialect: engine.dialect,
+  migrations: "./migrations",
   models: [User],
 });
 ```
 
 ```bash
-npx tempest-db revision -m "add users" --autogenerate   # detects renames interactively
-npx tempest-db upgrade                                   # apply pending migrations
-npx tempest-db current | history | heads | check
+npm pkg set type=module                # the config is an ES module
+npx tempest-db revision -m "create users" --autogenerate --out migrations
+npx tempest-db upgrade                 # apply pending migrations
+npx tempest-db upgrade --sql           # print the script instead, for sqlite3 or psql
+npx tempest-db downgrade 1             # revert the last one
+npx tempest-db current                 # also: history, heads, check
 ```
+
+Every file of the directory is a migration, so there is no list to keep. Node 22.18 and later run TypeScript by themselves; on an older one install `tsx`, which the command finds. A `tempest-db.config.mjs` works too, and then the migrations are written in JavaScript.
+
+Renames are asked about on a terminal. Each migration and the row that records it run in one transaction, under a lock on PostgreSQL and SQLite. An argument a command does not take is an error, and nothing runs.
 
 HTTP integration recipes (Hono, Express, Fastify) live in the [docs](https://mauriciobenjamin700.github.io/tempest-db-js/).
 

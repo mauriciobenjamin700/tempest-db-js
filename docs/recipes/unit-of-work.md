@@ -40,9 +40,44 @@ agendar(await users.getById(1));      // ❌ erro de compilação
 
 !!! info "Diff por valor, não por referência"
 
-    `Date` e `Uint8Array` são comparados por **conteúdo**: reatribuir a mesma data não
-    conta como mudança. Comparar por referência faria toda linha com `Date` ser reescrita
-    a cada flush.
+    Cada coluna é comparada pelo que ela **grava**: reatribuir a mesma data não conta como
+    mudança, e mexer num objeto por dentro (`doc.meta.tags.push("x")`,
+    `doc.seenAt.setTime(0)`) conta. Vale também para `customType`, comparado pelo valor
+    do `toDb`.
+
+## Depois do flush, o objeto tem o que o banco gravou
+
+As colunas que você não informou aparecem preenchidas: default do banco num insert,
+`updatedAt` renovado num update, o resultado de uma expressão SQL.
+
+```ts
+const post = uow.add(Post, { id: 10, userId: 1, title: "novo" });
+await uow.flush();
+post.createdAt;                          // o default do banco
+
+post.views = sql.raw("views + 1") as never;
+await uow.flush();
+post.views;                              // 1, não a expressão
+```
+
+O que será escrito é decidido **quando o `flush()` começa**. O que você mudar enquanto
+ele roda fica no objeto e sai no próximo. Um segundo `flush()` da mesma unit of work
+antes de o primeiro terminar lança, e também um segundo `add` com uma chave que ainda
+espera ser gravada: uma das duas linhas se perderia.
+
+## Mudar a chave primária
+
+Funciona como qualquer coluna: o `UPDATE` procura a linha pela chave com que ela foi
+carregada, e depois do flush `get()` a encontra pela nova.
+
+```ts
+ana.id = 7;
+await uow.flush();                       // UPDATE ... SET id = 7 WHERE id = 1
+await uow.get(User, 7) === ana;          // true
+```
+
+Para trocar uma linha por outra de mesma chave, use `remove()` da antiga e `add()` da
+nova: o flush apaga antes de inserir.
 
 !!! warning "A ordem é inserts → updates → deletes, não uma ordenação topológica"
 
@@ -55,6 +90,12 @@ agendar(await users.getById(1));      // ❌ erro de compilação
     Tudo roda numa transação. Um statement que falha faz rollback do conjunto, e o estado
     rastreado fica **intacto** — dá para corrigir e chamar `flush()` de novo.
 
+!!! warning "Rollback depois do flush"
+
+    Um `flush()` dentro de um `transaction()` seu entra nessa transação. Se ela sofrer
+    rollback **depois** do flush, os objetos ficam à frente do banco: chame `clear()` e
+    carregue de novo.
+
 !!! tip "Escopo explícito"
 
     Um `unitOfWork()` por request, por job, por caso de uso. Nada global; nada
@@ -65,4 +106,5 @@ agendar(await users.getById(1));      // ❌ erro de compilação
 - `session.unitOfWork()` → identity map + change log.
 - `get`/`track`/`add`/`remove`, e um `flush()` numa transação.
 - Update escreve **só** o que mudou; nada mudou ⇒ nenhum statement.
+- Depois do flush, o objeto tem os valores gravados, defaults incluídos.
 - O caminho padrão de objeto simples não muda em nada. 🚀

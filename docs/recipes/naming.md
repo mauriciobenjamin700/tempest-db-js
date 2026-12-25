@@ -85,8 +85,10 @@ row.consumerName;  // ✅ propriedade, não "consumer_name"
 
 Cobertura completa: `select` (projeção, `where`, `orderBy`, `groupBy`,
 agregações), `insert` (colunas, `ON CONFLICT` target e predicado, `returning`),
-`update` (`set` e `where`), `del`, joins (qualificação `"alias"."coluna"`),
-`BaseRepository`, active-record, e o **IR das migrações**.
+`update` (`set` e `where`), `del`, joins (qualificação `"alias"."coluna"`), a
+referência com ponto a outra tabela (`col("users.createdAt")` numa subquery
+correlacionada, as colunas de um `UPDATE ... FROM`), `BaseRepository`, active-record,
+e o **IR das migrações**.
 
 !!! check "Sem drift falso"
 

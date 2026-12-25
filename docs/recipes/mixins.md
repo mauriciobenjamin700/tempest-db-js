@@ -30,7 +30,7 @@ Você ganha duas colunas:
 const row = await articles.create({ title: "olá" });  // não passa timestamp nenhum
 row.createdAt;  // Date
 await articles.update({ id: row.id }, { title: "oi" });
-// UPDATE articles SET "title" = ?, "updatedAt" = CURRENT_TIMESTAMP WHERE ...
+// UPDATE articles SET "title" = ?, "updatedAt" = now() WHERE ...
 ```
 
 !!! info "`onUpdate` é aplicado na escrita, não no schema"

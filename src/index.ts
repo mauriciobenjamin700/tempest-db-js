@@ -8,13 +8,15 @@
  * This is a SPIKE, not the final API. It validates the type machinery only.
  */
 
-import { toCalendarDate } from "./calendar-date.js";
+import { hasBrand } from "./brand.js";
+import { CalendarDate } from "./calendar-date.js";
 import {
   type CondNode,
   type Condition,
   type ExprNode,
   toCondNode,
 } from "./conditions.js";
+import { markerFor } from "./storage-marks.js";
 
 /** Phantom marker carrying the static TS type a column maps to. */
 declare const TYPE: unique symbol;
@@ -106,7 +108,7 @@ export interface ColumnType {
 /**
  * A portable default expression. The token is dialect-neutral; the renderer
  * (Phase 4/6) maps it to the right SQL per database — e.g. `"now"` becomes
- * `CURRENT_TIMESTAMP` on SQLite and `now()` on PostgreSQL. Use `{ raw }` as an
+ * a `strftime(...)` on SQLite and `now()` on PostgreSQL. Use `{ raw }` as an
  * escape hatch for a verbatim SQL fragment, or `{ parts }` for a parameterized
  * fragment built by the `sql.expr` tagged template (one bound parameter per gap
  * between consecutive parts).
@@ -139,6 +141,9 @@ export type DefaultValue =
  * how `Condition` is branded, so the check is a symbol lookup, not duck typing.
  */
 const EXPRESSION = Symbol.for("tempest-db-js.expression");
+
+/** The mark of a {@link Column}. */
+const COLUMN = Symbol.for("tempest-db-js.column");
 
 /**
  * A SQL expression, usable both as a column default (`.default(sql.now())`) and
@@ -198,9 +203,9 @@ export function isSqlExpression(value: unknown): value is SqlExpression {
  * `.default(sql.now())` and `.set({ updatedAt: sql.now() })` both work.
  */
 export const sql = {
-  /** Current timestamp at insert (`CURRENT_TIMESTAMP` / `now()`). */
+  /** The current instant, in the form the database stores a `Date`. */
   now: (): SqlExpression => expression("now"),
-  /** Current date. */
+  /** The current day, in the form the database stores a `date`. */
   currentDate: (): SqlExpression => expression("current_date"),
   /** Current time. */
   currentTime: (): SqlExpression => expression("current_time"),
@@ -208,14 +213,14 @@ export const sql = {
   uuidv4: (): SqlExpression => expression("uuidv4"),
   /**
    * The **incoming** value of a column, valid only inside an upsert's
-   * `onConflictDoUpdate` patch.
+   * `onConflictDoUpdate` — in the patch and in `updateWhere`.
    *
    * A multi-row upsert cannot spell the new value as a literal — each row has its
    * own — so the assignment has to name the row being inserted:
    * `EXCLUDED."total"` on PostgreSQL and SQLite, `VALUES(total)` on MySQL.
    *
    * @param column The column's property name.
-   * @returns The expression, for use as a write value.
+   * @returns The expression, for use as a write value or as an operand.
    */
   excluded: (column: string): SqlExpression => expression({ excluded: column }),
   /**
@@ -231,7 +236,8 @@ export const sql = {
   /**
    * A parameterized SQL expression, written as a tagged template. Static text is
    * SQL; every `${...}` interpolation becomes a bound parameter, so the fragment
-   * is injection-safe by construction.
+   * is injection-safe by construction. An interpolated expression (`col()`,
+   * another `sql.*`) is rendered in place.
    *
    * Cannot be used as a column default — a `DEFAULT` clause has nowhere to bind
    * parameters; use {@link sql.raw} there.
@@ -314,6 +320,16 @@ function parseReference(ref: string, options?: ForeignKeyOptions): ForeignKeyRef
  * used purely for inference.
  */
 class Column<T, F extends ColumnFlags = ColumnFlags> {
+  /** Recognise an instance of another copy of the library. See {@link hasBrand}. */
+  static [Symbol.hasInstance](value: unknown): boolean {
+    return hasBrand(value, COLUMN);
+  }
+
+  /** The mark {@link hasBrand} looks for. */
+  get [COLUMN](): true {
+    return true;
+  }
+
   /** Phantom: never read at runtime, only inspected by the type system. */
   declare readonly [TYPE]: T;
 
@@ -354,6 +370,23 @@ class Column<T, F extends ColumnFlags = ColumnFlags> {
       patch.codec !== undefined ? patch.codec : this.codec,
       patch.identityMode !== undefined ? patch.identityMode : this.identityMode,
     );
+  }
+
+  /**
+   * Turn a value written in the model into the one the database stores.
+   *
+   * It goes straight to the DDL or to an `UPDATE`, neither of which knows the
+   * column's custom type, so a domain value is converted here. A `date` loses its
+   * time of day for the same reason: SQLite would store it.
+   */
+  private declared(value: T | DefaultValue): DefaultValue {
+    if (isDefaultValue(value)) return value;
+    const codec = this.type.kind === "date" ? storageCodec(this) : this.codec;
+    const stored: unknown = codec ? codec.toDb(value) : value;
+    return {
+      kind: "literal",
+      value: stored instanceof CalendarDate ? new CalendarDate(stored.toDay()) : stored,
+    };
   }
 
   primaryKey(): Column<T, F & { primaryKey: true; hasDefault: true }> {
@@ -468,9 +501,7 @@ class Column<T, F extends ColumnFlags = ColumnFlags> {
     if (this.identityMode !== null) {
       throw new Error("A column takes a default or identity(), not both.");
     }
-    const resolved: DefaultValue = isDefaultValue(value)
-      ? value
-      : { kind: "literal", value };
+    const resolved: DefaultValue = this.declared(value);
     if (bindsParameters(resolved)) {
       throw new Error(
         "sql.expr`...` binds parameters and cannot be a column default — use sql.raw() for a verbatim DEFAULT expression.",
@@ -491,9 +522,7 @@ class Column<T, F extends ColumnFlags = ColumnFlags> {
    * @throws Error When given a `sql.expr` fragment (see {@link Column.default}).
    */
   onUpdate(value: T | DefaultValue): Column<T, F> {
-    const resolved: DefaultValue = isDefaultValue(value)
-      ? value
-      : { kind: "literal", value };
+    const resolved: DefaultValue = this.declared(value);
     if (bindsParameters(resolved)) {
       throw new Error(
         "sql.expr`...` binds parameters and cannot be an onUpdate default — use sql.raw() for a verbatim expression.",
@@ -564,6 +593,7 @@ export function customType<Domain, Stored>(spec: {
       base.reference,
       base.dbName,
       codec,
+      base.identityMode,
     );
   };
 }
@@ -572,23 +602,26 @@ export function customType<Domain, Stored>(spec: {
 const codecCache = new WeakMap<ModelClass, Record<string, ColumnCodec> | null>();
 
 /**
- * What a `date` column does to a value on its way in, over the codec it declares.
+ * Run a column type's marker over the codec the column declares.
  *
- * @param codec The column's own codec, if it has one.
- * @returns A codec that marks the stored value as a calendar day.
+ * @param column The column.
+ * @returns The conversion of the column, or `null` when it has none.
  */
-function dateCodec(codec: ColumnCodec | null): ColumnCodec {
+function storageCodec(column: Column<unknown>): ColumnCodec | null {
+  const { codec } = column;
+  const mark = markerFor(column.type);
+  if (!mark) return codec;
   return {
-    toDb: (value) => toCalendarDate(codec ? codec.toDb(value) : value),
+    toDb: (value) => mark(codec ? codec.toDb(value) : value),
     fromDb: codec ? codec.fromDb : (value) => value,
   };
 }
 
 /**
  * How each column of a model converts a value, by property name: the custom types,
- * and `date`, whose day has to survive the trip to the server.
+ * and the ones that reach the driver marked, `date` and JSON.
  *
- * `null` when the model has neither, which is the common case — the write path
+ * `null` when the model has none, which is the common case — the write path
  * skips the whole conversion step on that answer.
  *
  * @param model The model class.
@@ -600,7 +633,7 @@ export function codecsOf(model: ModelClass): Record<string, ColumnCodec> | null 
   const codecs: Record<string, ColumnCodec> = {};
   let found = false;
   for (const [prop, col] of Object.entries(columnsOf(model))) {
-    const codec = col.type.kind === "date" ? dateCodec(col.codec) : col.codec;
+    const codec = storageCodec(col);
     if (codec) {
       codecs[prop] = codec;
       found = true;
@@ -608,6 +641,38 @@ export function codecsOf(model: ModelClass): Record<string, ColumnCodec> | null 
   }
   const result = found ? codecs : null;
   codecCache.set(model, result);
+  return result;
+}
+
+/** The types a comparison depends on: how the value beside the column is written. */
+const COMPARED_KINDS: ReadonlySet<ColumnTypeKind> = new Set([
+  "date",
+  "datetime",
+  "timestamp",
+  "json",
+  "numeric",
+]);
+
+/** The type of some columns, by property name. */
+export type ColumnKinds = Readonly<Record<string, ColumnTypeKind>>;
+
+/** The compared types of a model, or `null` if none. */
+const kindCache = new WeakMap<ModelClass, ColumnKinds | null>();
+
+/**
+ * The type of each column whose comparisons depend on it, by property name.
+ *
+ * @param model The model class.
+ * @returns The types, or `null` when no column of the model needs it.
+ */
+export function kindsOf(model: ModelClass): ColumnKinds | null {
+  const cached = kindCache.get(model);
+  if (cached !== undefined) return cached;
+  const kinds = Object.entries(columnsOf(model))
+    .map(([prop, col]): [string, ColumnTypeKind] => [prop, col.type.kind])
+    .filter(([, kind]) => COMPARED_KINDS.has(kind));
+  const result = kinds.length > 0 ? Object.fromEntries(kinds) : null;
+  kindCache.set(model, result);
   return result;
 }
 
@@ -1063,11 +1128,22 @@ export function dbColumn(names: NameMap | null | undefined, prop: string): strin
  * @throws Error When the model declares no primary key.
  */
 export function primaryKeysOf(model: ModelClass): string[] {
+  return [...keysOf(model)];
+}
+
+/** Memoized primary keys, by property name. */
+const keysCache = new WeakMap<ModelClass, readonly string[]>();
+
+/** The primary key of a model; every write asks for it. */
+function keysOf(model: ModelClass): readonly string[] {
+  const cached = keysCache.get(model);
+  if (cached) return cached;
   const keys: string[] = [];
   for (const [name, col] of Object.entries(columnsOf(model))) {
     if (col.flags.primaryKey) keys.push(name);
   }
   if (keys.length === 0) throw new Error(`${model.tablename} has no primary key`);
+  keysCache.set(model, keys);
   return keys;
 }
 
@@ -1088,7 +1164,7 @@ export function primaryKeyFilter(
   model: ModelClass,
   id: unknown,
 ): Record<string, unknown> {
-  const keys = primaryKeysOf(model);
+  const keys = keysOf(model);
   const asObject =
     typeof id === "object" && id !== null && !Array.isArray(id) && !(id instanceof Date)
       ? (id as Record<string, unknown>)
@@ -1203,11 +1279,13 @@ export {
   cast,
   type CastType,
   col,
+  type CondFields,
   type CondNode,
   type Condition,
   Expression,
   type ExprNode,
   fn,
+  type FunctionArg,
   isCondition,
   isExpression,
   not,
@@ -1234,27 +1312,33 @@ export {
 export {
   Agg,
   type AggregateTerm,
+  type ArrayOperators,
   avg,
+  type BaseOperators,
   count,
   type LockClause,
   type LockOptions,
   max,
   min,
   exists,
+  type ExpressionValue,
   firstOf,
   type FirstOfOptions,
   isSubquery,
   notExists,
   scalar,
   type SubqueryLike,
+  type Operand,
   type Operator,
   type OperatorsFor,
   OPERATORS,
+  type OrderedOperators,
   type OrderTerm,
   type SelectNode,
   SelectBuilder,
   select,
   type SortDirection,
+  type StringOperators,
   type Subquery,
   sum,
   type WhereInput,
@@ -1263,6 +1347,7 @@ export {
 export {
   DeleteBuilder,
   type DeleteNode,
+  type ExtraSource,
   del,
   InsertBuilder,
   type InsertNode,
@@ -1307,6 +1392,12 @@ export {
   type QueryNode,
   SqliteDialect,
 } from "./dialect.js";
+
+export type {
+  ColumnScope,
+  SourceColumns,
+  SourceMap,
+} from "./column-scope.js";
 
 export {
   type ColRef,
@@ -1357,6 +1448,7 @@ export {
 } from "./signals.js";
 
 export {
+  type Branch as SetBranch,
   except,
   intersect,
   SetBuilder,
@@ -1373,6 +1465,7 @@ export {
   OutboxRepository,
   type OutboxStatus,
   outboxModel,
+  type PendingOptions,
 } from "./outbox.js";
 
 export {
@@ -1428,6 +1521,8 @@ export { aliasOf, aliased } from "./aliased.js";
 
 export { type FlushResult, type Tracked, UnitOfWork } from "./unit-of-work.js";
 
+export { InvalidCursor } from "./cursor.js";
+
 export {
   BaseRepository,
   type BulkInsertIgnoreOptions,
@@ -1436,10 +1531,10 @@ export {
   type ChangesSinceFilter,
   type CursorPage,
   type CursorPaginationFilter,
-  InvalidCursor,
   type PaginationFilter,
   type PaginationResult,
   RecordNotFound,
+  type UpdatedRows,
 } from "./repository.js";
 
 export {
@@ -1492,3 +1587,4 @@ export {
   toAsyncDriver,
   type TransactionOptions,
 } from "./engine.js";
+export { TransactionError } from "./transaction-context.js";

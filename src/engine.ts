@@ -12,6 +12,7 @@
  */
 
 import { createRequire } from "node:module";
+import { CalendarDate } from "./calendar-date.js";
 import { col, fn } from "./conditions.js";
 import { type BaseDialect, getDialect } from "./dialect.js";
 import {
@@ -22,11 +23,32 @@ import {
 } from "./explain.js";
 import { type ModelClass, columnNamesOf, columnsOf } from "./index.js";
 import type { JoinBuilder, JoinNode } from "./join.js";
-import type { InsertBuilder, InsertNode, UpdateBuilder } from "./mutations.js";
+import type {
+  InsertBuilder,
+  InsertNode,
+  UpdateBuilder,
+  UpdateNode,
+} from "./mutations.js";
+import { inexactDigits, mayBeRounded, narrowInteger, narrowIntegers } from "./numbers.js";
+import { OpenCursors } from "./open-cursors.js";
 import { createPostgresDriver } from "./postgres-driver.js";
+import { type RowQuery, aliasShapes } from "./projection.js";
 import { type SelectBuilder, select } from "./query.js";
-import { type AggregateShape, coerceAggregateRow, coerceRow } from "./serialize.js";
+import { engineClosed } from "./row-feed.js";
+import { ValidationError, coerceAliasedRow, coerceRow } from "./serialize.js";
+import { SessionStream } from "./session-stream.js";
 import type { SetBuilder } from "./setops.js";
+import { queueSqlite } from "./sqlite-queue.js";
+import { StatementCache } from "./statement-cache.js";
+import {
+  TransactionBlock,
+  TransactionError,
+  type TransactionScope,
+  type TransactionStream,
+  findTransaction,
+  runInTransaction,
+} from "./transaction-context.js";
+import { endedByDatabase, watchTransaction } from "./transaction-watch.js";
 import { UnitOfWork } from "./unit-of-work.js";
 import { type Dialect, type ParsedDatabaseUrl, parseDatabaseUrl } from "./url.js";
 
@@ -43,6 +65,13 @@ export interface DriverResult {
   readonly rows: Record<string, unknown>[];
   /** Rows affected by an INSERT/UPDATE/DELETE. */
   readonly changes: number;
+  /**
+   * What the server says it did, when the driver reports it.
+   *
+   * It is how PostgreSQL tells that a `COMMIT` was refused: with no error, and
+   * `ROLLBACK` here.
+   */
+  readonly command?: string | undefined;
 }
 
 /** A synchronous driver (SQLite). */
@@ -53,6 +82,13 @@ export interface SyncDriver {
     sql: string,
     params: readonly unknown[],
   ): IterableIterator<Record<string, unknown>>;
+  /**
+   * Whether the connection has a transaction open.
+   *
+   * SQLite ends one on its own for some errors. A driver that cannot tell leaves the
+   * rest of the block to be saved statement by statement.
+   */
+  inTransaction?(): boolean;
   close(): void;
 }
 
@@ -68,7 +104,8 @@ export interface AsyncDriver {
    * Reserve a single pinned connection for the duration of a transaction.
    * Pooled drivers (PostgreSQL) MUST implement this so `BEGIN`/`COMMIT` and the
    * statements between them all run on the same connection. Single-connection
-   * drivers (SQLite) may omit it — `transaction` then runs on the shared handle.
+   * drivers may omit it — `transaction` then runs on the shared handle, and nothing
+   * keeps concurrent callers out of it.
    */
   reserve?(): Promise<ReservedAsyncDriver>;
   close(): Promise<void>;
@@ -80,28 +117,46 @@ export interface ReservedAsyncDriver extends AsyncDriver {
   release(): Promise<void>;
 }
 
-/** Encode a JS value into something a SQLite driver can bind. */
+/**
+ * Encode a JS value into something a SQLite driver can bind.
+ *
+ * SQLite stores a date as text and compares it as text, so a `date` is always
+ * written as midnight of its day: the form rows already have, and the only one two
+ * rows of the same day share.
+ */
 function encodeSqliteParam(value: unknown): unknown {
   if (value === undefined || value === null) return null;
   if (typeof value === "boolean") return value ? 1 : 0;
+  if (value instanceof CalendarDate) return `${value.toDay()}T00:00:00.000Z`;
   if (value instanceof Date) return value.toISOString();
   if (value instanceof Uint8Array) return value;
   if (typeof value === "object") return JSON.stringify(value);
   return value; // number, bigint, string
 }
 
+/** A prepared statement of `node:sqlite`, and how it reads integers. */
+interface NodeStatement {
+  // biome-ignore lint/suspicious/noExplicitAny: node:sqlite StatementSync has no shipped types here.
+  readonly stmt: any;
+  /** Whether it returns rows, which decides between `all()` and `run()`. */
+  readonly reader: boolean;
+  /** Whether integers come as `bigint`, to be narrowed here. */
+  exact: boolean;
+}
+
+/** Make a statement return exact integers from now on. */
+function readExactly(prepared: NodeStatement): void {
+  prepared.stmt.setReadBigInts(true);
+  prepared.exact = true;
+}
+
 /** SQLite driver backed by Node's built-in `node:sqlite` (zero install). */
 export class NodeSqliteDriver implements SyncDriver {
   // biome-ignore lint/suspicious/noExplicitAny: node:sqlite DatabaseSync has no shipped types here.
   private readonly db: any;
-  /**
-   * Prepared-statement cache keyed by SQL text. tempest-db-js always
-   * parameterizes, so a query shape maps to one stable SQL string — reusing the
-   * compiled statement avoids re-`prepare()` on every call (the dominant cost of
-   * per-row inserts and point lookups).
-   */
-  // biome-ignore lint/suspicious/noExplicitAny: node:sqlite StatementSync has no shipped types here.
-  private readonly statements = new Map<string, any>();
+  private readonly statements = new StatementCache<NodeStatement>();
+  private readonly cursors = new OpenCursors();
+  private closed = false;
 
   // biome-ignore lint/suspicious/noExplicitAny: accept an already-open DatabaseSync handle.
   constructor(database: any) {
@@ -128,36 +183,83 @@ export class NodeSqliteDriver implements SyncDriver {
     );
   }
 
-  /** Return the cached prepared statement for `sql`, preparing it on first use. */
-  // biome-ignore lint/suspicious/noExplicitAny: statement type is unavailable here.
-  private prepare(sql: string): any {
-    const cached = this.statements.get(sql);
-    if (cached) return cached;
+  /** Prepare a statement, and learn how it has to be run. */
+  private prepare(sql: string): NodeStatement {
     const stmt = this.db.prepare(sql);
-    this.statements.set(sql, stmt);
-    return stmt;
+    const reader: boolean = stmt.columns ? stmt.columns().length > 0 : returnsRows(sql);
+    const prepared: NodeStatement = { stmt, reader, exact: false };
+    if (/\breturning\b/i.test(sql)) readExactly(prepared);
+    return prepared;
   }
 
   execute(sql: string, params: readonly unknown[]): DriverResult {
-    const stmt = this.prepare(sql);
+    const prepared = this.statements.get(sql, () => this.prepare(sql));
     const bound = params.map(encodeSqliteParam);
-    if (returnsRows(sql)) {
-      return { rows: stmt.all(...bound) as Record<string, unknown>[], changes: 0 };
-    }
-    const info = stmt.run(...bound);
+    if (prepared.reader) return { rows: this.read(prepared, bound), changes: 0 };
+    const info = prepared.stmt.run(...bound);
     return { rows: [], changes: Number(info.changes ?? 0) };
   }
 
-  *iterate(
+  /**
+   * Read every row, with exact integers.
+   *
+   * `node:sqlite` refuses to round an integer beyond 2^53: it throws. Asking for
+   * exact ones from the start would make a `bigint` of every integer of every
+   * query, so a query runs plainly until the first time that happens, and exactly
+   * from there on. A write with `RETURNING` cannot run twice, so that one never
+   * runs plainly.
+   */
+  private read(prepared: NodeStatement, bound: unknown[]): Record<string, unknown>[] {
+    if (!prepared.exact) {
+      try {
+        return prepared.stmt.all(...bound);
+      } catch (error) {
+        if ((error as { code?: unknown }).code !== "ERR_OUT_OF_RANGE") throw error;
+        readExactly(prepared);
+      }
+    }
+    return prepared.stmt.all(...bound).map(narrowIntegers);
+  }
+
+  /**
+   * Read rows one by one.
+   *
+   * The statement is not the cached one: it stays busy until the last row, and
+   * running the same query meanwhile would reset it or be refused.
+   */
+  iterate(
     sql: string,
     params: readonly unknown[],
   ): IterableIterator<Record<string, unknown>> {
-    const stmt = this.prepare(sql);
-    const bound = params.map(encodeSqliteParam);
-    yield* stmt.iterate(...bound) as IterableIterator<Record<string, unknown>>;
+    return this.cursors.read(() => {
+      const stmt = this.db.prepare(sql);
+      stmt.setReadBigInts(true);
+      return stmt.iterate(...params.map(encodeSqliteParam));
+    });
   }
 
+  /**
+   * Whether a transaction is open.
+   *
+   * Before Node 22.16 `node:sqlite` does not say it, so it is found out by opening one,
+   * which SQLite refuses inside of another.
+   */
+  inTransaction(): boolean {
+    if (typeof this.db.isTransaction === "boolean") return this.db.isTransaction;
+    try {
+      this.db.exec("BEGIN");
+    } catch {
+      return true;
+    }
+    this.db.exec("ROLLBACK");
+    return false;
+  }
+
+  /** Close the database, ending what is still being read. Again does nothing. */
   close(): void {
+    if (this.closed) return;
+    this.closed = true;
+    this.cursors.close();
     this.statements.clear();
     this.db.close();
   }
@@ -178,9 +280,11 @@ export class NodeSqliteDriver implements SyncDriver {
 export class BetterSqliteDriver implements SyncDriver {
   // biome-ignore lint/suspicious/noExplicitAny: the peer dep's types are optional here.
   private readonly db: any;
-  /** Prepared-statement cache keyed by SQL text — see {@link NodeSqliteDriver}. */
   // biome-ignore lint/suspicious/noExplicitAny: see above.
-  private readonly statements = new Map<string, any>();
+  private readonly statements = new StatementCache<any>();
+  /** The cached statements that read integers as `bigint`, to be narrowed here. */
+  private readonly exact = new WeakSet<object>();
+  private readonly cursors = new OpenCursors();
 
   // biome-ignore lint/suspicious/noExplicitAny: accept an already-open Database handle.
   constructor(database: any) {
@@ -218,55 +322,94 @@ export class BetterSqliteDriver implements SyncDriver {
     );
   }
 
-  /** Return the cached prepared statement for `sql`, preparing it on first use. */
+  /** Prepare a statement, and choose how it reads integers. */
   // biome-ignore lint/suspicious/noExplicitAny: statement type is optional here.
   private prepare(sql: string): any {
-    const cached = this.statements.get(sql);
-    if (cached) return cached;
     const stmt = this.db.prepare(sql);
-    this.statements.set(sql, stmt);
+    if (stmt.reader && !stmt.readonly) this.readExactly(stmt);
     return stmt;
   }
 
   execute(sql: string, params: readonly unknown[]): DriverResult {
-    const stmt = this.prepare(sql);
+    const stmt = this.statements.get(sql, () => this.prepare(sql));
     const bound = params.map(encodeSqliteParam);
-    // better-sqlite3 throws when all()/run() is called on the wrong statement
-    // kind, and it already knows which is which — ask it instead of guessing.
-    if (stmt.reader) {
-      return { rows: stmt.all(...bound) as Record<string, unknown>[], changes: 0 };
-    }
+    if (stmt.reader) return { rows: this.read(stmt, bound), changes: 0 };
     const info = stmt.run(...bound);
     return { rows: [], changes: Number(info.changes ?? 0) };
   }
 
-  *iterate(
+  /** Make a statement return exact integers from now on. */
+  // biome-ignore lint/suspicious/noExplicitAny: statement type is optional here.
+  private readExactly(stmt: any): void {
+    stmt.safeIntegers(true);
+    this.exact.add(stmt);
+  }
+
+  /**
+   * Read every row, with exact integers.
+   *
+   * `better-sqlite3` rounds an integer beyond 2^53 without saying so. As in
+   * {@link NodeSqliteDriver}, a query runs plainly until one shows up, and exactly
+   * from there on; a write with `RETURNING` cannot run twice, so that one never
+   * runs plainly.
+   */
+  // biome-ignore lint/suspicious/noExplicitAny: statement type is optional here.
+  private read(stmt: any, bound: unknown[]): Record<string, unknown>[] {
+    if (!this.exact.has(stmt)) {
+      const rows: Record<string, unknown>[] = stmt.all(...bound);
+      if (!mayBeRounded(rows)) return rows;
+      this.readExactly(stmt);
+    }
+    return stmt.all(...bound).map(narrowIntegers);
+  }
+
+  /**
+   * Read rows one by one.
+   *
+   * The statement is not the cached one: it stays busy until the last row, and
+   * running the same query meanwhile would reset it or be refused.
+   */
+  iterate(
     sql: string,
     params: readonly unknown[],
   ): IterableIterator<Record<string, unknown>> {
-    const stmt = this.prepare(sql);
-    const bound = params.map(encodeSqliteParam);
-    yield* stmt.iterate(...bound) as IterableIterator<Record<string, unknown>>;
+    return this.cursors.read(() =>
+      this.db
+        .prepare(sql)
+        .safeIntegers(true)
+        .iterate(...params.map(encodeSqliteParam)),
+    );
   }
 
+  /** Whether a transaction is open. */
+  inTransaction(): boolean {
+    return this.db.inTransaction;
+  }
+
+  /** Close the database, ending what is still being read. */
   close(): void {
+    this.cursors.close();
     this.statements.clear();
     this.db.close();
   }
 }
 
+/** What may come before the first keyword of a statement. */
+const LEADING_COMMENTS = /^(?:\s+|--[^\n]*(?:\n|$)|\/\*[\s\S]*?\*\/)*/;
+
 /**
- * True when a statement yields rows.
+ * Tell by its text whether a statement returns rows.
  *
- * `node:sqlite` needs this decided up front (`all()` vs `run()`), and getting it
- * wrong is silent: a statement that returns rows, run through `run()`, reports
- * zero rows instead of failing. So the list covers every row-producing form —
- * `WITH` (a CTE query), `EXPLAIN`, `VALUES` and `TABLE`, not only `SELECT`.
+ * For a Node whose `node:sqlite` cannot say it (before 22.16). `all()` or `run()`
+ * has to be chosen up front, and getting it wrong is silent: a query sent through
+ * `run()` reports zero rows instead of failing. So the list covers every
+ * row-producing form, not only `SELECT`.
  */
 function returnsRows(sql: string): boolean {
   return (
-    /^\s*(select|with|values|table|pragma|explain)\b/i.test(sql) ||
-    /\breturning\b/i.test(sql)
+    /^(select|with|values|table|pragma|explain)\b/i.test(
+      sql.replace(LEADING_COMMENTS, ""),
+    ) || /\breturning\b/i.test(sql)
   );
 }
 
@@ -315,11 +458,66 @@ interface JoinRunnable {
   readonly sources: Readonly<Record<string, ModelClass>>;
 }
 
+/** The `numeric` columns of each model, by property name. */
+const numericColumns = new WeakMap<ModelClass, readonly string[]>();
+
+/** The `numeric` columns of a model, looked up once. */
+function numericsOf(model: ModelClass): readonly string[] {
+  let names = numericColumns.get(model);
+  if (!names) {
+    names = Object.entries(columnsOf(model))
+      .filter(([, column]) => column.type.kind === "numeric")
+      .map(([name]) => name);
+    numericColumns.set(model, names);
+  }
+  return names;
+}
+
+/** Every set of column values a write carries. */
+function writtenRows(node: InsertNode | UpdateNode): readonly Record<string, unknown>[] {
+  if (node.kind === "update") return [node.set];
+  const update = node.onConflict?.update;
+  return update && update !== "nothing" ? [...node.values, update] : node.values;
+}
+
+/**
+ * Compile a builder's statement.
+ *
+ * On SQLite, a write is checked first for a decimal it would round: the column
+ * promises an exact one, and the database says nothing when it is not.
+ *
+ * @param dialect The dialect to compile for.
+ * @param builder The builder to run.
+ * @returns The statement and its parameters.
+ * @throws ValidationError When SQLite cannot hold a `numeric` value exactly.
+ */
+function compileFor(
+  dialect: BaseDialect,
+  builder: unknown,
+): ReturnType<BaseDialect["compile"]> {
+  const { node, source } = builder as SingleBuilder;
+  if (dialect.name === "sqlite" && (node.kind === "insert" || node.kind === "update")) {
+    const issues: string[] = [];
+    for (const name of numericsOf(source)) {
+      for (const row of writtenRows(node)) {
+        const digits = inexactDigits(row[name]);
+        if (digits === null) continue;
+        issues.push(
+          `"${name}" got ${JSON.stringify(row[name])}, which has ${digits} significant digits; SQLite keeps 15 of a decimal and would round it. Store it as text, or as an integer in its smallest unit.`,
+        );
+      }
+    }
+    if (issues.length > 0) throw new ValidationError(source.tablename, issues);
+  }
+  return dialect.compile(node);
+}
+
 /** Split one flat `alias.column` row into a coerced composite `{ alias: {...} }`. */
 function splitJoinRow(
   node: JoinNode,
   sources: Readonly<Record<string, ModelClass>>,
   raw: Record<string, unknown>,
+  dialect: Dialect,
 ): Record<string, unknown> {
   const leftAliases = new Set(
     node.joins.filter((j) => j.kind === "left").map((j) => j.alias),
@@ -334,38 +532,44 @@ function splitJoinRow(
       if (value !== null && value !== undefined) allNull = false;
       sub[names?.[colName] ?? colName] = value;
     }
-    out[alias] = leftAliases.has(alias) && allNull ? null : coerceRow(model, sub);
+    out[alias] =
+      leftAliases.has(alias) && allNull ? null : coerceRow(model, sub, dialect);
   }
   return out;
 }
 
 /** Coerce one raw driver row into the builder's native row shape. */
-function coerceOne(builder: unknown, raw: Record<string, unknown>): unknown {
-  const node = (
-    builder as {
-      node: { kind: string; pick?: string; aggregates?: readonly AggregateShape[] };
-    }
-  ).node;
+function coerceOne(
+  builder: unknown,
+  raw: Record<string, unknown>,
+  dialect: Dialect,
+): unknown {
+  const { node } = builder as { node: { kind: string; pick?: string } };
   if (node.kind === "join_select") {
     const b = builder as unknown as JoinRunnable;
     // `pick` asked for one source, flat: coerce it like a single-table row
     // instead of splitting the composite.
     if (node.pick) {
       const model = b.sources[node.pick];
-      if (model) return coerceRow(model, raw);
+      if (model) return coerceRow(model, raw, dialect);
     }
-    return splitJoinRow(b.node, b.sources, raw);
+    return splitJoinRow(b.node, b.sources, raw, dialect);
   }
   const b = builder as unknown as SingleBuilder;
-  if (node.aggregates && node.aggregates.length > 0) {
-    return coerceAggregateRow(b.source, node.aggregates, raw);
+  if (node.kind === "select" || node.kind === "set_op") {
+    const aliases = aliasShapes(b.node as RowQuery);
+    if (aliases.length > 0) return coerceAliasedRow(b.source, aliases, raw, dialect);
   }
-  return coerceRow(b.source, raw);
+  return coerceRow(b.source, raw, dialect);
 }
 
 /** Coerce raw driver rows into the builder's native row shape. */
-function mapRows(builder: unknown, raw: Record<string, unknown>[]): unknown[] {
-  return raw.map((r) => coerceOne(builder, r));
+function mapRows(
+  builder: unknown,
+  raw: Record<string, unknown>[],
+  dialect: Dialect,
+): unknown[] {
+  return raw.map((r) => coerceOne(builder, r, dialect));
 }
 
 // ---------------------------------------------------------------------------
@@ -380,18 +584,14 @@ export class NoResultError extends Error {
   }
 }
 
-/** A short, safe preview of a bound parameter for an error message. */
-function previewParam(value: unknown): string {
-  if (value === null || value === undefined) return "null";
-  if (value instanceof Uint8Array) return `<${value.length} bytes>`;
-  const text = typeof value === "string" ? value : String(value);
-  return text.length > 64 ? `${text.slice(0, 61)}...` : text;
-}
-
 /**
  * Raised when the driver rejects a statement. Wraps the original driver error
  * and attaches the offending SQL and its bound parameters, so a failure points
  * at the exact query instead of an opaque driver message.
+ *
+ * The message has the SQL and how many parameters it took, never their values: messages
+ * end up in logs and error trackers, and the parameters of a sign-up are an email and a
+ * password hash. Read `params` to see them.
  */
 export class QueryExecutionError extends Error {
   constructor(
@@ -404,9 +604,7 @@ export class QueryExecutionError extends Error {
   ) {
     const reason = cause instanceof Error ? cause.message : String(cause);
     super(
-      `Query failed: ${reason}\n  SQL: ${sql}\n  params: [${params
-        .map(previewParam)
-        .join(", ")}]`,
+      `Query failed: ${reason}\n  SQL: ${sql}\n  parameters: ${params.length} (see error.params)`,
     );
     this.name = "QueryExecutionError";
   }
@@ -458,19 +656,31 @@ export interface QueryHooks {
   readonly slowQueryMs?: number | undefined;
 }
 
-/** Invoke a query logger, swallowing any error it throws. */
+/**
+ * Run a logging hook without letting its failure break the statement it reports.
+ *
+ * A hook that turns out to be `async` fails after it returned, as a rejection
+ * nobody is waiting for, and Node ends the process for that; so it is caught too.
+ *
+ * @param hook Calls the hook.
+ */
+function callHook(hook: () => unknown): void {
+  try {
+    const outcome: unknown = hook();
+    if (outcome instanceof Promise) outcome.catch(() => undefined);
+  } catch {
+    return;
+  }
+}
+
+/** Report a statement that is about to run. */
 function emitLog(
   hooks: QueryHooks | undefined,
   sql: string,
   params: readonly unknown[],
 ): void {
   const logger = hooks?.onQuery;
-  if (!logger) return;
-  try {
-    logger({ sql, params });
-  } catch {
-    // logging must never break execution
-  }
+  if (logger) callHook(() => logger({ sql, params }));
 }
 
 /** Read a monotonic clock, in milliseconds. */
@@ -479,7 +689,7 @@ function now(): number {
 }
 
 /**
- * Invoke the end-of-statement hook, swallowing any error it throws.
+ * Invoke the end-of-statement hook.
  *
  * @param hooks The session's hooks.
  * @param event What the statement did.
@@ -489,11 +699,7 @@ function emitQueryEnd(hooks: QueryHooks | undefined, event: QueryEndEvent): void
   if (!logger) return;
   const threshold = hooks?.slowQueryMs;
   if (threshold !== undefined && event.durationMs < threshold) return;
-  try {
-    logger(event);
-  } catch {
-    // logging must never break execution
-  }
+  callHook(() => logger(event));
 }
 
 /** Rows a driver result reports — returned rows, or rows affected by a write. */
@@ -543,9 +749,26 @@ export class SyncResult<Row> {
   }
 }
 
-/** Asynchronous result view (terminals return Promises). */
-export class AsyncResult<Row> {
+/**
+ * Asynchronous result view (terminals return Promises).
+ *
+ * The statement is already running when this object exists; every method reads the
+ * same outcome, so calling two of them does not run it twice. Awaiting the object
+ * itself waits for the statement and gives the {@link SyncResult}, which is what a
+ * write nobody reads the result of needs: without it, `await session.execute(…)`
+ * would neither wait for the statement nor report its failure.
+ */
+export class AsyncResult<Row> implements PromiseLike<SyncResult<Row>> {
   constructor(private readonly inner: Promise<SyncResult<Row>>) {}
+
+  /** Wait for the statement; what `await` calls. */
+  // biome-ignore lint/suspicious/noThenProperty: being awaitable is the point.
+  then<Done = SyncResult<Row>, Failed = never>(
+    onFulfilled?: ((result: SyncResult<Row>) => Done | PromiseLike<Done>) | null,
+    onRejected?: ((reason: unknown) => Failed | PromiseLike<Failed>) | null,
+  ): Promise<Done | Failed> {
+    return this.inner.then(onFulfilled, onRejected);
+  }
 
   async all(): Promise<Row[]> {
     return (await this.inner).all();
@@ -574,7 +797,42 @@ export class AsyncResult<Row> {
 // sessions
 // ---------------------------------------------------------------------------
 
-let savepointCounter = 0;
+/** Why `beginNested` cannot run where it was called. */
+const NO_OPEN_TRANSACTION =
+  "beginNested() needs an open transaction: a savepoint only exists inside one. Call it on the session a transaction() block gives you, or use transaction() here.";
+
+/**
+ * Add to what the driver rejected a statement with which statement it was.
+ *
+ * A {@link TransactionError} already says what is wrong, and it is not the statement.
+ */
+function describeFailure(
+  error: unknown,
+  sql: string,
+  params: readonly unknown[],
+): QueryExecutionError | TransactionError {
+  return error instanceof TransactionError
+    ? error
+    : new QueryExecutionError(error, sql, params);
+}
+
+/**
+ * Refuse a promise as the outcome of a synchronous block.
+ *
+ * An `async` function returns at its first `await`, so a synchronous transaction
+ * would commit there and leave the rest of the function outside of it.
+ *
+ * @param out What the block returned.
+ * @returns The same value, when it is not a promise.
+ * @throws TransactionError When it is one.
+ */
+function assertSynchronous<T>(out: T): T {
+  if (!(out instanceof Promise)) return out;
+  out.catch(() => undefined);
+  throw new TransactionError(
+    "A synchronous transaction cannot run an async function: it would commit at the first await. Use createEngine() for async code.",
+  );
+}
 
 /**
  * True when a builder asks for `RETURNING` on a dialect that has none, so the
@@ -665,11 +923,33 @@ export class SyncSession {
     private readonly hooks?: QueryHooks,
   ) {}
 
-  /** Open `transaction()` blocks on this session; only the outermost commits. */
-  private depth = 0;
+  /** The transaction this session is bound to, on the one a block receives. */
+  private block: TransactionBlock | undefined;
+
+  /** The session of the block open on this one, while there is one. */
+  private scoped: SyncSession | undefined;
+
+  /** A session bound to a block. */
+  private within(block: TransactionBlock): SyncSession {
+    const driver: SyncDriver = watchTransaction(this.driver);
+    const bound = new SyncSession(driver, this.dialect, this.hooks);
+    bound.block = block;
+    return bound;
+  }
+
+  /** The session that does the work: the open block's, or this one. */
+  private active(): SyncSession {
+    return this.scoped ?? this;
+  }
+
+  /** Run one statement, unless the block this session belongs to ended. */
+  private exec(sql: string, params: readonly unknown[]): DriverResult {
+    this.block?.assertUsable();
+    return this.run(sql, params);
+  }
 
   /** Log, run, time, and error-wrap one raw statement. */
-  private exec(sql: string, params: readonly unknown[]): DriverResult {
+  private run(sql: string, params: readonly unknown[]): DriverResult {
     emitLog(this.hooks, sql, params);
     const startedAt = now();
     try {
@@ -689,7 +969,7 @@ export class SyncSession {
         rowCount: 0,
         error,
       });
-      throw new QueryExecutionError(error, sql, params);
+      throw describeFailure(error, sql, params);
     }
   }
 
@@ -730,25 +1010,24 @@ export class SyncSession {
     options?: { readonly as?: ModelClass },
   ): SyncResult<Row> {
     assertRawParams(params);
-    const result = this.exec(sql, params);
+    const result = this.active().exec(sql, params);
     const model = options?.as;
     const rows = (
-      model ? result.rows.map((row) => coerceRow(model, row)) : result.rows
+      model
+        ? result.rows.map((row) => coerceRow(model, row, this.dialect.name))
+        : result.rows
     ) as Row[];
     return new SyncResult<Row>(rows, result.changes);
   }
 
   /** Compile, run, and coerce a builder into a result. */
   execute<B extends Executable>(builder: B): SyncResult<RowOf<B>> {
-    const node = (builder as unknown as { node: Parameters<BaseDialect["compile"]>[0] })
-      .node;
-    const { sql, params } = this.dialect.compile(node);
-    const result = this.exec(sql, params);
-    const rows = mapRows(builder, result.rows) as RowOf<B>[];
+    const { sql, params } = compileFor(this.dialect, builder);
+    const result = this.active().exec(sql, params);
+    const rows = mapRows(builder, result.rows, this.dialect.name) as RowOf<B>[];
     return new SyncResult<RowOf<B>>(rows, result.changes);
   }
 
-  /** Run `fn` inside a transaction: commit on success, rollback on throw. */
   /**
    * How many `transaction()` blocks are open on this session.
    *
@@ -757,12 +1036,13 @@ export class SyncSession {
    * of emitting a second `BEGIN`, and only the outermost exit commits.
    */
   get transactionDepth(): number {
-    return this.depth;
+    const { block } = this.active();
+    return block?.open ? block.depth : 0;
   }
 
   /** Whether a `transaction()` block is currently open on this session. */
   get inTransaction(): boolean {
-    return this.depth > 0;
+    return this.transactionDepth > 0;
   }
 
   /**
@@ -774,45 +1054,91 @@ export class SyncSession {
    * To recover from an inner failure without discarding the outer work, use
    * {@link beginNested}, which is a real savepoint.
    *
-   * @param fn The body; receives the session to work through.
+   * @param fn The body; receives the session bound to the block, which stops
+   *   working when the block ends. Anything holding the session this was called on
+   *   takes part in the block too.
+   * @param options The isolation level, for the outermost block.
    * @returns Whatever `fn` returned.
+   * @throws TransactionError When `fn` is `async`: nothing of it is committed.
    */
   transaction<T>(fn: (tx: SyncSession) => T, options?: TransactionOptions): T {
-    if (this.depth > 0) {
-      assertNoNestedOptions(options);
-      this.depth += 1;
-      try {
-        return fn(this);
-      } finally {
-        this.depth -= 1;
-      }
-    }
-    for (const stmt of this.dialect.beginStatements(options)) this.exec(stmt, []);
-    this.depth = 1;
+    const session = this.active();
+    return session.block
+      ? session.join(session.block, fn, options)
+      : session.begin(fn, options);
+  }
+
+  /** Run `fn` as part of a block that is already open. */
+  private join<T>(
+    block: TransactionBlock,
+    fn: (tx: SyncSession) => T,
+    options?: TransactionOptions,
+  ): T {
+    block.assertUsable();
+    assertNoNestedOptions(options);
+    block.depth += 1;
     try {
-      const out = fn(this);
-      this.exec("COMMIT", []);
-      return out;
-    } catch (error) {
-      this.undo("ROLLBACK");
-      throw error;
+      return assertSynchronous(fn(this));
     } finally {
-      this.depth = 0;
+      block.depth -= 1;
     }
   }
 
-  /** Run `fn` inside a SAVEPOINT (nested transaction). */
-  beginNested<T>(fn: (sp: SyncSession) => T): T {
-    savepointCounter += 1;
-    const name = `qsp_${savepointCounter}`;
-    this.exec(`SAVEPOINT ${name}`, []);
+  /** Open a block, run `fn` in it, and end it. */
+  private begin<T>(fn: (tx: SyncSession) => T, options?: TransactionOptions): T {
+    const statements = this.dialect.beginStatements(options);
+    const block = new TransactionBlock();
+    const tx = this.within(block);
+    let begun = false;
     try {
-      const out = fn(this);
-      this.exec(`RELEASE ${name}`, []);
+      for (const statement of statements) {
+        tx.run(statement, []);
+        begun = true;
+      }
+      this.scoped = tx;
+      const out = assertSynchronous(fn(tx));
+      block.assertComplete();
+      void block.close();
+      tx.run("COMMIT", []);
       return out;
     } catch (error) {
-      this.undo(`ROLLBACK TO ${name}`);
+      void block.close();
+      if (begun) tx.failureOf("ROLLBACK");
       throw error;
+    } finally {
+      this.scoped = undefined;
+    }
+  }
+
+  /**
+   * Run `fn` inside a `SAVEPOINT`: a nested transaction that can fail on its own,
+   * without taking the enclosing block down.
+   *
+   * @param fn The body; receives the session of the enclosing block.
+   * @returns Whatever `fn` returned.
+   * @throws TransactionError When no transaction is open, or `fn` is `async`.
+   */
+  beginNested<T>(fn: (sp: SyncSession) => T): T {
+    const session = this.active();
+    const { block } = session;
+    if (!block) throw new TransactionError(NO_OPEN_TRANSACTION);
+    block.assertUsable();
+    const scope: TransactionScope = block.push();
+    try {
+      session.run(`SAVEPOINT ${scope.savepoint}`, []);
+      try {
+        const out = assertSynchronous(fn(session));
+        session.exec(`RELEASE SAVEPOINT ${scope.savepoint}`, []);
+        return out;
+      } catch (error) {
+        void block.abandon(scope);
+        const failure = session.failureOf(`ROLLBACK TO SAVEPOINT ${scope.savepoint}`);
+        block.undone(failure);
+        if (!failure) session.failureOf(`RELEASE SAVEPOINT ${scope.savepoint}`);
+        throw error;
+      }
+    } finally {
+      block.leave(scope);
     }
   }
 
@@ -824,13 +1150,15 @@ export class SyncSession {
    * block failed, which is what the caller has to act on; `onQueryEnd` still
    * reports it.
    *
-   * @param statement The `ROLLBACK` to run.
+   * @param statement The statement that undoes it.
+   * @returns What it failed with, or `undefined` when it worked.
    */
-  private undo(statement: string): void {
+  private failureOf(statement: string): unknown {
     try {
-      this.exec(statement, []);
-    } catch {
-      return;
+      this.run(statement, []);
+      return undefined;
+    } catch (error) {
+      return error;
     }
   }
 
@@ -838,44 +1166,58 @@ export class SyncSession {
    * Lazily iterate result rows without materializing them all. Falls back to a
    * buffered fetch when the driver has no native iteration.
    */
-  *stream<B extends Executable>(builder: B): IterableIterator<RowOf<B>> {
-    const node = (builder as unknown as { node: Parameters<BaseDialect["compile"]>[0] })
-      .node;
-    const { sql, params } = this.dialect.compile(node);
-    emitLog(this.hooks, sql, params);
-    if (this.driver.iterate) {
-      const startedAt = now();
-      let rowCount = 0;
-      try {
-        for (const raw of this.driver.iterate(sql, params)) {
-          rowCount++;
-          yield coerceOne(builder, raw) as RowOf<B>;
-        }
-      } catch (error) {
-        emitQueryEnd(this.hooks, {
-          sql,
-          params,
-          durationMs: now() - startedAt,
-          rowCount,
-          error,
-        });
-        throw new QueryExecutionError(error, sql, params);
+  stream<B extends Executable>(builder: B): IterableIterator<RowOf<B>> {
+    return this.active().rowsOf(builder);
+  }
+
+  /** The rows of {@link stream}, read on this very session. */
+  private *rowsOf<B extends Executable>(builder: B): IterableIterator<RowOf<B>> {
+    const { sql, params } = compileFor(this.dialect, builder);
+    if (!this.driver.iterate) {
+      for (const raw of this.exec(sql, params).rows) {
+        yield coerceOne(builder, raw, this.dialect.name) as RowOf<B>;
       }
+      return;
+    }
+    const { block } = this;
+    block?.assertUsable();
+    emitLog(this.hooks, sql, params);
+    const startedAt = now();
+    let rowCount = 0;
+    let failure: { readonly error: unknown } | undefined;
+    let stopped: TransactionError | undefined;
+    const rows = this.driver.iterate(sql, params);
+    const stream: TransactionStream = {
+      stop: async (reason) => {
+        stopped = reason;
+        rows.return?.();
+      },
+    };
+    block?.adopt(stream);
+    try {
+      for (const raw of rows) {
+        rowCount++;
+        yield coerceOne(builder, raw, this.dialect.name) as RowOf<B>;
+        if (stopped) throw stopped;
+      }
+    } catch (error) {
+      failure = { error };
+      throw describeFailure(error, sql, params);
+    } finally {
+      block?.forget(stream);
       emitQueryEnd(this.hooks, {
         sql,
         params,
         durationMs: now() - startedAt,
         rowCount,
+        ...failure,
       });
-      return;
-    }
-    for (const raw of this.exec(sql, params).rows) {
-      yield coerceOne(builder, raw) as RowOf<B>;
     }
   }
 
+  /** Close the connection. Does nothing on the session a block receives. */
   close(): void {
-    this.driver.close();
+    if (!this.block) this.driver.close();
   }
 
   /** `using session = ...` closes the driver when the scope exits. */
@@ -893,16 +1235,49 @@ export class AsyncSession {
     private readonly hooks?: QueryHooks,
   ) {}
 
-  /** Open `transaction()` blocks on this session; only the outermost commits. */
-  private depth = 0;
+  /** The block or savepoint this session is bound to, on the one a body receives. */
+  private scope: TransactionScope | undefined;
+
+  /** A session bound to a block, or to a savepoint in it. */
+  private within(scope: TransactionScope): AsyncSession {
+    const driver: AsyncDriver = scope.block.connection ?? this.driver;
+    const bound = new AsyncSession(driver, this.dialect, this.hooks);
+    bound.scope = scope;
+    return bound;
+  }
+
+  /**
+   * The session that does the work: that of the block open on this one **around
+   * the running code**, or this one.
+   *
+   * A repository keeps the session it was built with, so inside
+   * `session.transaction()` its statements arrive here and have to run on the
+   * block's connection. Another request using the same session at that moment is
+   * outside of the block, and stays outside.
+   */
+  private active(): AsyncSession {
+    if (this.scope) return this;
+    return findTransaction((block) => block.owner === this)?.session ?? this;
+  }
 
   /** The database this session talks to, for code that has to adapt to it. */
   get dialectName(): Dialect {
     return this.dialect.name;
   }
 
-  /** Log, run, time, and error-wrap one raw statement. */
+  /**
+   * Run one statement, in its turn when this session belongs to a block.
+   *
+   * The hooks only see it when it starts, so its time does not include the wait.
+   */
   private async exec(sql: string, params: readonly unknown[]): Promise<DriverResult> {
+    const { scope } = this;
+    if (!scope) return this.run(sql, params);
+    return scope.block.turn(scope, () => this.run(sql, params));
+  }
+
+  /** Log, run, time, and error-wrap one raw statement. */
+  private async run(sql: string, params: readonly unknown[]): Promise<DriverResult> {
     emitLog(this.hooks, sql, params);
     const startedAt = now();
     try {
@@ -922,7 +1297,43 @@ export class AsyncSession {
         rowCount: 0,
         error,
       });
-      throw new QueryExecutionError(error, sql, params);
+      throw this.failed(error, sql, params);
+    }
+  }
+
+  /**
+   * Wrap what the driver rejected a statement with.
+   *
+   * The first one of a block is remembered, for the `COMMIT` that will be refused
+   * because of it.
+   */
+  private failed(
+    error: unknown,
+    sql: string,
+    params: readonly unknown[],
+  ): QueryExecutionError | TransactionError {
+    const failure = describeFailure(error, sql, params);
+    if (this.scope && failure instanceof QueryExecutionError) {
+      this.scope.block.failure ??= failure;
+    }
+    return failure;
+  }
+
+  /**
+   * Undo a failed block without replacing the error that failed it.
+   *
+   * The connection may be gone, or the database may have rolled back on its own. That
+   * is not what the caller has to act on; `onQueryEnd` reports it.
+   *
+   * @param statement The statement that undoes it.
+   * @returns What it failed with, or `undefined` when it worked.
+   */
+  private async failureOf(statement: string): Promise<unknown> {
+    try {
+      await this.run(statement, []);
+      return undefined;
+    } catch (error) {
+      return error;
     }
   }
 
@@ -964,13 +1375,32 @@ export class AsyncSession {
   ): AsyncResult<Row> {
     assertRawParams(params);
     const model = options?.as;
-    const inner = this.exec(sql, params).then((result) => {
-      const rows = (
-        model ? result.rows.map((row) => coerceRow(model, row)) : result.rows
-      ) as Row[];
-      return new SyncResult<Row>(rows, result.changes);
-    });
+    const inner = this.active()
+      .exec(sql, params)
+      .then((result) => {
+        const rows = (
+          model
+            ? result.rows.map((row) => coerceRow(model, row, this.dialect.name))
+            : result.rows
+        ) as Row[];
+        return new SyncResult<Row>(rows, result.changes);
+      });
     return new AsyncResult<Row>(inner);
+  }
+
+  /**
+   * Refuse a statement the builder or the dialect will not run, without running it.
+   *
+   * For code with effects of its own before the statement: a repository tells its
+   * `pre*` handlers which rows are about to be written, and must not say so about a
+   * write that is then refused.
+   *
+   * @param builder The statement.
+   * @throws Error What `execute` would throw before reaching the database.
+   * @internal
+   */
+  assertRunnable(builder: Executable): void {
+    compileFor(this.dialect, builder);
   }
 
   execute<B extends Executable>(builder: B): AsyncResult<RowOf<B>> {
@@ -978,14 +1408,16 @@ export class AsyncSession {
       .node;
     if (needsInsertReadBack(this.dialect, node)) {
       return new AsyncResult<RowOf<B>>(
-        this.insertAndReadBack(builder as unknown as SingleBuilder, node),
+        this.active().insertAndReadBack(builder as unknown as SingleBuilder, node),
       );
     }
-    const { sql, params } = this.dialect.compile(node);
-    const inner = this.exec(sql, params).then((result) => {
-      const rows = mapRows(builder, result.rows) as RowOf<B>[];
-      return new SyncResult<RowOf<B>>(rows, result.changes);
-    });
+    const { sql, params } = compileFor(this.dialect, builder);
+    const inner = this.active()
+      .exec(sql, params)
+      .then((result) => {
+        const rows = mapRows(builder, result.rows, this.dialect.name) as RowOf<B>[];
+        return new SyncResult<RowOf<B>>(rows, result.changes);
+      });
     return new AsyncResult<RowOf<B>>(inner);
   }
 
@@ -997,6 +1429,10 @@ export class AsyncSession {
    * per-connection: outside a transaction the pooled driver is reserved for the
    * pair; inside one, the session already holds a pinned connection (a reserved
    * driver exposes no `reserve`), so it runs there directly.
+   *
+   * They are sent one right after the other, without waiting for the first answer:
+   * another insert of the same transaction that got in between would be the one read
+   * back.
    *
    * @param builder The insert builder, for its source model.
    * @param node The insert AST, whose `returning` drives the read-back.
@@ -1028,58 +1464,68 @@ export class AsyncSession {
         ? readBack.node
         : { ...readBack.node, columns: node.returning },
     );
-    const run = async (driver: AsyncDriver): Promise<SyncResult<Row>> => {
-      const scoped = new AsyncSession(driver, this.dialect, this.hooks);
-      const written = await scoped.exec(insertSql.sql, insertSql.params);
-      const read = await scoped.exec(selectSql.sql, selectSql.params);
-      const rows = read.rows.map((row) => coerceRow(model, row)) as Row[];
+    const run = async (session: AsyncSession): Promise<SyncResult<Row>> => {
+      const [written, read] = await Promise.all([
+        session.exec(insertSql.sql, insertSql.params),
+        session.exec(selectSql.sql, selectSql.params),
+      ]);
+      const rows = read.rows.map((row) =>
+        coerceRow(model, row, this.dialect.name),
+      ) as Row[];
       return new SyncResult<Row>(rows, written.changes);
     };
-    if (!this.driver.reserve) return run(this.driver);
+    if (!this.driver.reserve) return run(this);
     const reserved = await this.driver.reserve();
     try {
-      return await run(reserved);
+      return await run(new AsyncSession(reserved, this.dialect, this.hooks));
     } finally {
       await reserved.release();
     }
   }
 
-  /** Lazily iterate result rows. Uses driver streaming when available. */
-  async *stream<B extends Executable>(builder: B): AsyncIterableIterator<RowOf<B>> {
-    const node = (builder as unknown as { node: Parameters<BaseDialect["compile"]>[0] })
-      .node;
-    const { sql, params } = this.dialect.compile(node);
-    emitLog(this.hooks, sql, params);
-    if (this.driver.iterate) {
-      const startedAt = now();
-      let rowCount = 0;
-      try {
-        for await (const raw of this.driver.iterate(sql, params)) {
-          rowCount++;
-          yield coerceOne(builder, raw) as RowOf<B>;
-        }
-      } catch (error) {
-        emitQueryEnd(this.hooks, {
-          sql,
-          params,
-          durationMs: now() - startedAt,
-          rowCount,
-          error,
-        });
-        throw new QueryExecutionError(error, sql, params);
-      }
-      emitQueryEnd(this.hooks, {
-        sql,
-        params,
-        durationMs: now() - startedAt,
-        rowCount,
-      });
-      return;
-    }
-    const result = await this.exec(sql, params);
-    for (const raw of result.rows) {
-      yield coerceOne(builder, raw) as RowOf<B>;
-    }
+  /**
+   * Iterate result rows without reading them all first.
+   *
+   * On PostgreSQL the rows come from a cursor, which holds one connection of the pool
+   * until the loop ends, by any way out of it. MySQL has no such thing here: its rows
+   * are read all at once.
+   */
+  stream<B extends Executable>(builder: B): AsyncIterableIterator<RowOf<B>> {
+    return this.active().rowsOf(builder);
+  }
+
+  /** The rows of {@link stream}, read on this very session. */
+  private rowsOf<B extends Executable>(builder: B): AsyncIterableIterator<RowOf<B>> {
+    const iterate = this.driver.iterate?.bind(this.driver);
+    const shape = (raw: Record<string, unknown>): RowOf<B> =>
+      coerceOne(builder, raw, this.dialect.name) as RowOf<B>;
+    if (!iterate) return this.readAtOnce(builder, shape);
+    return new SessionStream<RowOf<B>>({
+      scope: this.scope,
+      shape,
+      open: () => {
+        const { sql, params } = compileFor(this.dialect, builder);
+        emitLog(this.hooks, sql, params);
+        const startedAt = now();
+        return {
+          rows: iterate(sql, params),
+          ended: (rowCount, failure) => {
+            const durationMs = now() - startedAt;
+            emitQueryEnd(this.hooks, { sql, params, durationMs, rowCount, ...failure });
+            return failure && this.failed(failure.error, sql, params);
+          },
+        };
+      },
+    });
+  }
+
+  /** The rows of a stream on a driver that can only read all of them. */
+  private async *readAtOnce<B extends Executable>(
+    builder: B,
+    shape: (raw: Record<string, unknown>) => RowOf<B>,
+  ): AsyncIterableIterator<RowOf<B>> {
+    const { sql, params } = compileFor(this.dialect, builder);
+    for (const raw of (await this.exec(sql, params)).rows) yield shape(raw);
   }
 
   /**
@@ -1090,12 +1536,13 @@ export class AsyncSession {
    * of emitting a second `BEGIN`, and only the outermost exit commits.
    */
   get transactionDepth(): number {
-    return this.depth;
+    const { scope } = this.active();
+    return scope?.open ? scope.block.depth : 0;
   }
 
   /** Whether a `transaction()` block is currently open on this session. */
   get inTransaction(): boolean {
-    return this.depth > 0;
+    return this.transactionDepth > 0;
   }
 
   /**
@@ -1108,57 +1555,84 @@ export class AsyncSession {
    * whole block back; use {@link beginNested} for a savepoint that can be
    * recovered from.
    *
-   * Pooled drivers (PostgreSQL) pin one connection for the block: `BEGIN`/`COMMIT`
-   * and every statement between them have to run on the same connection, or
-   * postgres.js rejects the raw transaction. Single-connection drivers (SQLite)
-   * skip the reservation.
+   * The block belongs to the code `fn` starts, not to the session object: anything
+   * in there that holds this session (a repository, an outbox) takes part in it,
+   * while a concurrent caller of the same session stays out.
    *
-   * @param fn The body; receives the session to work through (the pinned one, on a
-   *   pooled driver).
+   * Pooled drivers (PostgreSQL) pin one connection for the block: `BEGIN`/`COMMIT`
+   * and every statement between them have to run on the same connection. SQLite has
+   * a single one, so other callers wait for the block to end.
+   *
+   * @param fn The body; receives the session bound to the block, which stops
+   *   working when the block ends.
+   * @param options The isolation level, for the outermost block.
    * @returns Whatever `fn` returned.
+   * @throws TransactionError When the database discarded the block instead of
+   *   committing it, because a statement in it had failed and `fn` went on. The
+   *   first such failure is the `cause`. Also when a savepoint of it is still running,
+   *   or could not be undone: the block is rolled back.
    */
   async transaction<T>(
     fn: (tx: AsyncSession) => Promise<T>,
     options?: TransactionOptions,
   ): Promise<T> {
-    if (this.depth > 0) {
-      assertNoNestedOptions(options);
-      this.depth += 1;
-      try {
-        return await fn(this);
-      } finally {
-        this.depth -= 1;
-      }
-    }
-    const begin = this.dialect.beginStatements(options);
-    if (this.driver.reserve) {
-      const reserved = await this.driver.reserve();
-      const scoped = new AsyncSession(reserved, this.dialect, this.hooks);
-      try {
-        for (const stmt of begin) await scoped.exec(stmt, []);
-        scoped.depth = 1;
-        const out = await fn(scoped);
-        await scoped.exec("COMMIT", []);
-        return out;
-      } catch (error) {
-        await scoped.undo("ROLLBACK");
-        throw error;
-      } finally {
-        scoped.depth = 0;
-        await reserved.release();
-      }
-    }
-    for (const stmt of begin) await this.exec(stmt, []);
-    this.depth = 1;
+    const session = this.active();
+    return session.scope
+      ? session.join(session.scope, fn, options)
+      : session.begin(fn, options);
+  }
+
+  /** Run `fn` as part of a block that is already open. */
+  private async join<T>(
+    scope: TransactionScope,
+    fn: (tx: AsyncSession) => Promise<T>,
+    options?: TransactionOptions,
+  ): Promise<T> {
+    const { block } = scope;
+    block.assertUsable(scope);
+    assertNoNestedOptions(options);
+    block.depth += 1;
     try {
-      const out = await fn(this);
-      await this.exec("COMMIT", []);
+      return await fn(this);
+    } finally {
+      block.depth -= 1;
+    }
+  }
+
+  /** Open a block, run `fn` in it, and end it. */
+  private async begin<T>(
+    fn: (tx: AsyncSession) => Promise<T>,
+    options?: TransactionOptions,
+  ): Promise<T> {
+    const statements = this.dialect.beginStatements(options);
+    const reserved = await this.driver.reserve?.();
+    const block = new TransactionBlock(this, reserved ?? this.driver);
+    const tx = this.within(block.root);
+    block.session = tx;
+    let begun = false;
+    try {
+      for (const statement of statements) {
+        await tx.run(statement, []);
+        begun = true;
+      }
+      const out = await runInTransaction(block.root, () => fn(tx));
+      block.assertComplete();
+      await block.close();
+      const { command } = await tx.run("COMMIT", []);
+      if (command === "ROLLBACK") {
+        begun = false;
+        throw new TransactionError(
+          "Nothing was committed: an earlier statement of this transaction failed, and the database then discards all of it. Let that error leave the block, or run the statement inside beginNested() to recover from it.",
+          { cause: block.failure },
+        );
+      }
       return out;
     } catch (error) {
-      await this.undo("ROLLBACK");
+      await block.close();
+      if (begun) await tx.failureOf("ROLLBACK");
       throw error;
     } finally {
-      this.depth = 0;
+      await reserved?.release();
     }
   }
 
@@ -1171,41 +1645,51 @@ export class AsyncSession {
    * error and carry on. A nested `transaction()` joins the outer block, and its
    * failure takes the whole block down.
    *
-   * Must run inside an open transaction — PostgreSQL rejects a savepoint outside a
-   * transaction block.
+   * The savepoints of a connection are a stack, so undoing one undoes everything that
+   * ran after it was opened. While `fn` runs, only what comes from it goes to the
+   * database: a sibling savepoint, and the statements of the code around, wait until
+   * it ends. So `fn` must not wait for something that was started outside of it and
+   * uses the same transaction, which would be waiting for `fn`.
    *
-   * @param fn The body; receives the same session.
+   * Undoing it takes two statements: `ROLLBACK TO` leaves the savepoint standing,
+   * and only `RELEASE` removes it. When the first fails (the connection died, or the
+   * database already rolled everything back) the error of `fn` is still the one the
+   * caller has to act on, and the transaction can no longer be committed.
+   *
+   * @param fn The body; receives a session bound to the savepoint, which stops working
+   *   when it ends.
    * @returns Whatever `fn` returned.
+   * @throws TransactionError When no transaction is open around the call, or when `fn`
+   *   ended with a savepoint of its own still running.
    */
   async beginNested<T>(fn: (sp: AsyncSession) => Promise<T>): Promise<T> {
-    savepointCounter += 1;
-    const name = `qsp_${savepointCounter}`;
-    await this.exec(`SAVEPOINT ${name}`, []);
+    const session = this.active();
+    const around = session.scope;
+    if (!around) throw new TransactionError(NO_OPEN_TRANSACTION);
+    const { block } = around;
+    const scope: TransactionScope = await block.openSavepoint(around, ({ savepoint }) =>
+      session.run(`SAVEPOINT ${savepoint}`, []),
+    );
+    const { failure } = block;
     try {
-      const out = await fn(this);
-      await this.exec(`RELEASE ${name}`, []);
+      const out = await runInTransaction(scope, () => fn(session.within(scope)));
+      await block.settle(scope);
+      await session.run(`RELEASE SAVEPOINT ${scope.savepoint}`, []);
       return out;
     } catch (error) {
-      await this.undo(`ROLLBACK TO ${name}`);
+      if (await block.abandon(scope)) {
+        const failed = await session.failureOf(
+          `ROLLBACK TO SAVEPOINT ${scope.savepoint}`,
+        );
+        block.undone(failed);
+        if (!failed) {
+          block.failure = failure;
+          if (!scope.cut) await session.failureOf(`RELEASE SAVEPOINT ${scope.savepoint}`);
+        }
+      }
       throw error;
-    }
-  }
-
-  /**
-   * Undo a failed block without replacing the error that failed it.
-   *
-   * When the connection died there is nothing left to roll back: the server
-   * already did. Letting that failure escape would report "ROLLBACK failed"
-   * instead of the reason the block failed, which is what the caller has to act
-   * on; `onQueryEnd` still reports it.
-   *
-   * @param statement The `ROLLBACK` to run.
-   */
-  private async undo(statement: string): Promise<void> {
-    try {
-      await this.exec(statement, []);
-    } catch {
-      return;
+    } finally {
+      block.leave(scope);
     }
   }
 
@@ -1221,8 +1705,9 @@ export class AsyncSession {
     return new UnitOfWork(this);
   }
 
+  /** Close the connections. Does nothing on the session a block receives. */
   async close(): Promise<void> {
-    await this.driver.close();
+    if (!this.scope) await this.driver.close();
   }
 
   /** `await using session = ...` closes the driver when the scope exits. */
@@ -1419,22 +1904,18 @@ function queryHooks(options?: EngineOptions): QueryHooks | undefined {
   };
 }
 
-/** Invoke a notice logger, swallowing any error it throws. */
+/** Report a server-side notice. */
 function emitNotice(logger: NoticeLogger | undefined, notice: unknown): void {
-  if (!logger) return;
-  try {
-    logger(notice as Record<string, unknown>);
-  } catch {
-    // logging must never break a connection
-  }
+  if (logger) callHook(() => logger(notice as Record<string, unknown>));
 }
 
 /** A synchronous engine (SQLite only). */
 export class SyncEngine {
   readonly dialect: Dialect = "sqlite";
 
+  /** @param driver The connection, also for what takes a driver, such as migrations. */
   constructor(
-    private readonly driver: SyncDriver,
+    readonly driver: SyncDriver,
     private readonly hooks?: QueryHooks,
   ) {}
 
@@ -1456,10 +1937,15 @@ export class SyncEngine {
   }
 }
 
+/** Statements around the work of a transaction, which no database can explain. */
+const CONTROL_STATEMENT =
+  /^\s*(begin|start|set|savepoint|release|rollback|commit|end|abort)\b/i;
+
 /** An asynchronous engine. */
 export class AsyncEngine {
+  /** @param driver The connection, also for what takes a driver, such as migrations. */
   constructor(
-    private readonly driver: AsyncDriver,
+    readonly driver: AsyncDriver,
     readonly dialect: Dialect,
     private readonly hooks?: QueryHooks,
   ) {}
@@ -1478,10 +1964,12 @@ export class AsyncEngine {
   /**
    * Run `fn` and return the query plan of every statement it ran.
    *
-   * The block gets its own session over a **recording** driver, so the plans are
-   * built from the statements and the parameters the code really used — not from
+   * The block gets its own session, which **records** what it runs, so the plans
+   * are built from the statements and the parameters the code really used — not from
    * SQL copied out of a log by hand. A development tool: it runs the block once
    * and then one `EXPLAIN` per statement, so keep it out of the hot path.
+   *
+   * What only opens, ends or configures a transaction has no plan and is left out.
    *
    * @param fn The code to observe; receives the recording session.
    * @param options `analyze: true` to measure (refused for writes), `filter` to
@@ -1503,25 +1991,18 @@ export class AsyncEngine {
     options?: ExplainOptions,
   ): Promise<ExplainReport> {
     const statements: RecordedStatement[] = [];
-    const recorder: AsyncDriver = {
-      execute: async (sql, params) => {
-        statements.push({ sql, params });
-        return this.driver.execute(sql, params);
+    const recording: QueryHooks = {
+      ...this.hooks,
+      onQuery: (event) => {
+        if (!CONTROL_STATEMENT.test(event.sql)) statements.push(event);
+        return this.hooks?.onQuery?.(event);
       },
-      close: () => Promise.resolve(),
-      ...(this.driver.iterate
-        ? {
-            iterate: (sql: string, params: readonly unknown[]) => {
-              statements.push({ sql, params });
-              return (this.driver.iterate as NonNullable<AsyncDriver["iterate"]>)(
-                sql,
-                params,
-              );
-            },
-          }
-        : {}),
     };
-    await fn(new AsyncSession(recorder, getDialect(this.dialect), this.hooks));
+    const borrowed: AsyncDriver = {
+      ...toAsyncDriver(this.driver),
+      close: () => Promise.resolve(),
+    };
+    await fn(new AsyncSession(borrowed, getDialect(this.dialect), recording));
     return buildReport(
       this.session(),
       statements,
@@ -1552,29 +2033,21 @@ export class AsyncEngine {
  * @returns An async driver delegating to it.
  */
 export function toAsyncDriver(driver: SyncDriver | AsyncDriver): AsyncDriver {
+  const iterate = driver.iterate?.bind(driver);
+  const reserve = "reserve" in driver ? driver.reserve?.bind(driver) : undefined;
   return {
     async execute(sql: string, params: readonly unknown[]): Promise<DriverResult> {
       return await driver.execute(sql, params);
     },
+    ...(iterate && {
+      async *iterate(sql: string, params: readonly unknown[]) {
+        yield* iterate(sql, params);
+      },
+    }),
+    ...(reserve && { reserve }),
     async close(): Promise<void> {
       await driver.close();
     },
-  };
-}
-
-/** Wrap a sync driver so it satisfies the async interface (SQLite async path). */
-function asAsync(driver: SyncDriver): AsyncDriver {
-  const syncIterate = driver.iterate?.bind(driver);
-  return {
-    execute: (sql, params) => Promise.resolve(driver.execute(sql, params)),
-    close: () => Promise.resolve(driver.close()),
-    ...(syncIterate
-      ? {
-          iterate: async function* (sql: string, params: readonly unknown[]) {
-            yield* syncIterate(sql, params);
-          },
-        }
-      : {}),
   };
 }
 
@@ -1756,10 +2229,21 @@ function openSqliteDriver(
   options?: EngineOptions,
 ): SyncDriver {
   const path = parsed.database ?? ":memory:";
+  const readOnly: boolean = parsed.options.mode === "ro";
   const driver =
     resolveSqliteDriver(parsed, options) === "better-sqlite3"
-      ? BetterSqliteDriver.open(path, options?.driverOptions)
-      : NodeSqliteDriver.open(path, options?.driverOptions);
+      ? BetterSqliteDriver.open(
+          path,
+          readOnly
+            ? { ...options?.driverOptions, readonly: true }
+            : options?.driverOptions,
+        )
+      : NodeSqliteDriver.open(
+          path,
+          readOnly
+            ? { ...options?.driverOptions, readOnly: true }
+            : options?.driverOptions,
+        );
   try {
     applySqlitePragmas(driver, options?.sqlite, path);
   } catch (error) {
@@ -1802,7 +2286,7 @@ export function createEngine(url: string, options?: EngineOptions): AsyncEngine 
   const parsed = parseDatabaseUrl(url);
   if (parsed.dialect === "sqlite") {
     return new AsyncEngine(
-      asAsync(openSqliteDriver(parsed, options)),
+      queueSqlite(openSqliteDriver(parsed, options)),
       "sqlite",
       queryHooks(options),
     );
@@ -1829,14 +2313,55 @@ export function createEngine(url: string, options?: EngineOptions): AsyncEngine 
   );
 }
 
-/** Encode a JS value into something the MySQL driver (mysql2) can bind. */
+/**
+ * Encode a JS value into something the MySQL driver (mysql2) can bind.
+ *
+ * A `date` goes as its day: mysql2 prints a `Date` in the process's zone, which
+ * west of Greenwich is the day before.
+ */
 function encodeMysqlParam(value: unknown): unknown {
   if (value === undefined || value === null) return null;
   if (typeof value === "boolean") return value ? 1 : 0;
+  if (value instanceof CalendarDate) return value.toDay();
   if (value instanceof Uint8Array) return value;
   if (value instanceof Date) return value;
   if (typeof value === "object") return JSON.stringify(value);
   return value; // number, bigint, string
+}
+
+/** A value of a row, as mysql2 hands it to a `typeCast` function. */
+interface MysqlField {
+  /** The column type, in the protocol's names. */
+  readonly type: string;
+  /** Read the value as text. */
+  string(): string | null;
+}
+
+/**
+ * Build the reader of the two column types mysql2 changes on the way.
+ *
+ * It rounds a `BIGINT` beyond 2^53 to the nearest `number`, and turns a `DATE` into
+ * midnight in the process's zone, while everywhere else in this package a day is
+ * midnight UTC. Whoever asked mysql2 for text through `driverOptions` still gets
+ * text.
+ *
+ * @param custom The `driverOptions` of the engine.
+ * @returns The `typeCast` function.
+ */
+function mysqlCast(
+  custom: Readonly<Record<string, unknown>> | undefined,
+): (field: MysqlField, next: () => unknown) => unknown {
+  return (field, next) => {
+    if (field.type === "LONGLONG" && !custom?.bigNumberStrings) {
+      const text = field.string();
+      return text === null ? null : narrowInteger(BigInt(text));
+    }
+    if (field.type === "DATE" && !custom?.dateStrings) {
+      const text = field.string();
+      return text === null ? null : new Date(`${text}T00:00:00.000Z`);
+    }
+    return next();
+  };
 }
 
 /** Shape a mysql2 result into our `DriverResult`. */
@@ -1849,23 +2374,88 @@ function toMysqlResult(rows: unknown): DriverResult {
   return { rows: [], changes: header.affectedRows ?? 0 };
 }
 
+/** The bit of a MySQL status that tells a transaction is open. */
+const SERVER_IN_TRANSACTION = 1;
+
+/**
+ * Read from the answer to a statement whether a transaction is open.
+ *
+ * @param answer What mysql2 returned.
+ * @returns `undefined` for a query: only the header of the others carries the status.
+ */
+function mysqlInTransaction(answer: unknown): boolean | undefined {
+  const { serverStatus } = answer as { serverStatus?: number };
+  return serverStatus === undefined
+    ? undefined
+    : (serverStatus & SERVER_IN_TRANSACTION) !== 0;
+}
+
+/**
+ * Run the statements of one MySQL connection one by one, and stop when the server
+ * ends their transaction.
+ *
+ * A deadlock does that, and leaves the connection in autocommit. mysql2 already keeps
+ * the statements in line, but sends the next one without looking at how the last one
+ * ended, so the line is kept here. After a failure inside of a transaction the server
+ * is asked, with a statement that does nothing, whether the transaction is still there:
+ * the answer to a failed statement does not say it.
+ *
+ * @param query Sends one statement to the connection.
+ * @returns The same, in line.
+ */
+function watchMysqlTransaction(
+  query: (sql: string, params: readonly unknown[]) => Promise<unknown>,
+): (sql: string, params: readonly unknown[]) => Promise<unknown> {
+  let last: Promise<unknown> = Promise.resolve();
+  let inTransaction = false;
+  let failure: { readonly cause: unknown } | undefined;
+  const run = async (sql: string, params: readonly unknown[]): Promise<unknown> => {
+    if (failure) throw endedByDatabase(failure.cause);
+    try {
+      const answer = await query(sql, params);
+      inTransaction = mysqlInTransaction(answer) ?? inTransaction;
+      return answer;
+    } catch (cause) {
+      if (inTransaction) {
+        const now = await query("DO 0", []).then(mysqlInTransaction, () => undefined);
+        if (now === false) failure = { cause };
+      }
+      throw cause;
+    }
+  };
+  return (sql, params) => {
+    const outcome = last.then(() => run(sql, params));
+    last = outcome.catch(() => undefined);
+    return outcome;
+  };
+}
+
 /**
  * MySQL driver backed by mysql2/promise (lazy-loaded peer dependency).
  *
  * Transactions reserve a single pooled connection via {@link AsyncDriver.reserve}
  * so `BEGIN`/`COMMIT` and the statements between them run on one connection.
  * MySQL has no `RETURNING`; the dialect throws if it is requested.
+ *
+ * Closing it waits for the statements that are running, but not for a transaction:
+ * mysql2 closes its connection, the block fails, and the server undoes it.
  */
 function createMysqlDriver(url: string, options?: EngineOptions): AsyncDriver {
   const pool = options?.pool;
   // biome-ignore lint/suspicious/noExplicitAny: mysql2 pool typed at call site.
-  let poolHandle: any;
-  const ensure = async (): Promise<void> => {
-    if (poolHandle) return;
+  let opening: Promise<any> | undefined;
+  let closed = false;
+  /** The statements that did not end, outside of transactions. */
+  const running = new Set<Promise<unknown>>();
+  // biome-ignore lint/suspicious/noExplicitAny: see above.
+  const open = async (): Promise<any> => {
     const moduleName = "mysql2/promise";
     // biome-ignore lint/suspicious/noExplicitAny: dynamic import of the peer dep.
     const mod = (await import(/* @vite-ignore */ moduleName)) as any;
-    const opts: Record<string, unknown> = { uri: url };
+    const opts: Record<string, unknown> = {
+      uri: url,
+      typeCast: mysqlCast(options?.driverOptions),
+    };
     if (pool?.prePing || pool?.recycleMs !== undefined) {
       throw new Error(
         "pool.prePing and pool.recycleMs are PostgreSQL-only; mysql2 has no equivalent knob.",
@@ -1875,28 +2465,39 @@ function createMysqlDriver(url: string, options?: EngineOptions): AsyncDriver {
     if (pool?.idleTimeoutMs !== undefined) opts.idleTimeout = pool.idleTimeoutMs;
     if (pool?.connectTimeoutMs !== undefined) opts.connectTimeout = pool.connectTimeoutMs;
     Object.assign(opts, options?.driverOptions ?? {});
-    poolHandle = mod.createPool(opts);
+    return mod.createPool(opts);
   };
-  const runOn = async (
+  // biome-ignore lint/suspicious/noExplicitAny: see above.
+  const ready = async (): Promise<any> => {
+    if (closed) throw engineClosed();
+    opening ??= open();
+    return opening;
+  };
+  const queryOn = async (
     // biome-ignore lint/suspicious/noExplicitAny: mysql2 queryable (pool or connection).
     queryable: any,
     sql: string,
     params: readonly unknown[],
-  ): Promise<DriverResult> => {
-    const [rows] = await queryable.query(sql, params.map(encodeMysqlParam));
-    return toMysqlResult(rows);
+  ): Promise<unknown> => {
+    const [answer] = await queryable.query(sql, params.map(encodeMysqlParam));
+    return answer;
   };
   return {
     async execute(sql: string, params: readonly unknown[]): Promise<DriverResult> {
-      await ensure();
-      return runOn(poolHandle, sql, params);
+      const answer = ready().then((handle) => queryOn(handle, sql, params));
+      running.add(answer);
+      try {
+        return toMysqlResult(await answer);
+      } finally {
+        running.delete(answer);
+      }
     },
     async reserve(): Promise<ReservedAsyncDriver> {
-      await ensure();
       // biome-ignore lint/suspicious/noExplicitAny: reserved connection from mysql2.
-      const conn: any = await poolHandle.getConnection();
+      const conn: any = await (await ready()).getConnection();
+      const query = watchMysqlTransaction((sql, params) => queryOn(conn, sql, params));
       return {
-        execute: (sql, params) => runOn(conn, sql, params),
+        execute: async (sql, params) => toMysqlResult(await query(sql, params)),
         async release(): Promise<void> {
           conn.release();
         },
@@ -1906,7 +2507,10 @@ function createMysqlDriver(url: string, options?: EngineOptions): AsyncDriver {
       };
     },
     async close(): Promise<void> {
-      if (poolHandle) await poolHandle.end();
+      closed = true;
+      await Promise.allSettled(running);
+      const handle = await opening?.catch(() => undefined);
+      await handle?.end();
     },
   };
 }

@@ -36,6 +36,16 @@ Se a segunda linha lançar (saldo insuficiente, violação de constraint, etc.),
     `try/catch` tudo lá dentro e engole o erro, o `transaction` acha que deu certo e
     faz **commit**. Deixe o erro subir (ou re-lance) quando quiser abortar.
 
+    No **PostgreSQL** não há o que commitar: depois da primeira instrução que falha o
+    servidor recusa o resto e responde ao `COMMIT` com um rollback. O `transaction()`
+    então lança `TransactionError`, com aquele primeiro erro em `cause`. Para seguir
+    depois de uma falha esperada, rode a instrução dentro de `beginNested`.
+
+    O **SQLite** e o **MySQL** também encerram uma transação sozinhos: por um deadlock,
+    por disco cheio, por `INSERT OR ROLLBACK`. O que rodasse depois seria gravado sozinho,
+    então o bloco recusa toda instrução seguinte com `TransactionError`, e a falha que
+    encerrou a transação vem em `cause`. Para tentar de novo, rode o bloco inteiro.
+
 ## Savepoints: rollback parcial
 
 `beginNested` cria um **savepoint** — uma sub-transação que pode reverter sozinha sem
@@ -59,6 +69,50 @@ await engine.transaction(async (tx) => {
 });
 ```
 
+### Vários savepoints ao mesmo tempo
+
+```ts
+await engine.transaction(async (tx) => {
+  const saves = lines.map((line) =>
+    tx.beginNested((sp) => sp.execute(insert(Item).values(line)).one()),
+  );
+  const outcomes = await Promise.allSettled(saves); // (1)!
+  await report(tx, outcomes);
+});
+```
+
+1. `allSettled`, e não `all`: com `all`, a primeira falha segue adiante enquanto as
+   outras linhas ainda estão rodando.
+
+Os savepoints de uma conexão são uma **pilha**: desfazer um desfaz tudo o que rodou
+depois que ele abriu, não importa quem rodou. Por isso eles rodam **um depois do outro**,
+na ordem em que foram pedidos, e só o que falhou é desfeito. Pelo mesmo motivo, enquanto
+um savepoint está aberto:
+
+| Instrução | O que acontece |
+| --- | --- |
+| vinda do corpo do savepoint, por qualquer sessão da transação | roda na hora |
+| pedida no `sp`, venha de onde vier | roda na hora |
+| do resto da transação | espera o savepoint terminar |
+
+!!! danger "O savepoint não pode esperar por trabalho de fora dele"
+
+    Uma instrução começada **fora** do savepoint está na fila, esperando ele terminar. Se
+    o corpo do savepoint fizer `await` nela, um espera pelo outro para sempre. Aparece
+    com um agrupador de consultas (como o DataLoader) dividido entre o código de dentro e
+    o de fora: a consulta agrupada pertence a quem a começou. Crie o agrupador dentro do
+    savepoint, ou espere a consulta antes de abri-lo.
+
+!!! warning "Espere todo `beginNested`"
+
+    Se a transação, ou o savepoint de fora, terminar com um savepoint ainda rodando, ela
+    é desfeita e lança `TransactionError`: não há como gravar metade dele. O `sp` deixa
+    de funcionar quando o savepoint termina, como o `tx`.
+
+    Quando um savepoint **não pode** ser desfeito (a conexão caiu, por exemplo), a
+    transação inteira também não é gravada: o commit lança `TransactionError`, com o
+    motivo em `cause`.
+
 !!! info "Sync também tem transação"
 
     Em SQLite síncrono (`createSyncEngine`), `engine.transaction((tx) => { ... })`
@@ -69,6 +123,9 @@ await engine.transaction(async (tx) => {
       tx.execute(insert(User).values({ name: "seed", age: 1, nickname: null }));
     });
     ```
+
+    Passar uma função `async` a ele lança `TransactionError` e desfaz o bloco: o commit
+    aconteceria no primeiro `await`, com metade do trabalho por fazer.
 
 ## Blocos aninhados: um COMMIT só
 
@@ -111,8 +168,44 @@ session.inTransaction;      // boolean
     });
     ```
 
-    `beginNested` precisa de um bloco aberto — o PostgreSQL recusa savepoint fora de
-    transação.
+    `beginNested` precisa de um bloco aberto: fora de uma transação ele lança
+    `TransactionError`, em qualquer banco.
+
+## Quem participa do bloco
+
+O bloco pertence ao **código que ele chama**, não ao objeto `session`. Tudo o que `fn`
+executa, por mais fundo que esteja, roda na conexão do bloco ao usar a sessão onde ele
+foi aberto: repository, outbox, auditoria, handler de signal.
+
+Duas requisições podem dividir a mesma sessão ao mesmo tempo. Cada uma abre o próprio
+bloco, e o rollback de uma não toca no trabalho da outra.
+
+| Dentro do bloco você usa | O que acontece |
+| --- | --- |
+| `tx`, a sessão recebida | roda no bloco |
+| a sessão onde o bloco foi aberto | roda no bloco |
+| outra sessão, no PostgreSQL ou no MySQL | roda **fora**, em outra conexão do pool |
+| outra sessão, no SQLite | roda no bloco: a conexão é uma só |
+
+!!! warning "O `tx` só vale dentro do bloco"
+
+    Guardar o `tx` e usá-lo depois do fim lança `TransactionError`. O caso comum é um
+    `Promise.all` em que uma parte falha: o bloco faz rollback na hora, e a parte que
+    ainda estava rodando recebe o erro na próxima instrução, em vez de gravar fora da
+    transação. Espere tudo o que o bloco começa.
+
+!!! info "No SQLite assíncrono, um bloco por vez"
+
+    A conexão é uma só, então o bloco a segura até terminar, e quem está fora espera a
+    vez, em ordem de chegada. Dentro do bloco ninguém espera. Só não dá para abrir uma
+    segunda transação **independente** ali (`engine.transaction` dentro de
+    `engine.transaction`): ela esperaria por si mesma, então lança `TransactionError`.
+    Use `tx.transaction` para aderir ou `tx.beginNested` para um savepoint.
+
+    Pelo mesmo motivo, não deixe o bloco esperar por trabalho que outra requisição faz
+    no mesmo engine: essa outra está na fila, esperando o bloco. Vale também para um
+    savepoint e o resto da transação dele, em
+    [qualquer banco](#varios-savepoints-ao-mesmo-tempo).
 
 ## Nível de isolamento
 
@@ -166,4 +259,7 @@ não por transação.
 - `engine.transaction(fn)` → `COMMIT` no sucesso, `ROLLBACK` se `fn` lançar.
 - Deixe o erro **propagar** pra abortar — engolir o erro causa commit indevido.
 - `tx.beginNested(fn)` → savepoint; reverte só a sub-transação.
+- Savepoints pedidos juntos rodam um depois do outro; o resto da transação espera.
+- Repositories na sessão de fora participam do bloco; outra requisição, não.
+- Terminou o bloco, o `tx` deixa de funcionar.
 - Vale pra async (`createEngine`) e sync (`createSyncEngine`).

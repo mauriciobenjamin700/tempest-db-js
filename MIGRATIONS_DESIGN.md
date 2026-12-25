@@ -136,10 +136,12 @@ type Operation =
   | { kind: "rename_column"; table: string; from: string; to: string }
   | { kind: "create_index"; table: string; index: IndexIR }
   | { kind: "drop_index"; table: string; index: IndexIR }
-  | { kind: "add_foreign_key"; table: string; fk: ForeignKeyIR }
-  | { kind: "drop_foreign_key"; table: string; fk: ForeignKeyIR }
-  | { kind: "add_unique" | "drop_unique"; table: string; unique: UniqueIR }
-  | { kind: "add_check" | "drop_check"; table: string; check: CheckIR }
+  | { kind: "add_constraint" | "drop_constraint"; table: string;
+      constraint: NamedConstraint }                        // unique, FK ou check com nome
+  | { kind: "alter_primary_key"; table: string;
+      from: readonly string[]; to: readonly string[] }
+  | { kind: "recreate_table"; from: TableIR; to: TableIR } // rebuild do SQLite
+  | { kind: "repair"; table: string; fix: RepairFix }      // só PostgreSQL; veja §6
   | { kind: "execute"; up: string; down: string | null }   // escape hatch (data migration)
 ```
 
@@ -154,6 +156,9 @@ type Operation =
 | `alter_column {from,to}` | `alter_column {from:to, to:from}` |
 | `rename_*` | `rename_*` trocando from/to |
 | `create_index` | `drop_index` (e vice-versa) |
+| `add_constraint` | `drop_constraint` (e vice-versa) |
+| `alter_primary_key` / `recreate_table` | a mesma, trocando `from`/`to` |
+| `repair` | ela mesma: o schema que deixa é o que o histórico já tinha |
 | `execute {up,down}` | `execute {up:down, down:up}`; se `down` for `null` → **irreversível** |
 
 Como cada op carrega o necessário pra se inverter (a IR de uma tabela/coluna
@@ -174,7 +179,7 @@ export const revision = "7f3a9c2b";
 export const downRevision: string[] = ["a1b2c3d4"]; // lista → suporta merge (DAG)
 export const label = "add role to users";
 
-export const up = async (op: Op): Promise<void> => {
+export const up = (op: Op): void => {
   op.addColumn("users", {
     name: "role",
     type: { kind: "enum", meta: { values: ["admin", "user", "guest"] } },
@@ -184,7 +189,7 @@ export const up = async (op: Op): Promise<void> => {
   op.createIndex("users", { name: "ix_users_role", columns: ["role"] });
 };
 
-export const down = async (op: Op): Promise<void> => {
+export const down = (op: Op): void => {
   // autogerado invertendo up(), editável
   op.dropIndex("users", { name: "ix_users_role", columns: ["role"] });
   op.dropColumn("users", { name: "role", type: { kind: "enum", meta: { values: ["admin", "user", "guest"] } }, notNull: true, default: { kind: "literal", value: "user" } });
@@ -192,19 +197,20 @@ export const down = async (op: Op): Promise<void> => {
 ```
 
 `Op` é a fachada que o runtime injeta: cada método empilha uma `Operation`, e o
-runner a manda pro renderer do dialeto ativo. Em modo `--sql` (offline), o runner
-só **coleta o SQL** sem executar.
+runner a manda pro renderer do dialeto ativo. Em modo `--sql`, o SQL vira um script
+para outra pessoa rodar (§9).
 
 !!! danger "Operações irreversíveis"
-    Quando o autogenerate não consegue inverter com segurança (ex.: `op.execute`
-    de data migration sem down óbvio, ou drop de coluna com dados), ele emite um
-    `down()` que **lança erro** com um TODO claro:
+    Quando o autogenerate não consegue inverter com segurança (ex.: `op.execute` de data
+    migration sem `down`), o `down()` gerado **lança erro ao ser chamado**:
     ```ts
-    export const down = async (): Promise<void> => {
-      throw new IrreversibleMigration("dropcolumn users.legacy_data: revise manualmente");
+    export const down = (): void => {
+      throw new Error("irreversible migration: execute() operation has no down SQL");
     };
     ```
-    Nada de rollback silencioso e quebrado.
+    Lança dentro da função, e não no módulo: o arquivo precisa carregar, ou o histórico
+    inteiro para. Drop de coluna **tem** inverso (a coluna volta, os dados não), e por
+    isso o que ele faz é um aviso na geração.
 
 ---
 
@@ -227,6 +233,8 @@ a1 → b2 → c3 ─┐
 - **Ordem de aplicação**: ordenação topológica do DAG. Empates resolvidos de forma
   determinística (por id) pra builds reprodutíveis.
 - **Detecção de ciclo**: o loader valida que o grafo é acíclico; ciclo = erro.
+- **Revisão repetida**: erro, com o label das duas. O id gerado leva em conta o conteúdo e
+  o horário, então duas pessoas que escrevem "add users" sobre o mesmo pai não colidem.
 
 !!! info "Por que DAG desde já"
     Dois devs criam migração ao mesmo tempo → duas branches a partir do mesmo
@@ -241,33 +249,69 @@ a1 → b2 → c3 ─┐
 ```text
 1. IR-alvo   ← reflect(models)
 2. IR-atual  ← replay(migrations até o head)        # NÃO precisa de DB
-3. ops       ← diff(IR-atual, IR-alvo)
-4. (se DB conectado) IR-banco ← introspect(db)
-   drift     ← diff(IR-atual, IR-banco)
-   se drift ≠ ∅ → AVISA: "banco diverge das migrações" (não bloqueia)
-5. ops       ← detectRenames(ops)                   # heurística interativa
-6. arquivo   ← codegen(revision, head, ops, invert(ops))
+3. renames   ← ditos na linha de comando, ou detectSchemaRenames + confirmação
+4. ops       ← planMigration(IR-atual, IR-alvo, dialeto, renames)
+                 aplica os renames na IR-atual, compara o que sobrou,
+                 e renderiza ida e volta para falhar já se o dialeto não faz
+5. arquivo   ← codegen(revision, heads, ops, invert(ops))
 ```
+
+O dialeto entra na comparação porque muda a forma do plano: no PostgreSQL cada mudança é
+uma operação; no SQLite, uma tabela que precisa de rebuild vira **um** `recreate_table`.
 
 O **diff** é puramente estrutural sobre a IR:
 
 - Tabela em alvo e não em atual → `create_table`. O inverso popula `drop_table`.
 - Coluna com `type`/`notNull`/`default` diferente → `alter_column {from, to}`.
 - Índice/unique/FK/check: compara por forma normalizada.
-- Ordem das ops respeita dependências (criar tabela antes de FK que aponta pra ela;
-  dropar FK antes da tabela).
+- Mudança de PK → `alter_primary_key`. A ordem das colunas da PK não é diferença.
+- Uma chave repetida (`.primaryKey().unique()`) é uma só, como no `CREATE TABLE`
+  (`keys.ts`).
+- Ordem no PostgreSQL: solta as FKs no caminho → solta constraints e índices → cria
+  tabelas (pais antes) → colunas e PK → repõe constraints e índices → põe as FKs → apaga
+  tabelas (filhos antes). Uma FK está no caminho quando ela muda, quando uma coluna dela
+  muda de tipo ou quando a chave para onde aponta é trocada.
+- Ciclo entre tabelas novas: a FK que fecha o ciclo entra depois, sozinha.
+
+O diff escreve o arquivo na ordem certa, mas o runner não supõe isso (`order.ts`). A 0.11
+escrevia tabela por tabela e pulava no Postgres as FKs e os `UNIQUE` de uma coluna
+alterada; agora que toda operação roda, alguns desses arquivos pediriam uma FK para uma
+tabela renomeada duas linhas abaixo. Cada regra diz que uma operação precisa de outra antes
+(a tabela, a coluna ou a chave que uma FK acha; a FK que sai antes da chave que ela usa).
+Uma ordem que não quebra nenhuma volta igual, e o fuzz confere isso em todo arquivo gerado.
+`op.execute()` é uma barreira, porque ninguém sabe do que o SQL dele precisa.
 
 ### Rename: o ponto sensível
 
 O diff puro vê rename como `drop` + `add` (igual Alembic e Drizzle). Para não perder
 dados:
 
-- **Heurística**: coluna sumiu e outra apareceu na mesma tabela com **tipo
-  idêntico** → candidato a rename.
-- **Confirmação interativa** no CLI: `"users.name sumiu e users.full_name apareceu
-  (mesmo tipo). É rename? [s/N]"`. Sim → emite `rename_column`; não → `drop`+`add`.
-- **Modo não-interativo** (CI): nunca adivinha; sempre `drop`+`add` e **loga em
-  destaque** o que foi tratado como destrutivo (sem cap silencioso).
+- **Heurística**: coluna sumiu e outra apareceu na mesma tabela com a **mesma forma** (tipo,
+  obrigatoriedade, default, chaves), sem outro par possível → candidato a rename.
+- **Confirmação interativa** no CLI: `Rename column "users.name" → "users.full_name"?
+  [y/N]`, na saída de erro. Sim → `rename_column`; não → `drop`+`add`.
+- **Modo não-interativo** (CI): nunca adivinha; sempre `drop`+`add`, com um **aviso** por
+  tabela ou coluna apagada. `--autorename` aceita todos os candidatos, e
+  `--rename-table`/`--rename-column` dizem um por um.
+
+### Avisos: o que só se nota depois (`warnings.ts`)
+
+Além do que apaga, o gerador avisa quando um tipo novo guarda menos que o antigo, e diz se
+os valores são arredondados ou se a migração falha. E quando um default literal é uma data
+criada neste processo: `.default(new Date())` lê como "agora", é uma constante diferente a
+cada execução, e o `check` nunca passaria. Datas escritas no modelo são anteriores ao
+início do processo, e por isso não são confundidas com ela.
+
+### Repair: quando o histórico está certo e o banco não
+
+O drift tem duas origens. Se alguém mexeu no banco à mão, os modelos ou uma migração nova
+resolvem. Se uma versão antiga registrou uma mudança sem fazê-la, o replay já está no
+estado certo e o diff sai vazio para sempre.
+
+`revision --repair` compara o **banco** com o replay e emite operações `repair`, que o
+replay ignora. Cada uma confere no catálogo antes de agir, porque o mesmo arquivo roda em
+bancos que nunca estiveram errados. O que é para apagar é achado pela definição, e não
+pelo nome: a constraint certa pode ter o mesmo nome da errada.
 
 ---
 
@@ -282,20 +326,34 @@ sequência de **table-rebuild**:
 
 ```sql
 -- alter_column / drop_column / mudar constraint em SQLite:
-PRAGMA foreign_keys=off;
-BEGIN;
-CREATE TABLE _users_new ( ...schema novo... );
-INSERT INTO _users_new (col_comuns) SELECT col_comuns FROM users;
+PRAGMA foreign_keys=off;          -- fora da transação, senão é ignorado
+BEGIN IMMEDIATE;
+CREATE TABLE __new_users ( ...schema novo... );
+INSERT INTO __new_users (rowid, col_comuns) SELECT rowid, col_comuns FROM users; -- rowid só sem chave inteira
 DROP TABLE users;
-ALTER TABLE _users_new RENAME TO users;
--- recria índices/triggers
+PRAGMA legacy_alter_table=ON;     -- senão uma view sobre users impede o rename
+ALTER TABLE __new_users RENAME TO users;
+PRAGMA legacy_alter_table=OFF;
+-- recria índices e triggers
+PRAGMA foreign_key_check;         -- órfão novo → ROLLBACK
+EXPLAIN INSERT INTO users ...;    -- e UPDATE, DELETE: trigger que não compila → ROLLBACK
 COMMIT;
-PRAGMA foreign_keys=on;
+PRAGMA foreign_keys=on;           -- volta ao valor anterior
 ```
 
-Isso é **gerado pelo renderer**, transparente pro autor da migração — ele só
-escreveu `op.alterColumn(...)`. Postgres recebe `ALTER TABLE ... ALTER COLUMN ...`
+Isso é transparente pro autor da migração — ele só escreveu `op.alterColumn(...)`.
+O runner conhece a tabela inteira pelo replay do histórico (`lower.ts`) e troca a
+operação por um `recreate_table`. Postgres recebe `ALTER TABLE ... ALTER COLUMN ...`
 direto. **Mesma migração, dialetos diferentes** — o ponto-chave.
+
+A tabela nova sai da IR, então o que a IR não sabe dizer sumiria: `AUTOINCREMENT`,
+`COLLATE`, `CHECK` avulso, `STRICT`, `WITHOUT ROWID`, coluna gerada, `ON CONFLICT`,
+`DEFERRABLE`, e o `UNIQUE`/`REFERENCES`/`DEFAULT`/`NOT NULL` que ninguém declarou.
+`sqlite-definition.ts` lê o `CREATE TABLE` vivo e o que a IR escreveria (versão antiga e
+nova) com o mesmo leitor, e a diferença é a perda. Havendo perda, o rebuild recusa. O aceite
+é por item, no arquivo da migração (`mayLose`), porque o banco de produção pode ter algo que
+o de desenvolvimento não tem. Preservar em vez de recusar foi descartado: a IR continuaria
+sem saber, e o próximo `check` ou `replay` contaria outra história.
 
 ---
 
@@ -306,19 +364,47 @@ Tabela de controle no banco, criada na primeira execução:
 ```sql
 CREATE TABLE tempest_db_js_migrations (
   revision     TEXT PRIMARY KEY,
-  applied_at   TIMESTAMP NOT NULL,
+  applied_at   TEXT NOT NULL,
   -- guarda o caminho aplicado p/ auditoria do DAG
-  down_revision TEXT
+  down_revision TEXT NOT NULL
 );
 ```
 
-- `tempest-db-js upgrade head`: calcula ordem topológica das revisões não aplicadas e
-  aplica cada `up()` numa transação (onde o dialeto suporta DDL transacional —
-  Postgres sim; SQLite sim; alguns DDL no MySQL não, mas MySQL está fora do escopo
-  inicial).
-- `tempest-db-js downgrade <rev>`: aplica `down()` na ordem inversa até a revisão alvo.
-- **Lock**: advisory lock (Postgres) ou arquivo-lock (SQLite) pra evitar duas
-  migrações concorrentes em deploy.
+`applied_at` é o texto ISO 8601 que o runner recebe, igual nos três dialetos (no MySQL
+as colunas são `VARCHAR(255)`, porque lá `TEXT` não pode ser chave).
+
+No Postgres a tabela é procurada **só** em `current_schema()` e depois sempre citada com o
+schema (`findVersionTable`). Um nome sem schema passa pelo `search_path` inteiro: com
+`tenant, public`, a tabela de `public` responderia por um tenant que ainda não tem nenhuma.
+
+- `upgrade`: calcula a ordem topológica das revisões não aplicadas e roda cada `up()`
+  numa transação **junto com a linha da tabela de versões**. MySQL não tem DDL
+  transacional: lá cada comando faz commit sozinho.
+- `downgrade [N]`: reverte as N últimas na ordem inversa da aplicação. A ordem vem de
+  `applied_at`; revisões aplicadas juntas têm o mesmo valor, e entre elas (ou quando
+  um valor não é data) vale o inverso da ordem topológica.
+- **Lock**: `pg_try_advisory_xact_lock` no Postgres, `BEGIN IMMEDIATE` no SQLite. O
+  conjunto aplicado é relido com a trava na mão; se mudou, a migração é preparada de
+  novo. No Postgres a trava é pedida em intervalos, e não numa chamada que bloqueia:
+  uma sessão bloqueada segura um snapshot, e o `CREATE INDEX CONCURRENTLY` de quem tem
+  a trava espera por todos os snapshots.
+- **Espera no SQLite**: no modo de journal padrão, qualquer comando pode achar o banco
+  travado (um `COMMIT` espera os leitores; um `SELECT`, quem está fazendo commit). Cada um
+  é pedido de novo por até 10 s (`effects.ts`), em vez de usar `PRAGMA busy_timeout`, que
+  para o processo inteiro e, com a outra conexão no mesmo processo, nunca a deixaria
+  terminar.
+- **`transaction: false`**: para comandos que recusam transação. No Postgres a trava
+  passa a ser de sessão; no SQLite não há trava que conviva com `VACUUM`.
+- O SQL de `op.execute()` é lido antes de rodar (`sql-text.ts`): `BEGIN`/`COMMIT`
+  próprios são recusados com explicação, o script é dividido em comandos no SQLite,
+  `PRAGMA foreign_keys` é aplicado fora da transação, onde faz efeito, e os pragmas que
+  uma transação ignora (`journal_mode`, `synchronous`, `auto_vacuum`, `page_size`) são
+  recusados.
+- `up()` e `down()` são síncronos. O que uma função `async` registra depois do primeiro
+  `await` chega quando a migração já foi gravada como aplicada, então a promise é recusada
+  (`AsyncMigration`) antes da primeira migração da rodada.
+- As duas variantes do runner (sync e async) dirigem **o mesmo procedimento**, escrito
+  como gerador em `apply.ts`.
 
 ---
 
@@ -328,21 +414,49 @@ Espelha o vocabulário do Alembic (familiaridade) com nomes claros:
 
 | Comando | Faz |
 |---|---|
-| `tempest-db-js revision -m "msg"` | Cria migração **vazia** (up/down em branco). |
-| `tempest-db-js revision --autogenerate -m "msg"` | Diff models × replay → migração preenchida. |
-| `tempest-db-js upgrade head` | Aplica até o(s) head(s). |
-| `tempest-db-js upgrade +1` / `<rev>` | Aplica N passos / até revisão. |
-| `tempest-db-js downgrade -1` / `<rev>` / `base` | Reverte. |
-| `tempest-db-js current` | Revisão(ões) aplicada(s) no banco. |
-| `tempest-db-js history` | Mostra o DAG (ascii). |
-| `tempest-db-js heads` | Lista heads (avisa se >1). |
-| `tempest-db-js merge <rev1> <rev2> -m "msg"` | Cria revisão de merge. |
-| `tempest-db-js stamp <rev>` | Marca como aplicada sem rodar (adoção em base existente). |
-| `tempest-db-js check` | Falha se models divergem das migrações (gate de CI). |
-| `tempest-db-js upgrade head --sql` | **Offline**: imprime o SQL em vez de executar. |
+| `tempest-db revision -m "msg"` | Imprime uma migração **vazia**. |
+| `tempest-db revision -m "msg" --autogenerate` | Diff models × replay → migração preenchida. |
+| … `--out <pasta>` | Escreve num arquivo novo da pasta em vez de imprimir. |
+| … `--autorename` / `--rename-table` / `--rename-column` | Renomeações, sem perguntar. |
+| `tempest-db revision -m "msg" --repair` | Diff banco × replay → operações `repair` (PostgreSQL). |
+| `tempest-db upgrade` | Aplica todas as pendentes. |
+| `tempest-db upgrade --sql` | Lê o banco e imprime o script, com transações e tabela de versões. |
+| `tempest-db downgrade [N]` | Reverte as `N` últimas (padrão 1). `N` é um inteiro a partir de 1. |
+| `tempest-db current` | Revisões aplicadas no banco. |
+| `tempest-db history` | Histórico em ordem de aplicação. |
+| `tempest-db heads` | Lista heads. |
+| `tempest-db check` | Falha se banco, migrações e models divergem, se há migração pendente ou revisão registrada sem arquivo (gate de CI). |
 
-`tempest-db-js check` no CI é o que impede "esqueci de gerar a migração": se o diff
+`tempest-db check` no CI é o que impede "esqueci de gerar a migração": se o diff
 models×replay não for vazio, falha o build.
+
+- **O script do `--sql` não confia em quem o roda.** O `sqlite3` e o `psql` seguem em frente
+  depois de um erro: uma cópia que falhava era seguida do `DROP TABLE` e do `COMMIT`. O
+  script começa com `.bail on` / `\set ON_ERROR_STOP on`, e também se confere. No SQLite
+  (`script-sqlite.ts`), a última coisa de cada transação é uma linha numa tabela temporária
+  cujas colunas `NOT NULL` são as condições (`every_row_was_copied`,
+  `no_row_lost_its_parent`…), e o registro da revisão lê o horário dela: sem a linha, é
+  `NULL`, e o `INSERT OR ROLLBACK` desfaz tudo. Um `SAVEPOINT` antes de cada `DROP TABLE` de
+  um rebuild abre uma transação quando um erro (disco cheio) já encerrou a que havia. No
+  PostgreSQL (`script-postgres.ts`), que recusa sozinho o resto da transação, cada migração
+  confere num `DO` se a anterior está registrada e se ninguém mais migra. Como as migrações
+  pendentes ainda não rodaram, um rebuild do script parte do histórico e da tabela lida
+  agora; os gatilhos e índices que ninguém declarou são seguidos pelos comandos do próprio
+  script (`sqlite-tracker.ts`).
+- **A pasta é a lista.** `migrations: "./migrations"` no config lê todo script da pasta
+  (`files.ts`), a partir do arquivo de config. Uma lista mantida à mão esquecia arquivos, e
+  um arquivo esquecido virava "nothing to upgrade", com código 0. `revision --out <pasta>`
+  cria a pasta e escreve o arquivo pronto e numerado, na língua dos que já estão lá: com
+  `> arquivo`, o shell cria um vazio antes de o comando ler a pasta.
+- **TypeScript roda no que o projeto tiver** (`import-file.ts`): primeiro o próprio Node, e o
+  `tsx` do projeto quando ele não dá conta. Sem nenhum dos dois, o erro diz o que instalar.
+- **Argumento que o comando não conhece é erro**, com código 1, e nada roda. Não há `head`,
+  `base`, `+1` nem `<rev>` como no Alembic: quando existiam só neste documento,
+  `downgrade base` revertia uma migração e saía com 0.
+- O resultado vai para a saída padrão; pergunta, aviso e erro, para a de erro.
+- O `bin` fecha o driver do config no fim. O `runMigrationCli` não fecha: o driver é de
+  quem o abriu.
+- Não existem ainda: `merge` (uma revisão com dois pais é escrita à mão) e `stamp`.
 
 ---
 
@@ -360,7 +474,15 @@ models×replay não for vazio, falha o build.
   dialeto pra comparar.
 - **Enum no Postgres** é um tipo nomeado (`CREATE TYPE`) com migração própria (add
   value é especial); no SQLite vira `TEXT` + `CHECK`. Tratar enum como cidadão de
-  primeira no renderer.
+  primeira no renderer. O nome (`<tabela>_<coluna>`) só vale para criar: para mudar,
+  renomear ou apagar, o tipo é achado pela coluna (`ddl-postgres-enum.ts`), porque a 0.11
+  renomeava a tabela sem ele.
+- **Nomes no Postgres** têm 63 bytes, e o que passa disso é cortado com um aviso, não com
+  um erro: dois nomes gerados que começam igual viram um. Um nome longo é cortado aqui, com
+  8 dígitos do hash no fim (`names.ts`). O nome só cortado, de um banco da 0.11, continua
+  valendo para o `check` e para apagar.
+- **`search_path` com vários schemas**: toda busca no catálogo usa `current_schema()`. Um
+  `DROP TYPE IF EXISTS` ou um `'"t"'::regclass` sem schema acha o que é de outro.
 - **Transação de DDL**: garantir rollback parcial coerente quando uma migração
   falha no meio.
 

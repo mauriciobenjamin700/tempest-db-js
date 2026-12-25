@@ -13,6 +13,7 @@ import {
   Model,
   column,
   createEngine,
+  index,
   insert,
   select,
   sql,
@@ -36,6 +37,14 @@ class Outbound extends Model {
   attempts = column.integer().notNull().default(0);
   scopes = column.array(column.text()).notNull().default(["send"]);
   nextAttemptAt = column.integer().notNull().default(0);
+
+  static override tableArgs = () => [
+    index(["consumer", "idempotencyKey"], {
+      name: "outbound_idempotency_unique",
+      unique: true,
+      where: { idempotencyKey: { isNull: false } },
+    }),
+  ];
 }
 
 describe.skipIf(!url)("PostgreSQL — v0.5.0 query gaps", () => {
@@ -52,12 +61,6 @@ describe.skipIf(!url)("PostgreSQL — v0.5.0 query gaps", () => {
     )) {
       await driver.execute(stmt, []);
     }
-    await driver.execute(
-      `CREATE UNIQUE INDEX outbound_idempotency_unique
-         ON outbound_messages (consumer, idempotency_key)
-         WHERE idempotency_key IS NOT NULL`,
-      [],
-    );
   });
 
   afterAll(async () => {

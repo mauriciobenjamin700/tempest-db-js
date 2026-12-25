@@ -12,6 +12,9 @@ import type { Dialect } from "./url.js";
 /** The dialect-neutral expression tokens (the non-fragment `PortableExpression`s). */
 export type PortableToken = "now" | "current_date" | "current_time" | "uuidv4";
 
+/** The current day, as SQLite holds it. */
+const SQLITE_TODAY = "strftime('%Y-%m-%dT00:00:00.000Z', 'now')";
+
 /**
  * Render a reference to the incoming row of an upsert.
  *
@@ -31,23 +34,29 @@ export function renderExcluded(column: string, bare: string, dialect: Dialect): 
 /**
  * Render a portable expression token to SQL for the dialect.
  *
+ * SQLite stores a text and compares it as one, so an instant has to come out exactly
+ * as this package binds a `Date`: `CURRENT_TIMESTAMP` writes `2026-01-31 10:00:00`,
+ * which sorts before `2026-01-31T00:00:00.000Z` and which JavaScript reads in the
+ * time zone of the process. A day is a midnight there, `now()` in a `date` column
+ * included: the other databases drop the time on their own.
+ *
  * @param token The dialect-neutral token.
  * @param dialect The target dialect.
+ * @param kind The type of the column it is written to, when it is one.
  * @returns The SQL text for that token.
  */
-export function renderPortableToken(token: PortableToken, dialect: Dialect): string {
+export function renderPortableToken(
+  token: PortableToken,
+  dialect: Dialect,
+  kind?: string,
+): string {
   switch (token) {
     case "now":
       if (dialect === "postgresql") return "now()";
-      // SQLite's CURRENT_TIMESTAMP is "YYYY-MM-DD HH:MM:SS": no `T`, no
-      // milliseconds, no zone. JS parses that as **local** time, so a row written
-      // at 21:00Z read back as 00:00Z on a UTC-3 machine, and comparing the column
-      // against a bound ISO string compared " " with "T" and silently matched
-      // nothing. `strftime` writes exactly the format this package binds and reads.
-      if (dialect === "sqlite") return "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
-      return "CURRENT_TIMESTAMP";
+      if (dialect === "mysql") return "CURRENT_TIMESTAMP";
+      return kind === "date" ? SQLITE_TODAY : "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
     case "current_date":
-      return "CURRENT_DATE";
+      return dialect === "sqlite" ? SQLITE_TODAY : "CURRENT_DATE";
     case "current_time":
       return "CURRENT_TIME";
     case "uuidv4":

@@ -80,8 +80,8 @@ Expressões server-side, renderizadas por dialeto (à la `func` do SQLAlchemy):
 
 | Função | Render | Uso |
 | --- | --- | --- |
-| `sql.now()` | `CURRENT_TIMESTAMP` / `now()` | `created_at`/`updated_at` |
-| `sql.currentDate()` | `CURRENT_DATE` | data de criação |
+| `sql.now()` | `now()` / `strftime(...)` / `CURRENT_TIMESTAMP` | `created_at`/`updated_at` |
+| `sql.currentDate()` | `CURRENT_DATE` / `strftime(...)` | data de criação |
 | `sql.currentTime()` | `CURRENT_TIME` | hora |
 | `sql.uuidv4()` | `gen_random_uuid()` / fallback | PK UUID |
 | `sql.raw(expr)` | verbatim | escape hatch |
@@ -184,7 +184,8 @@ Os operadores de array (`contains` → `@>`, `containedBy` → `<@`, `overlaps` 
 `&&`) são nativos do PostgreSQL; os outros dialetos lançam erro explícito.
 
 `OPERATORS` (runtime) e o tipo `Operator` listam o conjunto completo. Operador
-inválido pro tipo = erro de compilação.
+inválido pro tipo = erro de compilação. A partir de JavaScript puro, ou por trás de um cast,
+um objeto que não é nem operadores nem um valor da coluna lança, citando as chaves dele.
 
 #### Expressões: `col`, `val`, `fn`
 
@@ -228,8 +229,8 @@ select/update/delete/join):
 
 | Símbolo | Faz |
 | --- | --- |
-| `and(...args)` | `(...) AND (...)` |
-| `or(...args)` | `(...) OR (...)` |
+| `and(...args)` | `(...) AND (...)`; sem argumento, sempre verdadeiro. |
+| `or(...args)` | `(...) OR (...)`; sem argumento, sempre falso. |
 | `not(arg)` | `NOT (...)` |
 
 Cada `arg` é a forma objeto (`{ col: ... }`) ou outro combinador. Passe o tipo da
@@ -269,7 +270,7 @@ Retorna `UpdateBuilder<Full, false>` (não-guarded).
 | --- | --- |
 | `.set(values)` | `WritePatch<Full>` — só as colunas informadas mudam; aceita expressão `sql.*`. |
 | `.where(input)` | Filtra **e** marca `Guarded = true`. |
-| `.unguarded()` | Opt-in explícito pra atualizar todas as linhas (`Guarded = true`). |
+| `.unguarded()` | Opt-in explícito pra atualizar todas as linhas (`Guarded = true`). Sem ele, um `where` que sai vazio lança ao compilar. |
 | `.returning()` / `.returning(cols)` | Como no insert. |
 
 ## DELETE
@@ -281,13 +282,13 @@ Retorna `DeleteBuilder<Full, false>` (`del` porque `delete` é reservado).
 | Método | Descrição |
 | --- | --- |
 | `.where(input)` | Filtra **e** marca `Guarded = true`. |
-| `.unguarded()` | Opt-in explícito pra deletar todas as linhas. |
+| `.unguarded()` | Opt-in explícito pra deletar todas as linhas. Sem ele, um `where` que sai vazio lança ao compilar. |
 | `.returning()` / `.returning(cols)` | Como no insert. |
 
 ## Tipos da AST
 
 Expostos pra ferramentas e dialetos: `SelectNode`, `InsertNode`, `UpdateNode`,
-`DeleteNode`, `OrderTerm`, `SortDirection`, `WhereInput`, `Returning`, `LockClause`,
+`DeleteNode`, `ExtraSource`, `OrderTerm`, `SortDirection`, `WhereInput`, `Returning`, `LockClause`,
 `LockOptions`, `OnConflict`, `OnConflictOptions`, `OnConflictUpdateOptions`,
 `WriteValues`, `WritePatch`, `NameMap`, `SqlExpression`, `ExprNode`, `Expression`,
 `Subquery`.
@@ -307,6 +308,7 @@ parseDatabaseUrl("postgresql://app:secret@localhost:5432/mydb");
 //   password: "secret", database: "mydb", driver: null, options: {}, raw: "..." }
 
 parseDatabaseUrl("sqlite:///app.db");      // { dialect: "sqlite", database: "app.db", ... }
+parseDatabaseUrl("sqlite:///app.db?mode=ro"); // + options: { mode: "ro" } → abre só para leitura
 detectDialect("sqlite://:memory:");        // "sqlite"
 ```
 
@@ -315,7 +317,7 @@ detectDialect("sqlite://:memory:");        // "sqlite"
 | `parseDatabaseUrl(url)` | `ParsedDatabaseUrl` (dialeto + partes de conexão). |
 | `detectDialect(url)` | Só o `Dialect` (`"sqlite" \| "postgresql"`). |
 | `ParsedDatabaseUrl` | Tipo do resultado. |
-| `InvalidDatabaseUrl` | Erro lançado em URL sem scheme ou dialeto desconhecido. |
+| `InvalidDatabaseUrl` | Erro lançado em URL sem scheme, dialeto desconhecido ou opção que o SQLite ignoraria. A mensagem mostra a URL com `***` no lugar da senha e do valor de cada opção. |
 
 ## Serialização
 
@@ -328,7 +330,7 @@ import { toDict, toJSON, stringify, fromDict, parse } from "tempest-db-js";
 toJSON(User, row);        // { ...JSON-safe: Date→ISO, bigint→string, blob→base64 }
 toDict(User, row);        // { ...nativos, só colunas conhecidas }
 stringify(User, row);     // string JSON
-fromDict(User, payload);  // linha validada (coage string→Date/bigint/Uint8Array; JSON.parse)
+fromDict(User, payload);  // linha validada (coage string→Date/bigint/Uint8Array)
 parse(User, jsonString);  // fromDict(JSON.parse(...))
 ```
 
@@ -337,7 +339,7 @@ parse(User, jsonString);  // fromDict(JSON.parse(...))
 | `toDict(Model, row)` | Dict de valores nativos, restrito às colunas. |
 | `toJSON(Model, row)` | Objeto JSON-safe (`Date`→ISO, `bigint`→string, `Uint8Array`→base64). |
 | `stringify(Model, row)` | `JSON.stringify(toJSON(...))`. |
-| `fromDict(Model, data)` | Linha validada a partir de um dict; coage tipos; valida obrigatórios. |
+| `fromDict(Model, data)` | Linha validada a partir de um dict; coage tipos; valida obrigatórios. Em coluna JSON, uma string é essa string, a menos que seja o texto de um objeto ou array. |
 | `parse(Model, json)` | `fromDict(Model, JSON.parse(json))`. |
 | `ValidationError` | Lançado quando uma coluna obrigatória falta. |
 
@@ -366,9 +368,11 @@ const compiled = sqlite.compile(
 | `SqliteDialect` / `PostgresDialect` | Implementações concretas. |
 | `CompiledQuery` | `{ sql: string; params: readonly unknown[] }`. |
 | `QueryNode` | União das ASTs compiláveis. |
+| `Params`, `ColumnScope`, `SourceMap`, `SourceColumns` | O que os métodos protegidos de um dialeto recebem, para nomear quando você estende um. |
 
 Diferenças por dialeto: placeholder (`?` vs `$1`), `ilike` (nativo `ILIKE` no
-Postgres; `LIKE` no SQLite, case-insensitive em ASCII), lock de linha
+Postgres; `LIKE` no SQLite, case-insensitive em ASCII), `like` (case-sensitive no Postgres,
+case-insensitive em ASCII no SQLite; `\` escapa um curinga em todos), lock de linha
 (`FOR UPDATE` no Postgres/MySQL, erro no SQLite), predicado de `ON CONFLICT`
 (Postgres/SQLite, erro no MySQL) e arrays nativos (só Postgres).
 
@@ -382,12 +386,13 @@ Banco identificado pela URL; execução **async por padrão**, sync opcional pra
 | `createSyncEngine(url, opts?)` | `SyncEngine` (SQLite; lança em Postgres). |
 | `engine.session()` | Abre uma `Session`/`SyncSession`. |
 | `engine.transaction(fn)` | Bloco transacional (commit/rollback automático). |
-| `engine.close()` | Fecha o driver. |
-| `session.execute(builder)` | Roda e coage; retorna um `Result`. |
+| `engine.close()` | Recusa trabalho novo, espera o que está rodando e fecha. Um stream que ninguém lê por 5 s é encerrado. Depois disso o engine não volta a abrir. |
+| `session.execute(builder)` | Roda e coage; retorna um `Result`. No async, `await` direto espera e devolve o `SyncResult`. |
 | `session.raw(sql, params?, opts?)` | Statement cru **parametrizado**; mesmo `Result`. `{ as: Model }` coage as linhas. |
 | `toAsyncDriver(driver)` | Adapta driver sync **ou** async à interface async (usado pelo CLI). |
 | `session.stream(builder)` | Iteração preguiçosa (sync: `Iterable`; async: `AsyncIterable`). |
-| `session.beginNested(fn)` | Savepoint (transação aninhada), nas duas sessions. Recuperável: falha só descarta o savepoint. |
+| `session.beginNested(fn)` | Savepoint (transação aninhada), nas duas sessions. Recuperável: falha só descarta o savepoint. Os que são pedidos juntos rodam um depois do outro, e o resto da transação espera. O `sp` vale até o fim do bloco. Fora de uma transação lança `TransactionError`. |
+| `TransactionError` | Transação usada de um jeito que não funciona: `tx` depois do fim, savepoint fora de bloco, `COMMIT` recusado (motivo em `cause`), savepoint ainda rodando no fim do bloco ou que não pôde ser desfeito, transação que o próprio banco encerrou, segunda transação independente no SQLite. |
 | `transaction(fn, { isolation, readOnly })` | Características do bloco. SQLite só aceita `serializable`; nível/`readOnly` em bloco aninhado lança. |
 | `session.unitOfWork()` | Identity map + change log; `get`/`track`/`add`/`remove` e `flush()` numa transação. |
 | `session.transactionDepth` / `session.inTransaction` | Profundidade dos blocos abertos; `transaction()` aninhado adere ao de fora. |
@@ -400,14 +405,14 @@ Banco identificado pela URL; execução **async por padrão**, sync opcional pra
 | `NodeSqliteDriver` / `BetterSqliteDriver` | Os dois drivers SQLite; `.open(path, options?)` abre um handle direto. |
 | `withTimestamps(Base)` / `withSoftDelete(Base)` / `withAudit(Base, actor?)` | Mixins de modelo: `createdAt`/`updatedAt`, `deletedAt`, `createdBy`/`updatedBy`. |
 | `notDeleted()` / `onlyDeleted()` | Fragmentos de `where` para o mixin de soft delete. |
-| `outboxModel(tabela)` / `OutboxRepository` | Schema do outbox e o relay: `publish`, `pending`, `claim`, `markSent`, `markFailed`. |
+| `outboxModel(tabela)` / `OutboxRepository` | Schema do outbox e o relay: `publish`, `pending`, `claim` (com prazo, `leaseMs`), `markSent`, `markFailed`. |
 | `TenantScopedRepository(Model, session, { column, id })` | Injeta o tenant em toda leitura e carimba em toda escrita; outro tenant lança. |
 | `repo.existsExcluding(filtros, chave)` | Unicidade num update, ignorando a própria linha. |
-| `repo.bulkUpsert(linhas, opts)` | `ON CONFLICT` em lote, com `sql.excluded()` no `SET`. |
+| `repo.bulkUpsert(linhas, opts)` | `ON CONFLICT` em lote; cada linha sobrescreve só as colunas que traz, e a última vence quando a chave se repete. |
 | `repo.bulkInsertIgnore(linhas, opts)` | `ON CONFLICT DO NOTHING` em lote, quebrado no limite de parâmetros; devolve quantas entraram. |
 | `repo.softDelete(chave)` / `repo.restore(chave)` | Exigem `deletedAt` (mixin); lançam sem ele. |
-| `repo.deleteBatch(chaves)` | `DELETE ... IN (...)`; PK composta lança. |
-| `repo.changesSince(filter)` | Delta sync: página + `serverTime` como marca d'água. |
+| `repo.deleteBatch(chaves)` | `DELETE ... IN (...)`, dividido acima do limite de parâmetros; PK composta lança. |
+| `repo.changesSince(filter)` | Delta sync: página + `serverTime`, a marca d'água do pull inteiro. Uma linha pode repetir, nunca faltar. |
 | `repo.cursorPaginate(filter)` | Página por cursor: `{ items, nextCursor }`, sem `COUNT(*)`, PK como desempate; `orderBy` aceita uma ou várias colunas. `InvalidCursor` em cursor inválido. |
 | `select(...).compute({ alias: expr })` | Projeta expressão por alias, **sem agrupar** — é onde a janela entra. |
 | `over(fn, { partitionBy, orderBy, frame })` | `rowNumber`/`rank`/`denseRank`/`lag`/`lead`/`firstValue`/`lastValue` e agregações. |
@@ -417,7 +422,7 @@ Banco identificado pela URL; execução **async por padrão**, sync opcional pra
 | `aliased(Model, alias)` | Lê o mesmo model sob outro nome (`FROM t AS a`) — self-join e subquery correlacionada na mesma tabela. |
 | `exists(sub)` / `notExists(sub)` | `EXISTS (...)` correlacionado; `col("tabela.coluna")` referencia a query externa. |
 | `scalar(sub)` | Subquery de **uma** coluna como valor; exige `.asSubquery(col)`. |
-| `insert(M).fromSelect(cols, query)` | `INSERT ... SELECT` — as linhas não passam pelo processo. |
+| `insert(M).fromSelect(cols, query)` | `INSERT ... SELECT` — as linhas não passam pelo processo. Colunas pareadas por nome. |
 | `update(M).from(Other, alias)` / `del(M).using(Other, alias)` | Escrita que lê outra tabela; erro explícito onde o dialeto não tem. |
 | `caseWhen(branches, else?)` / `cast(expr, tipo)` | `CASE WHEN ... END` e `CAST(x AS tipo)`; o tipo é portátil e mapeado por dialeto. |
 | `sum/avg/min/max(coluna \| expressão)` | Agregação sobre expressão — é o que dá `SUM(CASE WHEN ...)`. `min`/`max` de coluna têm o tipo dela. |
@@ -427,8 +432,8 @@ Banco identificado pela URL; execução **async por padrão**, sync opcional pra
 | `contains(cols, termo, opts?)` / `{ iContains }` | Substring case-insensitive **escapada**, portátil. |
 | `fullText(cols, termo, opts?)` / `fullTextRank(...)` | Full-text no PostgreSQL; cai para `contains` nos demais. |
 | `escapeLike(valor)` | Escapa `%`, `_` e `\\` para usar com `like`/`ilike` crus. |
-| `auditLogModel(tabela)` / `enableAudit(Model, opts)` | Trilha append-only com diff; escreve na mesma transação da mudança. |
-| `onSignal(Model, signal, handler)` | `preSave`/`postSave`/`preDelete`/`postDelete` no caminho do repository; `pre*` que lança veta. |
+| `auditLogModel(tabela)` / `enableAudit(Model, opts)` | Trilha append-only com diff; escreve na session da mudança, então na mesma transação quando há uma. |
+| `onSignal(Model, signal, handler)` | `preSave`/`postSave`/`preDelete`/`postDelete` no caminho do repository; `pre*` que lança veta. Num update, `payload.previous` é a linha como era. |
 | `hasHandlers` / `clearSignals` | Se há handler (o repository evita o SELECT extra sem eles); limpeza em teste. |
 | `backupDatabase(url, file)` / `restoreDatabase(url, file)` | `pg_dump`/`pg_restore`/`psql`, ou `VACUUM INTO` no SQLite. Também `tempest-db backup\|restore`. |
 | `customType({ base, toDb, fromDb })` | Tipo de coluna próprio; converte na escrita, leitura e no `where`. Schema usa o tipo base. |
@@ -477,7 +482,7 @@ modelo; `leftJoin` produz `null` quando não há correspondência.
 | --- | --- |
 | `hasMany(() => Target, { localKey, foreignKey })` | Relação 1-N. |
 | `belongsTo(() => Target, { localKey, foreignKey })` | Relação N-1. |
-| `loadRelations(session, rows, spec)` | Eager-load (1 query/relação); resultado tipado. |
+| `loadRelations(session, rows, spec)` | Eager-load (1 query/relação); resultado tipado. As linhas precisam trazer o `localKey`. |
 
 `hasMany` → `Row[]`; `belongsTo` → `Row | null`.
 
@@ -486,13 +491,18 @@ modelo; `leftJoin` produz `null` quando não há correspondência.
 | Símbolo | Faz |
 | --- | --- |
 | `reflectSchema(models)` / `reflectTable(model)` | Modelo → Schema IR. |
-| `diffSchema(atual, alvo)` | IR × IR → `Operation[]`. |
+| `planMigration(atual, alvo, { dialect, renames })` | IR × IR → `Operation[]`, já com as renomeações e conferido contra o dialeto. |
+| `diffSchema(atual, alvo, { dialect })` | Só a comparação. |
+| `detectSchemaRenames(atual, alvo)` | Pares que parecem renomeação, para confirmar. |
 | `invert` / `invertAll` | Inverso de operações (pro `down()`). |
 | `renderOperation(op, dialect)` | Operação → SQL. |
 | `generateMigration(draft)` | Codegen de arquivo TS. |
-| `topoOrder` / `heads` | Ordenação + pontas do DAG. |
-| `MigrationRunner` / `Op` | Aplica/reverte; version table. |
+| `topoOrder` / `heads` | Ordenação + pontas do DAG. Revisão repetida: `DuplicateRevision`. |
+| `MigrationRunner` / `AsyncMigrationRunner` / `Op` | Aplica/reverte; version table. |
+| `MigrationFailed` | O erro de uma migração: `revision`, `state`, `sql`, `completed`, `cause`. |
 | `replaySchema(migrations)` | IR "atual" sem banco. |
 | `introspectSqlite` / `checkDrift` | Schema vivo + drift (SQLite). |
-| `introspectPostgres` / `checkDriftPostgres` | Idem (PostgreSQL, estrutural). |
-| `runMigrationCli(argv, config)` | CLI: `upgrade`/`downgrade`/`check`/`revision`... |
+| `introspectPostgres` / `checkDriftPostgres` | Idem (PostgreSQL). |
+| `loadMigrations(pasta)` | Lê todas as migrações de uma pasta. |
+| `defineMigrationConfig(config)` | O config do `tempest-db`: `driver`, `dialect`, `models` e `migrations` (pasta ou lista). |
+| `runMigrationCli(argv, config)` | CLI: `upgrade`/`downgrade`/`check`/`revision`... → `{ code, lines, warnings? }`. |

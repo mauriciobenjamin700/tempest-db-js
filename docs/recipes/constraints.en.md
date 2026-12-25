@@ -122,27 +122,41 @@ constraint changes:
 ```ts
 import { diffSchema, reflectSchema } from "tempest-db-js/migrations";
 
-const ops = diffSchema(reflectSchema([MembershipV1]), reflectSchema([MembershipV2]));
+const ops = diffSchema(reflectSchema([MembershipV1]), reflectSchema([MembershipV2]), {
+  dialect: "postgresql",
+});
 // → [{ kind: "add_constraint", ... }] or [{ kind: "drop_constraint", ... }]
 ```
 
 - **PostgreSQL / MySQL:** become `ALTER TABLE ... ADD CONSTRAINT` / `DROP CONSTRAINT`
   (on MySQL, `DROP INDEX` / `DROP FOREIGN KEY`).
 - **SQLite:** can't `ALTER` a constraint — the differ routes it through a table *rebuild*
-  (`recreate_table`), the same path SQLite uses for any change that isn't an `ADD COLUMN`.
+  (`recreate_table`), the same path SQLite uses for any change that isn't adding or
+  dropping a plain column.
+
+Changing the action of a foreign key (`cascade` to `set null`) or putting `.unique()` on a
+column that already exists is a constraint change too: the old one goes and the new one
+comes, and the rest of the column is not touched.
+
+!!! info "The same key said twice is one"
+
+    `.primaryKey().unique()`, or `.unique()` on a column `tableArgs` lists as well, create
+    one constraint. That is what `CREATE TABLE` does, and migrations count the same way.
 
 ## Drift
 
 `checkDrift` compares the model against the live database and sees FK/UNIQUE in a
 **normalized** way — no matter whether you declared them per column or via `tableArgs`, it
-compares by columns/target table:
+compares by columns, target table and actions. What is left over in the database shows up
+too:
 
 ```ts
 import { checkDrift, NodeSqliteDriver } from "tempest-db-js";
 
 const issues = checkDrift(driver, [User, Post, Membership]);
 // [] = no drift; otherwise messages like:
-// 'foreign key "posts: authorId=>users(id)" is missing from the database'
+// 'foreign key "posts: authorId=>users(id) on delete cascade" is missing from the database'
+// 'unique constraint "users: (email)" exists in the database but not in the model'
 ```
 
 ## `CHECK` and indexes
@@ -175,23 +189,31 @@ class Order extends Model {
     have to be compared textually to decide whether the schema drifted — and two spellings
     of one rule would show up as a change on every diff.
 
-!!! danger "An undeclared index is invisible — and disappears in a rebuild"
+    The values go through the same conversion as in a query: with a `customType` that
+    stores cents, `{ price: { gte: 1 } }` becomes `"price" >= 100` in the database.
 
-    An index created by hand outside the models is not in the IR, so migrations never
-    create it; worse, on SQLite a column change **rebuilds the table**, and an index tied
-    to the old table goes with it. Declaring it in `tableArgs` puts the index next to the
-    columns it covers — and the rebuild recreates it.
+!!! warning "An undeclared index shows up as drift"
 
-!!! warning "Drift sees indexes, not `CHECK`s"
+    An index created by hand outside the models is not in the IR, so no migration creates
+    it in the next database, and `check` reports it as left over. A SQLite rebuild
+    recreates it, but declaring it in `tableArgs` puts the index next to the columns it
+    covers. The exception is an index over an expression, which a model cannot declare:
+    `check` ignores that one.
 
-    `tempest-db check` compares explicit indexes (name, columns, uniqueness) on both
-    databases. **`CHECK`s are left out**: the database returns the expression as SQL text,
-    and comparing text against the condition tree would report a difference for every
-    difference in spelling. `CHECK`s are still created and dropped by migrations — they
-    are simply not compared.
+!!! info "What drift sees of an index and of a `CHECK`"
 
-    **Partial** indexes are left out of the comparison for the same reason (the predicate
-    comes back as text).
+    `tempest-db check` compares name, columns, uniqueness and whether the index is
+    **partial**. The predicate itself comes back from the database as SQL text, and
+    comparing text against the condition tree would report every difference in spelling.
+    For the same reason a `CHECK` is compared by name only on PostgreSQL and not at all on
+    SQLite. Migrations create, replace and drop both as usual.
+
+!!! info "A name longer than 63 bytes on PostgreSQL"
+
+    PostgreSQL cuts the name without an error, and two indexes of a table with a long name
+    would become one. The migration cuts it first and ends it with an 8 digit code
+    (`ix_…_configura_1f3870be`). The merely cut name, in a database an earlier version
+    created, is still accepted.
 
 | | PostgreSQL | SQLite | MySQL |
 | --- | --- | --- | --- |

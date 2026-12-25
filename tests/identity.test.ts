@@ -79,7 +79,7 @@ describe("identity columns", () => {
 const url = process.env.TEST_DATABASE_URL;
 
 /** A database of its own: the drift check reads every table, others' included. */
-const DATABASE = "identity_columns_test";
+const DATABASE = `identity_columns_test_${process.pid}`;
 
 describe.skipIf(!url)("PostgreSQL — identity columns", () => {
   let admin: AsyncEngine;

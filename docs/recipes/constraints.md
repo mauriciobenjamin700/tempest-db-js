@@ -121,7 +121,9 @@ Como tudo vira IR, o diff sabe emitir operações **reversíveis** quando um con
 ```ts
 import { diffSchema, reflectSchema } from "tempest-db-js/migrations";
 
-const ops = diffSchema(reflectSchema([MembershipV1]), reflectSchema([MembershipV2]));
+const ops = diffSchema(reflectSchema([MembershipV1]), reflectSchema([MembershipV2]), {
+  dialect: "postgresql",
+});
 // → [{ kind: "add_constraint", ... }] ou [{ kind: "drop_constraint", ... }]
 ```
 
@@ -129,20 +131,30 @@ const ops = diffSchema(reflectSchema([MembershipV1]), reflectSchema([MembershipV
   (no MySQL, `DROP INDEX` / `DROP FOREIGN KEY`).
 - **SQLite:** não suporta `ALTER` de constraint — o diff direciona pra um *rebuild* de
   tabela (`recreate_table`), o mesmo caminho que o SQLite usa pra qualquer mudança que não
-  seja um `ADD COLUMN`.
+  seja acrescentar ou apagar uma coluna simples.
+
+Trocar a ação de uma chave estrangeira (`cascade` por `set null`) ou pôr `.unique()` numa
+coluna que já existe também é mudança de constraint: a antiga sai e a nova entra, sem
+tocar no resto da coluna.
+
+!!! info "A mesma chave dita duas vezes é uma só"
+
+    `.primaryKey().unique()`, ou `.unique()` numa coluna que o `tableArgs` também lista,
+    criam uma constraint. É o que o `CREATE TABLE` faz, e a migração segue a mesma conta.
 
 ## Drift
 
 O `checkDrift` compara o modelo contra o banco vivo e enxerga FK/UNIQUE de forma
 **normalizada** — não importa se você declarou por coluna ou por `tableArgs`, ele compara
-pelas colunas/tabela-alvo:
+pelas colunas, pela tabela-alvo e pelas ações. O que sobra no banco também aparece:
 
 ```ts
 import { checkDrift, NodeSqliteDriver } from "tempest-db-js";
 
 const issues = checkDrift(driver, [User, Post, Membership]);
 // [] = sem drift; senão, mensagens do tipo:
-// 'foreign key "posts: authorId=>users(id)" is missing from the database'
+// 'foreign key "posts: authorId=>users(id) on delete cascade" is missing from the database'
+// 'unique constraint "users: (email)" exists in the database but not in the model'
 ```
 
 ## `CHECK` e índices
@@ -175,22 +187,30 @@ class Order extends Model {
     teria de ser comparada textualmente para decidir se o schema mudou — e duas grafias da
     mesma regra apareceriam como mudança a cada diff.
 
-!!! danger "Índice não declarado é invisível — e some no rebuild"
+    Os valores passam pela mesma conversão de uma query: num `customType` que guarda
+    centavos, `{ price: { gte: 1 } }` vira `"price" >= 100` no banco.
 
-    Índice criado à mão por fora não entra no IR, então a migração nunca o cria; pior, no
-    SQLite uma mudança de coluna **reconstrói a tabela**, e o índice ligado à tabela
-    antiga vai junto. Declarar no `tableArgs` põe o índice no mesmo lugar das colunas que
-    ele cobre — e o rebuild o recria.
+!!! warning "Índice não declarado aparece como drift"
 
-!!! warning "Drift enxerga índice, não `CHECK`"
+    Índice criado à mão por fora não entra no IR, então nenhuma migração o cria no próximo
+    banco, e o `check` o reporta como sobrando. O rebuild do SQLite o recria, mas declarar
+    no `tableArgs` põe o índice no mesmo lugar das colunas que ele cobre. A exceção é o
+    índice sobre uma expressão, que o modelo não sabe declarar: esse o `check` ignora.
 
-    `tempest-db check` compara os índices explícitos (nome, colunas, unicidade) nos dois
-    bancos. **`CHECK` fica de fora**: o banco devolve a expressão como texto SQL, e
-    comparar texto com a árvore de condição acusaria diferença a cada diferença de grafia.
-    O `CHECK` continua sendo criado e derrubado pelas migrações — ele só não é comparado.
+!!! info "O que o drift enxerga de um índice e de um `CHECK`"
 
-    Índice **parcial** também fica fora da comparação, pelo mesmo motivo (o predicado
-    volta como texto).
+    `tempest-db check` compara nome, colunas, unicidade e se o índice é **parcial**. O
+    predicado em si volta do banco como texto SQL, e comparar texto com a árvore de
+    condição acusaria cada diferença de grafia. Pelo mesmo motivo, um `CHECK` é comparado
+    só pelo nome no PostgreSQL e não é comparado no SQLite. As migrações criam, trocam e
+    derrubam os dois normalmente.
+
+!!! info "Nome com mais de 63 bytes no PostgreSQL"
+
+    O PostgreSQL corta o nome sem erro, e dois índices de uma tabela de nome longo virariam
+    o mesmo. A migração corta antes e termina o nome com um código de 8 dígitos
+    (`ix_…_configura_1f3870be`). O nome só cortado, de um banco criado por uma versão
+    anterior, continua aceito.
 
 | | PostgreSQL | SQLite | MySQL |
 | --- | --- | --- | --- |

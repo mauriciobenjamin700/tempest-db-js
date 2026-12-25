@@ -41,6 +41,12 @@ session.execute(
 O primeiro argumento é a(s) coluna(s) do conflito (uma constraint única/PK). O
 segundo é o que sobrescrever quando há conflito.
 
+O patch é uma escrita como a do `update().set()`: um [tipo próprio](custom-types.md) é
+convertido, uma coluna com [`.onUpdate(...)`](timestamps.md) que o patch não cita recebe
+aquele valor — o upsert que acerta uma linha guardada renova o `updatedAt` dela — e uma
+chave com valor `undefined` fica de fora. Patch sem nenhuma coluna lança; quem mantém a
+linha é o `onConflictDoNothing`.
+
 !!! tip "Combine com RETURNING"
 
     `.returning()` funciona junto — pegue a linha final (inserida ou atualizada):
@@ -98,11 +104,37 @@ insert(Outbound)
 Veja a receita [Fila durável com PostgreSQL](queue.md) para o caso de uso
 completo.
 
+## Ler a linha guardada e a que está chegando
+
+Duas linhas se encontram num `DO UPDATE`. Uma coluna solta é a **guardada**;
+`sql.excluded` é a que está sendo inserida — tanto no patch quanto no `updateWhere`:
+
+```ts
+import { col, sql } from "tempest-db-js";
+
+insert(Reading)
+  .values(readings)
+  .onConflictDoUpdate(
+    ["sensor"],
+    {
+      value: sql.excluded("value"),
+      samples: sql.expr`${col("samples")} + 1`,
+    },
+    { updateWhere: { readAt: { lt: sql.excluded("readAt") } } },  // só leitura mais nova
+  );
+// DO UPDATE SET "value" = excluded."value", "samples" = "readings"."samples" + 1
+//  WHERE "readings"."readAt" < excluded."readAt"
+```
+
 ## Portabilidade
 
 `ON CONFLICT` funciona igual em **SQLite** e **PostgreSQL** — o dialeto gera a
 mesma cláusula, predicado incluído. Os valores do `SET` são parametrizados
 (ligados após os da linha), nunca interpolados.
+
+O predicado do índice é a exceção: um valor em `where`/`indexWhere` é escrito no statement,
+entre aspas, do jeito que o `CREATE INDEX` o escreve. O banco precisa reconhecer ali o
+predicado de um índice, e o SQLite não reconhece um que tenha parâmetro.
 
 !!! warning "MySQL"
 

@@ -18,6 +18,7 @@ import {
   columnNamesOf,
   columnsOf,
 } from "../index.js";
+import { storedCondition } from "./condition-values.js";
 
 /** A column's default in the IR. */
 export type DefaultIR = DefaultValue | null;
@@ -60,6 +61,11 @@ export interface IndexIR {
   readonly unique: boolean;
   /** The predicate of a partial index, or `null` for a full one. */
   readonly where: CondNode | null;
+  /**
+   * The predicate as the database spells it. Only introspection sets it: the text
+   * cannot be turned back into a condition, so `where` is `null` there.
+   */
+  readonly predicate?: string | undefined;
 }
 
 /** A (composite) foreign-key table constraint in the IR. */
@@ -135,6 +141,15 @@ export function renameConditionColumns(
         return { ...current, args: current.args.map(expr) };
       case "cast":
         return { ...current, operand: expr(current.operand) };
+      case "case":
+        return {
+          ...current,
+          branches: current.branches.map((branch) => ({
+            when: renameConditionColumns(branch.when, toColumn),
+            result: expr(branch.result),
+          })),
+          fallback: current.fallback ? expr(current.fallback) : null,
+        };
       default:
         return current;
     }
@@ -163,6 +178,63 @@ export function renameConditionColumns(
 }
 
 /**
+ * The columns a condition mentions.
+ *
+ * A constraint or a partial index has to be dropped before a column it reads
+ * changes type, and the condition is the only place that says which ones it reads.
+ *
+ * @param node The condition, in database-name space.
+ * @returns The column names.
+ */
+export function columnsInCondition(node: CondNode): Set<string> {
+  const found: Set<string> = new Set();
+  renameConditionColumns(node, (name) => {
+    found.add(name);
+    return name;
+  });
+  return found;
+}
+
+/** What a table has that reads a column in a condition. */
+export interface ColumnConditions {
+  readonly checks: readonly CheckIR[];
+  /** The partial indexes. */
+  readonly indexes: readonly IndexIR[];
+}
+
+/**
+ * The conditions of a table that read a column.
+ *
+ * PostgreSQL ties a condition to the types it was written for, so `status = 'new'` over
+ * a `TEXT` column stops the column from becoming an enum.
+ *
+ * @param table The table.
+ * @param column The column's name.
+ * @returns The `CHECK` constraints and the partial indexes.
+ */
+export function conditionsOver(table: TableIR, column: string): ColumnConditions {
+  return {
+    checks: table.checks.filter((ck) => columnsInCondition(ck.expression).has(column)),
+    indexes: table.indexes.filter(
+      (ix) => ix.where && columnsInCondition(ix.where).has(column),
+    ),
+  };
+}
+
+/**
+ * Reduce a default to what the schema stores.
+ *
+ * `sql.now()` arrives with the brand and the empty parameter list the query
+ * builder needs. Neither survives a migration file, so keeping them here would
+ * make a reflected column differ from the same one read back.
+ */
+function defaultOf(value: DefaultValue | null): DefaultIR {
+  return value?.kind === "expression"
+    ? { kind: "expression", expression: value.expression }
+    : value;
+}
+
+/**
  * Reflect one model class into a `TableIR`.
  *
  * The IR is keyed by **database** column names, so a model that maps
@@ -176,9 +248,12 @@ export function renameConditionColumns(
 export function reflectTable(model: ModelClass): TableIR {
   const names = columnNamesOf(model);
   const toColumn = (prop: string): string => names?.[prop] ?? prop;
+  const declared = columnsOf(model);
+  const condition = (node: CondNode): CondNode =>
+    renameConditionColumns(storedCondition(node, declared), toColumn);
   const columns: Record<string, ColumnIR> = {};
   const primaryKey: string[] = [];
-  for (const [prop, col] of Object.entries(columnsOf(model))) {
+  for (const [prop, col] of Object.entries(declared)) {
     const isPk = col.flags.primaryKey;
     const name = toColumn(prop);
     columns[name] = {
@@ -186,7 +261,7 @@ export function reflectTable(model: ModelClass): TableIR {
       type: col.type,
       notNull: col.flags.notNull || isPk,
       primaryKey: isPk,
-      default: col.defaultValue,
+      default: defaultOf(col.defaultValue),
       unique: col.flags.unique,
       references: col.reference,
       ...(col.identityMode ? { identity: col.identityMode } : {}),
@@ -208,14 +283,14 @@ export function reflectTable(model: ModelClass): TableIR {
     } else if (c.kind === "check") {
       checks.push({
         name: c.name ?? constraintName("ck", model.tablename, cols),
-        expression: renameConditionColumns(c.expression, toColumn),
+        expression: condition(c.expression),
       });
     } else if (c.kind === "index") {
       indexes.push({
         name: c.name ?? constraintName("ix", model.tablename, cols),
         columns: cols,
         unique: c.unique === true,
-        where: c.where ? renameConditionColumns(c.where, toColumn) : null,
+        where: c.where ? condition(c.where) : null,
       });
     } else {
       foreignKeys.push({
@@ -246,11 +321,21 @@ export function reflectTable(model: ModelClass): TableIR {
  *
  * @param models The model classes that make up the schema.
  * @returns The reflected schema IR.
+ * @throws Error When two models have the same table. Only one could be the target, and
+ *   the columns of the other would be dropped.
  */
 export function reflectSchema(models: readonly ModelClass[]): SchemaIR {
   const tables: Record<string, TableIR> = {};
+  const owners: Map<string, ModelClass> = new Map();
   for (const model of models) {
     const table = reflectTable(model);
+    const owner: ModelClass | undefined = owners.get(table.name);
+    if (owner && owner !== model) {
+      throw new Error(
+        `${owner.name} and ${model.name} are both models of the table "${table.name}"`,
+      );
+    }
+    owners.set(table.name, model);
     tables[table.name] = table;
   }
   return { tables };

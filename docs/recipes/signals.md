@@ -19,10 +19,34 @@ onSignal(User, "postSave", async ({ row, session }) => {
 | `preSave` | antes do INSERT/UPDATE | o que você passou (insert) ou a linha já com o patch (update) |
 | `postSave` | depois | a linha **armazenada** — id gerado incluído |
 | `preDelete` | antes do DELETE | a linha como estava; é a última chance de vê-la |
-| `postDelete` | depois | a mesma imagem de antes |
+| `postDelete` | depois | a mesma imagem, para cada linha que o DELETE removeu |
 
 Disparam em `create`, `createMany`, `update` e `delete` do `BaseRepository` — **por
 linha**, mesmo num lote.
+
+## O que mudou: `previous`
+
+Num `update`, o payload de `preSave` e de `postSave` traz também `previous`: a linha
+como ela era. Comparar os dois lados não exige um `SELECT` seu:
+
+```ts
+onSignal(Order, "postSave", async ({ row, previous }) => {
+  if (previous && previous.status !== row.status) {
+    await notify(row.id, previous.status, row.status);
+  }
+});
+```
+
+`postSave` dispara para as linhas que o `UPDATE` **gravou**, mesmo que elas não casem
+mais com o filtro: `update({ status: "open" }, { status: "closed" })` avisa sobre cada
+pedido fechado.
+
+!!! note "Quando `previous` não vem"
+
+    Em insert e delete não existe. Num update ele é lido num `SELECT` antes da escrita e
+    pareado pela chave primária — também quando a chave muda para um valor literal. Em
+    `postSave` ele falta quando a linha só passou a casar com o filtro entre a leitura e
+    a escrita, ou quando a chave foi alterada por uma expressão SQL.
 
 ## Vetar uma escrita
 
@@ -53,7 +77,9 @@ await session.transaction(async () => {
 
     `update`/`delete` recebem **filtro**, não linha — para entregar a linha ao handler é
     preciso lê-la antes. Esse `SELECT` extra só acontece quando há handler registrado
-    (`hasHandlers`), então quem não usa signals não paga nada.
+    (`hasHandlers`), então quem não usa signals não paga nada. O lado de depois vem do
+    `RETURNING` da própria escrita; no MySQL, que não tem, as linhas são relidas pela
+    chave.
 
 !!! warning "`activeRecord` não dispara"
 
@@ -70,5 +96,6 @@ await session.transaction(async () => {
 
 - `onSignal(Model, signal, handler)` devolve a função que desregistra.
 - `preSave`/`preDelete` que lançam **vetam** a escrita.
+- Num update, `previous` é a linha como era.
 - O handler recebe a session da escrita, então participa da transação.
 - `hasHandlers` é o que mantém o custo em zero para quem não usa. 🚀

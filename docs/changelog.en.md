@@ -3,6 +3,162 @@
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project adopts [Semantic Versioning](https://semver.org/).
 
+## [0.12.0] — 2026-12-25
+
+A full review of the library: every area was read by someone who had not written it, and what
+could be reproduced was fixed. The most serious defects wrote or deleted more than was asked,
+or reported success for what the database had discarded.
+
+### Before you upgrade
+
+- **Stop the old outbox relays first.** A row left in `sending` by 0.11 can be claimed as soon
+  as 0.12 starts.
+- **`delete({})` and `update({}, …)` throw**, in the builder and in the repository. To write
+  the whole table, use `.unguarded()`.
+- **A value you pass through `JSON.stringify` before writing a `json` column** is now stored as
+  text. Pass the value itself.
+- **Run `tempest-db check` on PostgreSQL after the upgrade.** It sees more than before. If an
+  older version left the database half migrated, `tempest-db revision -m repair --repair`
+  writes the migration that fixes it. Read the file before applying: it drops the constraints
+  no migration declares.
+- **SQLite, `date` columns** written by older versions kept the time. They are read and found by
+  their day, but a unique key or an upsert still sees two texts for one day. Run
+  `UPDATE t SET d = substr(d, 1, 10) || 'T00:00:00.000Z' WHERE d NOT LIKE '%T00:00:00.000Z'`;
+  the timestamps page says what to do if it finds duplicates.
+- **SQLite, filtering a `date` column by time:** an old row now counts as the midnight of its
+  day, so `lt`, `lte`, `gt`, `gte` and `between` may pick other rows, **in a `delete` too**. If
+  the time matters, declare the column as `datetime` before you upgrade, and do not run the
+  `UPDATE` above, which drops it.
+- **`tempest-db check` exits with 1** also when a migration is pending or an applied revision has
+  no file. A pipeline that runs it before `upgrade` has to swap the two.
+- **Migration files refused now**: an `async` `up()` or `down()`, which used to be recorded
+  without running, and a `PRAGMA` that a transaction ignores, which needs `transaction: false`.
+- **`raw()` may return a `bigint`** on SQLite and MySQL, for an integer beyond 2^53. It used
+  to return another number.
+
+### Data that could be lost or wrong
+
+- **A repository created outside `transaction()` wrote outside of it** on PostgreSQL and
+  MySQL: what it had written stayed after a rollback. Repositories, outbox, audit and signals
+  over the session now take part in the block that is running.
+- **`transaction()` reported success when PostgreSQL had discarded the block**, which happens
+  when an error inside it is caught. It throws `TransactionError`, with the first failure as
+  its cause.
+- **Parallel `beginNested` calls** could commit work reported as rolled back, or lose work
+  reported as done. Siblings run one after another, and the transaction is refused when one of
+  its savepoints could not be undone.
+- **After the database itself ended a transaction** (`INSERT OR ROLLBACK`, a MySQL deadlock), the
+  statements that followed committed on their own. They fail now.
+- **MySQL, parallel `insert().returning()`** in one transaction gave every call the last row.
+- **An empty `or()` matched every row**, so a filter built from an empty list could delete the
+  table. It matches none. A second `.where()` adds to the first one; it used to replace it.
+- **`undefined` in `values` or `set`** wrote `NULL`. The column is left out, and `undefined` in
+  a condition throws, like a misspelled operator.
+- **`bulkUpsert` erased the columns a row did not carry.** Each row overwrites only its own.
+  With a repeated key, the rows count in the order given, on PostgreSQL too, which used to
+  refuse them.
+- **`onConflictDoUpdate`** converts custom types and refreshes `onUpdate` columns.
+- **`union`, `intersect` and `except` paired columns by position.** They pair by name, and
+  throw when the names differ.
+- **Integers beyond 2^53** are read exactly on SQLite and MySQL. A MySQL `DATE` is the UTC day
+  both ways.
+- **JSON columns return exactly what was written**: strings, numbers in text, booleans and
+  `null` included.
+- **`paginate` could repeat or skip a row** when the ordering tied. The primary key completes
+  it.
+- **`changesSince` could miss a row** written by a transaction that was still open. Rows may
+  come back in more than one pull: apply them as an upsert.
+- **A `date` column compared with a moment** depended on the driver version and on the time
+  zone of the session. The answer is the same everywhere.
+- **SQLite, `min`, `max`, `coalesce` and `CASE` over a `numeric`** compare as numbers.
+- **SQLite, dates in mixed formats**: rows written by `CURRENT_TIMESTAMP` compared wrong with a
+  `Date` within the same day, and were read as local time.
+
+### Migrations and command line
+
+- **`npx tempest-db` did nothing** and exited with success, and on PostgreSQL the process never
+  ended. It runs through npm, npx and pnpm, and ends by itself with the right code.
+- **`downgrade` with an invalid argument undid most of the migrations.** It takes a whole
+  number from 1 up, and any unknown argument is an error that touches nothing.
+- **A migration that failed left the database half migrated**, and two processes could apply
+  the same one. Each migration runs in a transaction with its version, under a lock, on
+  PostgreSQL and SQLite. `transaction: false` opts out, as `CREATE INDEX CONCURRENTLY` needs.
+- **Changing a column on PostgreSQL** lost the auto-increment, ignored changes of unique,
+  foreign and primary keys, and turned an enum into text. Only what changed is written.
+- **`--autogenerate` on SQLite wrote migrations that did not run.** A table is rebuilt once, and
+  keeps its rows, indexes, triggers, views and the tables that point to it.
+- **`op.execute`** skipped SQL that began with a comment and, on SQLite, everything after the
+  first statement. It refuses `BEGIN` and `COMMIT`, which would end the transaction.
+- **Rebuilding a table on SQLite** stops and names what would be lost, when the table has
+  something the migrations do not describe, such as a `CHECK` written by hand. The file can
+  accept the loss, item by item, with `mayLose`.
+- **A file generated by 0.11 with its operations out of order** runs: they are put in an order
+  that works, without crossing an `op.execute`.
+- **PostgreSQL, one schema per tenant**: the version table and the enum types are those of the
+  current schema. A new tenant could be taken for migrated, or lose the type of another one.
+- **PostgreSQL, the enum of a renamed table** is found by its column. Generated names that are
+  too long get a hash, instead of colliding once cut.
+- **SQLite, a second process waits** for the lock, instead of failing with `database is locked`.
+- **A CommonJS config file** has its models recognised.
+- **A `down()` that throws** stops the downgrade; it used to be recorded as undone.
+- **Added**: `migrations: "./migrations"` in the config reads the directory, with no list to
+  keep, and `revision --out <directory>` writes the file there. `loadMigrations` does the same
+  in your code, and `engine.driver` is public. `--help` and `--version` work without a config.
+- **Added**: warnings for a type that holds less than the old one, and for a `Date` default that
+  is the moment the file was generated.
+- **Added**: `--rename-table` and `--rename-column`, `--repair`, `planMigration`,
+  `detectSchemaRenames`, `MigrationFailed`, `DuplicateRevision`, and a warning for each table or
+  column a generated migration deletes.
+- **`upgrade --sql`** prints the complete script, which stops at the first error; its first
+  lines are commands of `sqlite3` or `psql`. Questions and warnings go to stderr.
+  `current`, `history` and `heads` no longer write to the database.
+
+### Changed
+
+- **engine**: the message of `QueryExecutionError` no longer has the values of the parameters,
+  which reached logs: read `error.params`.
+- **engine**: `await session.execute(…)` and `await session.raw(…)` wait for the statement and
+  throw its error. Without a method such as `.all()`, a failure used to go unnoticed.
+- **engine**: SQLite runs one transaction at a time over an async session; the others wait. A
+  `tx` used after its block, a `beginNested` outside a transaction and an `async` function in
+  a sync `transaction()` throw `TransactionError`.
+- **engine**: `stream()` on PostgreSQL reads in batches through a cursor, and holds one
+  connection until the loop ends. `close()` waits for running transactions and streams, but
+  ends a stream nobody has read for 5 seconds: its next read throws.
+- **engine**: `sqlite:///app.db?mode=ro` opens read-only. Other SQLite options in the URL
+  throw.
+- **types**: `date` drops the time of day, and equality compares the day. `numeric` on SQLite
+  keeps the declared scale and refuses more than 15 significant digits.
+  `customType().default()` and `.onUpdate()` take the value of your domain.
+- **query**: `like` and `ilike` take `\` as the escape on SQLite too, so `escapeLike` works
+  there. `explain({ analyze: true })` refuses a statement that writes.
+- **outbox**: a claim is a lease (`leaseMs`, 5 minutes): if the relay dies, another one takes
+  the event. `markFailed` ignores an event already sent.
+- **active record**: `update()` waits for the write and throws when the row is gone.
+- **unit of work**: sees edits made inside an object or an array, fills in what the database
+  generated, and refuses a second `flush()` while one is running. A second `add` under a key
+  that is not written yet throws; the first row used to be lost.
+- **signals**: updates carry `previous`; `postSave` and `postDelete` fire for the rows really
+  written. A refused write tells no handler.
+- **audit**: a deletion is recorded after the database accepts it.
+- **repository**: `createMany`, `bulkUpsert` and `deleteBatch` split what goes over the
+  parameter limit, in one transaction.
+
+### Fixed
+
+- **backup**: the password of the database showed up in the command line and in errors.
+  `restore` said it had worked when it had not. A `.sql` file restores everything or nothing,
+  and restoring over a SQLite file needs `--force`. An empty backup is refused.
+- **postgres.js 3**: arrays of any element type, with nulls, and dates before 1914 read right.
+  `engine.close()` no longer waits for ever with a transaction open.
+- **mysql**: `beginNested` works.
+- **engine**: a hook that rejects no longer ends the process. The errors about a URL, and those
+  of the backup tools, name an option and never its value.
+- **engine**: an engine closed before its first query stays closed. The prepared statements of
+  SQLite no longer take memory without limit.
+- **relations**: `loadRelations` matches `integer` with `bigInteger`, dates and bytes.
+- **serialize**: `stringify` and `parse` convert the items of an array column.
+
 ## [0.11.3] — 2026-12-24
 
 ### Security
