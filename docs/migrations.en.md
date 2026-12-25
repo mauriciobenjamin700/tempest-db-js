@@ -638,7 +638,7 @@ A restore leaves what is already there alone, unless you ask with `--force`
 
 | Restore | Without `--force` | With `--force` |
 | --- | --- | --- |
-| SQLite | refuses a file that exists | replaces the file in one step; if anything fails, the old one stays whole |
+| SQLite | refuses a file that exists | replaces the file in one step; if anything fails, the old one stays whole, with what was in its `-wal`. Refuses an empty backup |
 | `.dump` | fails on the tables that exist, without duplicating their rows | drops each object before creating it |
 | `.sql` | restores everything or nothing: stops at the first error and rolls back | the same; only what the file says happens |
 

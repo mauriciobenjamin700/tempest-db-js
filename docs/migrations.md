@@ -634,7 +634,7 @@ O restore não mexe no que já existe, a não ser que você peça com `--force`
 
 | Restore | Sem `--force` | Com `--force` |
 | --- | --- | --- |
-| SQLite | recusa um arquivo que já existe | troca o arquivo de uma vez; se algo falhar, o antigo fica inteiro |
+| SQLite | recusa um arquivo que já existe | troca o arquivo de uma vez; se algo falhar, o antigo fica inteiro, com o que estava no `-wal` dele. Recusa um backup vazio |
 | `.dump` | falha nas tabelas que já existem, sem duplicar as linhas delas | apaga cada objeto antes de recriar |
 | `.sql` | restaura tudo ou nada: para no primeiro erro e desfaz | igual; só acontece o que está escrito no arquivo |
 

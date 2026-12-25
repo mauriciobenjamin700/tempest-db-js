@@ -185,14 +185,15 @@ describe("SQLite restore over what is already there", () => {
   });
 
   it.each([
-    ["is missing", undefined],
-    ["is not a database", "PGDMP not a SQLite file, whatever its name says it is"],
-  ])("keeps the database when the backup %s", async (_what, contents) => {
+    ["is missing", undefined, /does not exist/],
+    ["is empty", "", /is empty/],
+    ["is not a database", "PGDMP not a SQLite file, whatever its name", /not a database/],
+  ])("keeps the database when the backup %s", async (_what, contents, message) => {
     const wrong = join(at, "wrong.db");
-    if (contents) writeFileSync(wrong, contents);
+    if (contents !== undefined) writeFileSync(wrong, contents);
     await expect(
       restoreDatabase(`sqlite:///${live}`, wrong, { force: true }),
-    ).rejects.toThrow(contents ? /not a database/ : /does not exist/);
+    ).rejects.toThrow(message);
     expect(titles(live)).toEqual(["live"]);
     expect(readdirSync(at).filter((name) => name.includes(".tmp"))).toEqual([]);
   });
