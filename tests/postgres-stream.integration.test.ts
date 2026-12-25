@@ -20,7 +20,7 @@ import {
 const url = process.env.TEST_DATABASE_URL;
 
 /** Marks the connections of these tests in `pg_stat_activity`. */
-const NAME = "tempest-db-js-stream";
+const NAME = `tempest-db-js-stream-${process.pid}`;
 
 /** 5000 rows. Reading `risky` of the row 4000 divides by zero. */
 class Item extends Model {
