@@ -17,6 +17,8 @@ import {
   quoteList,
   quoteLiteral,
   renderColumnType,
+  renderConstraint,
+  renderCreateIndex,
   renderDefault,
   renderForeignKey,
   renderIdentity,
@@ -34,7 +36,15 @@ import {
   withoutEnumTypes,
 } from "./ddl-postgres-enum.js";
 import { columnForeignKey } from "./foreign-keys.js";
-import type { ColumnIR, ForeignKeyIR, TableIR } from "./ir.js";
+import {
+  type ColumnIR,
+  type ForeignKeyIR,
+  type NamedConstraint,
+  type TableIR,
+  type UniqueConstraintIR,
+  conditionsOver,
+} from "./ir.js";
+import { keyConstraintsOf, uniqueId } from "./keys.js";
 import { postgresName, storedNames } from "./names.js";
 import type { Operation } from "./operations.js";
 import { block, id, qualified, regclass } from "./postgres-sql.js";
@@ -208,13 +218,20 @@ function using(from: ColumnType, to: ColumnIR, type: string): string {
   return ` USING ${name}::${type}`;
 }
 
-/** The type part of an ALTER COLUMN, and whether the default has to be off for it. */
+/** The type part of an ALTER COLUMN. */
+interface TypeChange {
+  readonly statements: string[];
+  /** Whether the default and the conditions over the column have to be off for it. */
+  readonly rewrites: boolean;
+}
+
+/** Render the type part of an ALTER COLUMN. */
 function changeType(
   table: string,
   from: ColumnIR,
   to: ColumnIR,
   later: readonly Operation[],
-): { readonly statements: string[]; readonly needsNoDefault: boolean } {
+): TypeChange {
   const wasEnum: boolean = from.type.kind === "enum";
   const isEnum: boolean = to.type.kind === "enum";
   const same: boolean =
@@ -223,7 +240,7 @@ function changeType(
         isEnum &&
         canonical(enumValues(from.type)) === canonical(enumValues(to.type))
       : renderColumnType(from.type, DIALECT) === renderColumnType(to.type, DIALECT);
-  if (same) return { statements: [], needsNoDefault: false };
+  if (same) return { statements: [], rewrites: false };
   if (isEnum) {
     const added: AddedValue[] | null = wasEnum
       ? addedEnumValues(enumValues(from.type), enumValues(to.type))
@@ -231,10 +248,10 @@ function changeType(
     if (added && !usesAdded(to, added, later)) {
       return {
         statements: added.length > 0 ? [addEnumValues(table, to.name, added)] : [],
-        needsNoDefault: false,
+        rewrites: false,
       };
     }
-    return { statements: [swapEnumType(table, to)], needsNoDefault: true };
+    return { statements: [swapEnumType(table, to)], rewrites: true };
   }
   const type: string = renderColumnType(to.type, DIALECT);
   return {
@@ -243,7 +260,36 @@ function changeType(
       [from],
       `ALTER TABLE ${id(table)} ALTER COLUMN ${id(to.name)} TYPE ${type}${using(from.type, to, type)}`,
     ),
-    needsNoDefault: true,
+    rewrites: true,
+  };
+}
+
+/**
+ * Take the conditions over a column away around a change of its type.
+ *
+ * A migration of this version drops and adds them itself, so there is nothing left to
+ * do here. One of an earlier version does not.
+ */
+function aroundConditions(
+  table: string,
+  column: string,
+  scope: TableScope,
+): { readonly before: string[]; readonly after: string[] } {
+  const { checks, indexes } = scope.before
+    ? conditionsOver(scope.before, column)
+    : { checks: [], indexes: [] };
+  const named = checks.map(
+    (constraint): NamedConstraint => ({ type: "check", constraint }),
+  );
+  return {
+    before: [
+      ...named.map((constraint) => dropNamedConstraint(table, constraint, scope)),
+      ...indexes.map((index) => dropPostgresIndex(table, index.name)),
+    ],
+    after: [
+      ...named.map((constraint) => addNamedConstraint(table, constraint, scope)),
+      ...indexes.map((index) => renderCreateIndex(table, index, DIALECT)),
+    ],
   };
 }
 
@@ -316,14 +362,16 @@ export function alterPostgresColumn(
   const numbered: boolean = isNumberedKey(scope.after, to) && !to.identity;
   const type = changeType(table, from, to, scope.later ?? []);
   const defaultChanged: boolean = canonical(from.default) !== canonical(to.default);
-  const defaultOff: boolean =
-    from.default !== null && (type.needsNoDefault || defaultChanged);
+  const defaultOff: boolean = from.default !== null && (type.rewrites || defaultChanged);
+  const conditions = type.rewrites
+    ? aroundConditions(table, to.name, scope)
+    : { before: [], after: [] };
 
   const statements: string[] = dropColumnConstraints(table, from, to, scope);
   if (from.identity && !to.identity) statements.push(`${column} DROP IDENTITY`);
   if (wasNumbered && !numbered) statements.push(removeNumbering(table, to.name));
   if (defaultOff) statements.push(`${column} DROP DEFAULT`);
-  statements.push(...type.statements);
+  statements.push(...conditions.before, ...type.statements);
   const mayBeNumbered: boolean = scope.before
     ? wasNumbered && numbered
     : from.default === null && to.default === null && to.primaryKey;
@@ -352,7 +400,7 @@ export function alterPostgresColumn(
       `${column} SET DEFAULT ${renderDefault(to.default, DIALECT, to.type)}`,
     );
   }
-  statements.push(...addColumnConstraints(table, from, to));
+  statements.push(...conditions.after, ...addColumnConstraints(table, from, to));
   return statements;
 }
 
@@ -415,24 +463,85 @@ export function renamePostgres(
 }
 
 /**
- * Drop a constraint by its name.
+ * Whether a table has another key over the columns of a unique constraint.
  *
- * A name PostgreSQL has no room for may have been cut by an earlier version, so that
- * one is looked up.
+ * `CREATE TABLE` folds the two into one and gives a primary key the name of the
+ * constraint, while `ALTER TABLE` adds a second one. The history does not tell which
+ * it was, so the database has to.
+ */
+function isRepeated(table: TableIR | undefined, unique: UniqueConstraintIR): boolean {
+  const wanted: string = uniqueId(unique.columns);
+  return (
+    table !== undefined &&
+    keyConstraintsOf(table).filter((columns) => uniqueId(columns) === wanted).length > 1
+  );
+}
+
+/**
+ * Add a table-level constraint.
  *
  * @param table The table.
- * @param name The name as the models have it.
+ * @param named The constraint.
+ * @param scope The table around it, when the history knows it.
  * @returns The statement.
  */
-export function dropNamedConstraint(table: string, name: string): string {
+export function addNamedConstraint(
+  table: string,
+  named: NamedConstraint,
+  scope: TableScope,
+): string {
+  const statement = `ALTER TABLE ${id(table)} ADD ${renderConstraint(named, DIALECT)}`;
+  const mayExist: boolean =
+    named.type === "unique" &&
+    (isRepeated(scope.after, named.constraint) ||
+      scope.before?.uniqueConstraints.some((uc) => uc.name === named.constraint.name) ===
+        true);
+  if (!mayExist) return statement;
+  const names: string = storedNames(named.constraint.name).map(quoteLiteral).join(", ");
+  return block(
+    "",
+    `IF NOT EXISTS (SELECT 1 FROM pg_constraint c WHERE c.conrelid = ${regclass(table)} AND c.conname IN (${names})) THEN ${statement}; END IF;`,
+  );
+}
+
+/**
+ * Drop a table-level constraint.
+ *
+ * A name PostgreSQL has no room for may have been cut by an earlier version, so that
+ * one is looked up. So is a unique constraint that repeats another key: when the two
+ * were folded, its name belongs to the primary key.
+ *
+ * @param table The table.
+ * @param named The constraint, with the name the models have.
+ * @param scope The table around it, when the history knows it.
+ * @returns The statement.
+ */
+export function dropNamedConstraint(
+  table: string,
+  named: NamedConstraint,
+  scope: TableScope,
+): string {
+  const { name } = named.constraint;
   const names: readonly string[] = storedNames(name);
+  const list: string = names.map(quoteLiteral).join(", ");
+  const drop = (found: string): string =>
+    `EXECUTE format('ALTER TABLE %s DROP CONSTRAINT %I', ${regclass(table)}, ${found});`;
+  if (named.type === "unique" && isRepeated(scope.before, named.constraint)) {
+    const over = `c.conrelid = ${regclass(table)} AND ${constrainedColumns} = ${sortedNames(named.constraint.columns)}`;
+    return block(
+      "found record;",
+      `IF (SELECT count(*) FROM pg_constraint c WHERE c.contype IN ('p', 'u') AND ${over}) > 1 THEN FOR found IN SELECT c.conname FROM pg_constraint c WHERE c.contype = 'u' AND c.conname IN (${list}) AND ${over} LOOP ${drop("found.conname")} END LOOP; END IF;`,
+    );
+  }
   if (names.length === 1) {
     return `ALTER TABLE ${id(table)} DROP CONSTRAINT ${id(name)}`;
   }
-  const [now] = names.map(quoteLiteral);
+  const now: string = quoteLiteral(postgresName(name));
   return block(
     "",
-    `EXECUTE format('ALTER TABLE %s DROP CONSTRAINT %I', ${regclass(table)}, coalesce((SELECT c.conname::text FROM pg_constraint c WHERE c.conrelid = ${regclass(table)} AND c.conname IN (${names.map(quoteLiteral).join(", ")}) ORDER BY c.conname = ${now} DESC LIMIT 1), ${now}));`,
+    drop(
+      `coalesce((SELECT c.conname::text FROM pg_constraint c WHERE c.conrelid = ${regclass(table)} AND c.conname IN (${list}) ORDER BY c.conname = ${now} DESC LIMIT 1), ${now})`,
+    ),
   );
 }
 

@@ -23,6 +23,7 @@ import { type SchemaIR, type TableIR, emptySchema } from "./ir.js";
 import { lowerOperation } from "./lower.js";
 import { type Direction, type Migration, recordOperations } from "./migration.js";
 import type { Operation } from "./operations.js";
+import { orderOperations } from "./order.js";
 import { foreignKeysPragma, splitStatements, transactionControl } from "./sql-text.js";
 import { guardIntegrity, rebuildTable } from "./sqlite-rebuild.js";
 import { applyOperation } from "./state.js";
@@ -149,6 +150,29 @@ class TaskList {
 }
 
 /**
+ * The operations of a migration as the database takes them.
+ *
+ * PostgreSQL checks a foreign key and the key it points at in every statement, so
+ * there the order matters. SQLite rebuilds with the checks off, and MySQL keeps the
+ * order of the file.
+ */
+function stepsOf(
+  migration: Migration,
+  direction: Direction,
+  dialect: Dialect,
+  before: SchemaIR,
+): Operation[] {
+  const operations: Operation[] = recordOperations(migration, direction);
+  let schema: SchemaIR = before;
+  const steps: Operation[] = operations.flatMap((op, at) => {
+    const lowered = lowerOperation(op, dialect, schema, operations.slice(0, at));
+    schema = lowered.reduce(applyOperation, schema);
+    return lowered;
+  });
+  return dialect === "postgresql" ? orderOperations(steps, before) : steps;
+}
+
+/**
  * Render a migration for the database it is about to run on.
  *
  * @param migration The migration.
@@ -165,25 +189,22 @@ export function prepareRun(
 ): PreparedRun {
   const { dialect, migrations } = context;
   const transactional: boolean = migration.transaction !== false && dialect !== "mysql";
-  const operations: Operation[] = recordOperations(migration, direction);
   const list = new TaskList(dialect, transactional);
   let schema: SchemaIR = schemaOf(migrations, applied);
-  operations.forEach((op, at) => {
-    const earlier: Operation[] = operations.slice(0, at);
-    const later: Operation[] = transactional ? operations.slice(at + 1) : [];
-    for (const step of lowerOperation(op, dialect, schema, earlier)) {
-      if (step.kind === "execute") {
-        list.addScript(step.up);
-      } else if (step.kind === "recreate_table" && dialect === "sqlite") {
-        list.addRebuild(step.from, step.to);
-      } else {
-        for (const sql of renderOperation(step, dialect, { schema, later })) {
-          list.addSql(sql);
-        }
-        if (step.kind === "drop_table") list.foreignKeys = false;
+  const steps: Operation[] = stepsOf(migration, direction, dialect, schema);
+  steps.forEach((step, at) => {
+    const later: Operation[] = transactional ? steps.slice(at + 1) : [];
+    if (step.kind === "execute") {
+      list.addScript(step.up);
+    } else if (step.kind === "recreate_table" && dialect === "sqlite") {
+      list.addRebuild(step.from, step.to);
+    } else {
+      for (const sql of renderOperation(step, dialect, { schema, later })) {
+        list.addSql(sql);
       }
-      schema = applyOperation(schema, step);
+      if (step.kind === "drop_table") list.foreignKeys = false;
     }
+    schema = applyOperation(schema, step);
   });
   list.finish();
   return {

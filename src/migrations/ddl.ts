@@ -25,6 +25,7 @@ import { withoutEnumTypes } from "./ddl-postgres-enum.js";
 import { renderRepair } from "./ddl-postgres-repair.js";
 import {
   type TableScope,
+  addNamedConstraint,
   alterPostgresColumn,
   alterPostgresPrimaryKey,
   dropNamedConstraint,
@@ -133,7 +134,7 @@ function renderAlteration(
   const table: string = quoteId(op.table, dialect);
   if (op.kind === "drop_constraint") {
     if (dialect === "postgresql") {
-      return [dropNamedConstraint(op.table, op.constraint.constraint.name)];
+      return [dropNamedConstraint(op.table, op.constraint, scope)];
     }
     const name: string = quoteId(op.constraint.constraint.name, dialect);
     const clauses = { unique: "INDEX", check: "CHECK", foreignKey: "FOREIGN KEY" };
@@ -253,7 +254,9 @@ function renderNative(op: Operation, dialect: Dialect, scope: TableScope): strin
     case "add_constraint":
       if (dialect === "sqlite") throw needsRebuild(op);
       return [
-        `ALTER TABLE ${quoteId(op.table, dialect)} ADD ${renderConstraint(op.constraint, dialect)}`,
+        dialect === "postgresql"
+          ? addNamedConstraint(op.table, op.constraint, scope)
+          : `ALTER TABLE ${quoteId(op.table, dialect)} ADD ${renderConstraint(op.constraint, dialect)}`,
       ];
     case "alter_column":
     case "alter_primary_key":

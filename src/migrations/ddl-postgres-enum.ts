@@ -11,8 +11,13 @@
 
 import type { ColumnType } from "../index.js";
 import { canonical } from "./canonical.js";
-import { quoteLiteral, renderDefault } from "./ddl-common.js";
-import type { ColumnIR } from "./ir.js";
+import {
+  quoteLiteral,
+  renderConstraint,
+  renderCreateIndex,
+  renderDefault,
+} from "./ddl-common.js";
+import type { ColumnConditions, ColumnIR } from "./ir.js";
 import { postgresName, storedNames } from "./names.js";
 import type { Operation } from "./operations.js";
 import { block, id, nested, qualified, regclass } from "./postgres-sql.js";
@@ -231,15 +236,37 @@ function hasEnumType(table: string, col: ColumnIR): string {
   return `EXISTS (SELECT 1 FROM pg_type t WHERE t.oid = ${typeOf(table, col.name)} AND t.typname IN (${names}) AND (SELECT array_agg(e.enumlabel::text ORDER BY e.enumsortorder) FROM pg_enum e WHERE e.enumtypid = t.oid) = ARRAY[${values}])`;
 }
 
-/** Give an enum column the type it lost, or its type the right name. */
-export function repairEnum(table: string, col: ColumnIR): string {
+/**
+ * Give an enum column the type it lost, or its type the right name.
+ *
+ * @param table The table.
+ * @param col The column.
+ * @param conditions What reads the column, written again for the new type. They are
+ *   dropped if they are there: nobody knows what else the database is missing.
+ */
+export function repairEnum(
+  table: string,
+  col: ColumnIR,
+  conditions: ColumnConditions = { checks: [], indexes: [] },
+): string {
   const column = `ALTER TABLE ${id(table)} ALTER COLUMN ${id(col.name)}`;
   const statements: string[] = [
+    ...conditions.checks
+      .flatMap((check) => storedNames(check.name))
+      .map((name) => `ALTER TABLE ${id(table)} DROP CONSTRAINT IF EXISTS ${id(name)}`),
+    ...conditions.indexes
+      .flatMap((index) => storedNames(index.name))
+      .map((name) => `EXECUTE format('DROP INDEX IF EXISTS %s', ${qualified(name)})`),
     `${column} DROP DEFAULT`,
     swapType(table, col),
     ...(col.default !== null
       ? [`${column} SET DEFAULT ${renderDefault(col.default, "postgresql", col.type)}`]
       : []),
+    ...conditions.checks.map(
+      (constraint) =>
+        `ALTER TABLE ${id(table)} ADD ${renderConstraint({ type: "check", constraint }, "postgresql")}`,
+    ),
+    ...conditions.indexes.map((index) => renderCreateIndex(table, index, "postgresql")),
   ];
   return block(
     "",

@@ -7,6 +7,7 @@
  */
 import { stripTypeScriptTypes } from "node:module";
 import type { AsyncDriver, SyncDriver } from "../../src/index.js";
+import { canonical } from "../../src/migrations/canonical.js";
 import {
   type Migration,
   generateMigration,
@@ -15,7 +16,9 @@ import {
   replaySchema,
   runMigrationCli,
 } from "../../src/migrations/index.js";
-import type { Operation, RenameCandidate } from "../../src/migrations/index.js";
+import type { Operation, RenameCandidate, SchemaIR } from "../../src/migrations/index.js";
+import { invertAll } from "../../src/migrations/operations.js";
+import { orderOperations } from "../../src/migrations/order.js";
 import {
   Random,
   SchemaGenerator,
@@ -187,6 +190,16 @@ export async function roundTrip(
       { dialect, renames },
     );
     const history: Migration[] = [first, await build("b", ["a"], operations)];
+    const start: SchemaIR = replaySchema([first]);
+    const ways: [string, readonly Operation[], SchemaIR][] = [
+      ["up", operations, start],
+      ["down", invertAll(operations), replaySchema(history)],
+    ];
+    for (const [way, written, schema] of ways) {
+      if (canonical(orderOperations(written, schema)) !== canonical(written)) {
+        problems.push(`the generated order of the way ${way} was changed`);
+      }
+    }
 
     stage = "up";
     const names = originalNames(renames);

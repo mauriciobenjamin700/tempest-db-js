@@ -97,7 +97,9 @@ export function renderRepair(table: string, fix: RepairFix): string[] {
   switch (fix.type) {
     case "column":
       return [
-        ...(fix.column.type.kind === "enum" ? [repairEnum(table, fix.column)] : []),
+        ...(fix.column.type.kind === "enum"
+          ? [repairEnum(table, fix.column, fix.conditions)]
+          : []),
         ...(fix.numbered
           ? [retypeSequence(table, fix.column), addNumbering(table, fix.column)]
           : repairIdentity(table, fix.column)),

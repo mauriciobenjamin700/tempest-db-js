@@ -12,7 +12,13 @@ import { isNumberedKey } from "./ddl-common.js";
 import { describeType, enumNameDrift, foreignKeyId } from "./drift.js";
 import { type ForeignKeyEdge, foreignKeysOf } from "./foreign-keys.js";
 import type { PostgresCatalog, PostgresTable } from "./introspect-postgres.js";
-import type { ColumnIR, SchemaIR, TableIR, UniqueConstraintIR } from "./ir.js";
+import {
+  type ColumnIR,
+  type SchemaIR,
+  type TableIR,
+  type UniqueConstraintIR,
+  conditionsOver,
+} from "./ir.js";
 import { uniqueId, withoutRepeatedKeys } from "./keys.js";
 import type { Operation, RepairFix } from "./operations.js";
 
@@ -93,7 +99,18 @@ function repairTable(
       const right: boolean =
         numberingIsRight(found, col, numbered) &&
         (col.type.kind !== "enum" || enumIsRight(entry, found, col));
-      return right ? [] : [fix({ type: "column", column: col, numbered })];
+      if (right) return [];
+      const { checks, indexes } = conditionsOver(table, col.name);
+      const tied: boolean =
+        col.type.kind === "enum" && checks.length + indexes.length > 0;
+      return [
+        fix({
+          type: "column",
+          column: col,
+          numbered,
+          ...(tied ? { conditions: { checks, indexes } } : {}),
+        }),
+      ];
     }),
     samePrimaryKey || table.primaryKey.length === 0
       ? []

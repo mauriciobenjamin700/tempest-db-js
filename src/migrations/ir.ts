@@ -195,6 +195,32 @@ export function columnsInCondition(node: CondNode): Set<string> {
   return found;
 }
 
+/** What a table has that reads a column in a condition. */
+export interface ColumnConditions {
+  readonly checks: readonly CheckIR[];
+  /** The partial indexes. */
+  readonly indexes: readonly IndexIR[];
+}
+
+/**
+ * The conditions of a table that read a column.
+ *
+ * PostgreSQL ties a condition to the types it was written for, so `status = 'new'` over
+ * a `TEXT` column stops the column from becoming an enum.
+ *
+ * @param table The table.
+ * @param column The column's name.
+ * @returns The `CHECK` constraints and the partial indexes.
+ */
+export function conditionsOver(table: TableIR, column: string): ColumnConditions {
+  return {
+    checks: table.checks.filter((ck) => columnsInCondition(ck.expression).has(column)),
+    indexes: table.indexes.filter(
+      (ix) => ix.where && columnsInCondition(ix.where).has(column),
+    ),
+  };
+}
+
 /**
  * Reduce a default to what the schema stores.
  *

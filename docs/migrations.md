@@ -239,6 +239,13 @@ op.execute(`
 `);
 ```
 
+!!! info "A ordem das operações no PostgreSQL"
+
+    As operações rodam na ordem do arquivo. Quando uma precisa de outra escrita mais
+    abaixo (a chave estrangeira para o nome novo de uma tabela, o `UNIQUE` que uma chave
+    estrangeira ainda usa), o runner adianta só essa. Um `op.execute()` é uma barreira:
+    nada passa de um lado para o outro dele.
+
 ## 5. Grafo de revisões (DAG)
 
 `downRevision` é uma **lista de pais** — o histórico é um DAG, não uma corrente.

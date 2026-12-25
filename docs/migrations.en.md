@@ -241,6 +241,13 @@ op.execute(`
 `);
 ```
 
+!!! info "The order of the operations on PostgreSQL"
+
+    The operations run in the order of the file. When one needs another written further
+    down (the foreign key to the new name of a table, the `UNIQUE` a foreign key still
+    uses), the runner brings only that one forward. An `op.execute()` is a barrier:
+    nothing moves from one side of it to the other.
+
 ## 5. Revision graph (DAG)
 
 `downRevision` is a **list of parents** — the history is a DAG, not a chain.

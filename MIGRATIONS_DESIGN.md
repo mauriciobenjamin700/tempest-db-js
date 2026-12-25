@@ -273,6 +273,14 @@ O **diff** é puramente estrutural sobre a IR:
   muda de tipo ou quando a chave para onde aponta é trocada.
 - Ciclo entre tabelas novas: a FK que fecha o ciclo entra depois, sozinha.
 
+O diff escreve o arquivo na ordem certa, mas o runner não supõe isso (`order.ts`). A 0.11
+escrevia tabela por tabela e pulava no Postgres as FKs e os `UNIQUE` de uma coluna
+alterada; agora que toda operação roda, alguns desses arquivos pediriam uma FK para uma
+tabela renomeada duas linhas abaixo. Cada regra diz que uma operação precisa de outra antes
+(a tabela, a coluna ou a chave que uma FK acha; a FK que sai antes da chave que ela usa).
+Uma ordem que não quebra nenhuma volta igual, e o fuzz confere isso em todo arquivo gerado.
+`op.execute()` é uma barreira, porque ninguém sabe do que o SQL dele precisa.
+
 ### Rename: o ponto sensível
 
 O diff puro vê rename como `drop` + `add` (igual Alembic e Drizzle). Para não perder
