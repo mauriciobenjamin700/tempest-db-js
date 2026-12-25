@@ -17,12 +17,17 @@ import {
   quoteList,
   quoteLiteral,
   renderColumnType,
-  renderConstraint,
   renderCreateIndex,
   renderDefault,
   renderForeignKey,
   renderIdentity,
 } from "./ddl-common.js";
+import {
+  type TableScope,
+  addNamedConstraint,
+  dropNamedConstraint,
+  dropPostgresIndex,
+} from "./ddl-postgres-constraints.js";
 import {
   type AddedValue,
   addEnumValues,
@@ -41,23 +46,20 @@ import {
   type ForeignKeyIR,
   type NamedConstraint,
   type TableIR,
-  type UniqueConstraintIR,
   conditionsOver,
 } from "./ir.js";
-import { keyConstraintsOf, uniqueId } from "./keys.js";
 import { postgresName, storedNames } from "./names.js";
 import type { Operation } from "./operations.js";
-import { block, id, qualified, regclass } from "./postgres-sql.js";
+import {
+  block,
+  constrainedColumns,
+  id,
+  qualified,
+  regclass,
+  sortedNames,
+} from "./postgres-sql.js";
 
 const DIALECT = "postgresql" as const;
-
-/** One table before and after an operation, when the history knows it. */
-export interface TableScope {
-  readonly before?: TableIR | undefined;
-  readonly after?: TableIR | undefined;
-  /** What the same transaction runs after it. */
-  readonly later?: readonly Operation[] | undefined;
-}
 
 /** The auto-incrementing serial type for an integer-family column. */
 function serialType(type: ColumnType): string {
@@ -96,16 +98,6 @@ export function postgresColumn(
   }
   return { before, definition: definition + columnConstraintSuffix(col, DIALECT) };
 }
-
-/** A SQL array of the names, sorted the way {@link constrainedColumns} sorts them. */
-export function sortedNames(columns: readonly string[]): string {
-  const names: string[] = columns.map((name) => `(${quoteLiteral(name)}::text)`);
-  return `(SELECT array_agg(v ORDER BY v) FROM (VALUES ${names.join(", ")}) AS w(v))`;
-}
-
-/** The sorted columns a `pg_constraint` row covers. */
-export const constrainedColumns =
-  "(SELECT array_agg(a.attname::text ORDER BY a.attname::text) FROM pg_attribute a WHERE a.attrelid = c.conrelid AND a.attnum = ANY (c.conkey))";
 
 /**
  * Drop the column-level constraint of a kind over exactly these columns.
@@ -318,7 +310,9 @@ function dropColumnConstraints(
     const keep: string[] = namedOver(scope, "foreignKeys", from.name);
     statements.push(dropUnnamedConstraint(table, "f", [from.name], keep));
   }
-  if (from.unique && !to.unique) {
+  const wasUnique: boolean =
+    from.unique || scope.before?.columns[from.name]?.unique === true;
+  if (wasUnique && !to.unique) {
     const keep: string[] = namedOver(scope, "uniqueConstraints", from.name);
     statements.push(dropUnnamedConstraint(table, "u", [from.name], keep));
   }
@@ -460,98 +454,4 @@ export function renamePostgres(
       ? [followRename(op.table, op.to)]
       : []),
   ];
-}
-
-/**
- * Whether a table has another key over the columns of a unique constraint.
- *
- * `CREATE TABLE` folds the two into one and gives a primary key the name of the
- * constraint, while `ALTER TABLE` adds a second one. The history does not tell which
- * it was, so the database has to.
- */
-function isRepeated(table: TableIR | undefined, unique: UniqueConstraintIR): boolean {
-  const wanted: string = uniqueId(unique.columns);
-  return (
-    table !== undefined &&
-    keyConstraintsOf(table).filter((columns) => uniqueId(columns) === wanted).length > 1
-  );
-}
-
-/**
- * Add a table-level constraint.
- *
- * @param table The table.
- * @param named The constraint.
- * @param scope The table around it, when the history knows it.
- * @returns The statement.
- */
-export function addNamedConstraint(
-  table: string,
-  named: NamedConstraint,
-  scope: TableScope,
-): string {
-  const statement = `ALTER TABLE ${id(table)} ADD ${renderConstraint(named, DIALECT)}`;
-  const mayExist: boolean =
-    named.type === "unique" &&
-    (isRepeated(scope.after, named.constraint) ||
-      scope.before?.uniqueConstraints.some((uc) => uc.name === named.constraint.name) ===
-        true);
-  if (!mayExist) return statement;
-  const names: string = storedNames(named.constraint.name).map(quoteLiteral).join(", ");
-  return block(
-    "",
-    `IF NOT EXISTS (SELECT 1 FROM pg_constraint c WHERE c.conrelid = ${regclass(table)} AND c.conname IN (${names})) THEN ${statement}; END IF;`,
-  );
-}
-
-/**
- * Drop a table-level constraint.
- *
- * A name PostgreSQL has no room for may have been cut by an earlier version, so that
- * one is looked up. So is a unique constraint that repeats another key: when the two
- * were folded, its name belongs to the primary key.
- *
- * @param table The table.
- * @param named The constraint, with the name the models have.
- * @param scope The table around it, when the history knows it.
- * @returns The statement.
- */
-export function dropNamedConstraint(
-  table: string,
-  named: NamedConstraint,
-  scope: TableScope,
-): string {
-  const { name } = named.constraint;
-  const names: readonly string[] = storedNames(name);
-  const list: string = names.map(quoteLiteral).join(", ");
-  const drop = (found: string): string =>
-    `EXECUTE format('ALTER TABLE %s DROP CONSTRAINT %I', ${regclass(table)}, ${found});`;
-  if (named.type === "unique" && isRepeated(scope.before, named.constraint)) {
-    const over = `c.conrelid = ${regclass(table)} AND ${constrainedColumns} = ${sortedNames(named.constraint.columns)}`;
-    return block(
-      "found record;",
-      `IF (SELECT count(*) FROM pg_constraint c WHERE c.contype IN ('p', 'u') AND ${over}) > 1 THEN FOR found IN SELECT c.conname FROM pg_constraint c WHERE c.contype = 'u' AND c.conname IN (${list}) AND ${over} LOOP ${drop("found.conname")} END LOOP; END IF;`,
-    );
-  }
-  if (names.length === 1) {
-    return `ALTER TABLE ${id(table)} DROP CONSTRAINT ${id(name)}`;
-  }
-  const now: string = quoteLiteral(postgresName(name));
-  return block(
-    "",
-    drop(
-      `coalesce((SELECT c.conname::text FROM pg_constraint c WHERE c.conrelid = ${regclass(table)} AND c.conname IN (${list}) ORDER BY c.conname = ${now} DESC LIMIT 1), ${now})`,
-    ),
-  );
-}
-
-/** Drop an index, under the same rule for a long name. */
-export function dropPostgresIndex(table: string, name: string): string {
-  const names: readonly string[] = storedNames(name);
-  if (names.length === 1) return `DROP INDEX ${id(name)}`;
-  const [now] = names.map(quoteLiteral);
-  return block(
-    "",
-    `EXECUTE format('DROP INDEX %I.%I', current_schema(), coalesce((SELECT c.relname::text FROM pg_index x JOIN pg_class c ON c.oid = x.indexrelid WHERE x.indrelid = ${regclass(table)} AND c.relname IN (${names.map(quoteLiteral).join(", ")}) ORDER BY c.relname = ${now} DESC LIMIT 1), ${now}));`,
-  );
 }

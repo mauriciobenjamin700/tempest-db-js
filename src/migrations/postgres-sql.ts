@@ -20,6 +20,16 @@ export const qualified = (name: string): string =>
 /** The object id of a table of the current schema, as an expression; it must exist. */
 export const regclass = (table: string): string => `${qualified(table)}::regclass`;
 
+/** A SQL array of the names, sorted the way {@link constrainedColumns} sorts them. */
+export function sortedNames(columns: readonly string[]): string {
+  const names: string[] = columns.map((name) => `(${quoteLiteral(name)}::text)`);
+  return `(SELECT array_agg(v ORDER BY v) FROM (VALUES ${names.join(", ")}) AS w(v))`;
+}
+
+/** The sorted columns a `pg_constraint` row covers. */
+export const constrainedColumns =
+  "(SELECT array_agg(a.attname::text ORDER BY a.attname::text) FROM pg_attribute a WHERE a.attrelid = c.conrelid AND a.attnum = ANY (c.conkey))";
+
 /**
  * Wrap statements that have to look at the catalog first.
  *

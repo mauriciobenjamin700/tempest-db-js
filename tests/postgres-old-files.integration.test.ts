@@ -17,6 +17,7 @@ import {
 import {
   type ColumnIR,
   type Migration,
+  type NamedConstraint,
   type Operation,
   type TableIR,
   reflectSchema,
@@ -183,6 +184,53 @@ describe.skipIf(!url)("files of version 0.11.3 on PostgreSQL", () => {
         constraint: { type: "unique", constraint },
       },
     ]);
+  });
+
+  it("renames the key a unique constraint repeats, and keeps the key", async () => {
+    const jobs = (name: string): Models => [
+      table(
+        "jobs",
+        () => ({ [name]: column.integer().primaryKey() }),
+        () => [unique(name)],
+      ),
+    ];
+    const swap = (name: string): NamedConstraint => ({
+      type: "unique",
+      constraint: { name: `uq_jobs_${name}`, columns: [name] },
+    });
+    await upAndDown(jobs("id"), jobs("number"), [
+      { kind: "rename_column", table: "jobs", from: "id", to: "number" },
+      { kind: "drop_constraint", table: "jobs", constraint: swap("id") },
+      { kind: "add_constraint", table: "jobs", constraint: swap("number") },
+    ]);
+  });
+
+  it("goes on from a rename that left the name of a repeated constraint", async () => {
+    const models = (name: string, size: Columns[string]): Models => [
+      table(
+        name,
+        () => ({ ...id(), size }),
+        () => [unique("size")],
+      ),
+    ];
+    const before = models("jobs", column.integer().unique());
+    const after = models("tasks", column.integer().unique().default(1));
+    const history = new History(driver, "postgresql");
+    history.migrations.push(
+      file("a", [], creation(before)),
+      file("b", ["a"], [{ kind: "rename_table", from: "jobs", to: "tasks" }]),
+    );
+    await history.cli("upgrade");
+    await history.add([...after]);
+    await history.cli("upgrade");
+    expect((await history.cli("check")).code).toBe(0);
+    expect(
+      await firstColumn(
+        driver,
+        "SELECT conname::text FROM pg_constraint WHERE conrelid = 'tasks'::regclass AND contype = 'u'",
+      ),
+    ).toEqual(["uq_tasks_size"]);
+    await history.cli("downgrade", "3");
   });
 
   describe("turning a text with conditions over it into an enum", () => {

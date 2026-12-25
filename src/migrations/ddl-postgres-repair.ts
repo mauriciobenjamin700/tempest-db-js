@@ -16,15 +16,13 @@ import { repairEnum } from "./ddl-postgres-enum.js";
 import {
   addNumbering,
   catchUpSequence,
-  constrainedColumns,
   ownedSequence,
   retypeSequence,
-  sortedNames,
 } from "./ddl-postgres.js";
 import type { ColumnIR, ForeignKeyIR } from "./ir.js";
 import { postgresName } from "./names.js";
 import type { RepairFix } from "./operations.js";
-import { block, id, regclass } from "./postgres-sql.js";
+import { block, constrainedColumns, id, regclass, sortedNames } from "./postgres-sql.js";
 
 const DIALECT = "postgresql" as const;
 

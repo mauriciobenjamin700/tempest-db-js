@@ -21,15 +21,17 @@ import {
   renderIdentity,
   tableConstraintClauses,
 } from "./ddl-common.js";
-import { withoutEnumTypes } from "./ddl-postgres-enum.js";
-import { renderRepair } from "./ddl-postgres-repair.js";
 import {
   type TableScope,
   addNamedConstraint,
-  alterPostgresColumn,
-  alterPostgresPrimaryKey,
   dropNamedConstraint,
   dropPostgresIndex,
+} from "./ddl-postgres-constraints.js";
+import { withoutEnumTypes } from "./ddl-postgres-enum.js";
+import { renderRepair } from "./ddl-postgres-repair.js";
+import {
+  alterPostgresColumn,
+  alterPostgresPrimaryKey,
   postgresColumn,
   renamePostgres,
 } from "./ddl-postgres.js";
