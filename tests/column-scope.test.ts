@@ -361,8 +361,10 @@ describe("column scope — codecs and names of every operand", () => {
         /"hits".*gt/,
       );
       expect(
-        compile(select(Account).where(cast("hits", "jsonb").eq({ a: 1 }))).params,
-      ).toEqual([{ a: 1 }]);
+        compile(select(Account).where(cast("hits", "jsonb").eq({ a: 1 }))).params.map(
+          String,
+        ),
+      ).toEqual(['{"a":1}']);
     });
   });
 

@@ -103,6 +103,59 @@ console.log(fresh.updatedAt > fresh.createdAt); // true — updatedAt avançou s
     WHERE "createdAt" NOT LIKE '%T%';
     ```
 
+## Datas gravadas pela 0.11 no SQLite
+
+Até a 0.11.3, uma `column.date()` no SQLite guardava a hora do `Date` recebido:
+`2026-01-31T15:30:00.000Z`. O pacote agora grava a meia-noite, e lê uma linha antiga como o
+dia dela. Uma comparação (`eq`, `ne`, `in`, `lt`, `between`, um `join`…) encontra as linhas
+dos dois tipos, então a maioria das aplicações não tem nada a fazer.
+
+O que o SQLite faz sozinho com o texto ainda vê dois valores diferentes para o mesmo dia:
+
+- uma **chave única**, e com ela o `bulkUpsert` e o `onConflictDoUpdate`: a linha antiga não
+  é reconhecida como a mesma, e entra uma segunda;
+- `groupBy`, `distinct` e a ordem de duas linhas do mesmo dia.
+
+Se a coluna está em um desses casos, normalize-a uma vez, com um backup à mão:
+
+```sql
+UPDATE bookings
+SET day = substr(day, 1, 10) || 'T00:00:00.000Z'
+WHERE day NOT LIKE '%T00:00:00.000Z';
+```
+
+!!! tip "Indexe um dia que junta duas tabelas"
+
+    No SQLite, um `join` compara duas colunas `date` por um intervalo, para encontrar as
+    linhas dos dois tipos. O SQLite usa um índice da tabela para isso, mas não cria um
+    temporário como faz com `=`. Se o dia é a **única** chave do join, crie um índice nele em
+    uma das duas tabelas: sem nenhum, duas tabelas de 5.000 linhas levam segundos.
+
+### Quando o UPDATE responde `UNIQUE constraint failed`
+
+A tabela já tem duas linhas para o mesmo dia, distintas só pela hora. O `UPDATE` não muda
+nada quando falha. Liste-as antes, aqui para uma chave única sobre `(room, day)`:
+
+```sql
+SELECT room, substr(day, 1, 10) AS day, group_concat(id) AS ids
+FROM bookings
+WHERE room IS NOT NULL AND day IS NOT NULL
+GROUP BY room, substr(day, 1, 10)
+HAVING count(*) > 1;
+```
+
+Qual delas fica é decisão da aplicação: junte nela o que importa e apague o resto. Para
+ficar com a mais nova de cada dia, pelo `id`:
+
+```sql
+DELETE FROM bookings
+WHERE room IS NOT NULL AND day IS NOT NULL
+  AND id NOT IN (SELECT max(id) FROM bookings GROUP BY room, substr(day, 1, 10));
+```
+
+Depois rode o `UPDATE` de novo. Faça tudo em uma transação, e olhe o que o `SELECT` devolve
+antes do `DELETE`: depois do commit não há como desfazer.
+
 ## Variações úteis
 
 === "Só created_at"

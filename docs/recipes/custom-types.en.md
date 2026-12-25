@@ -47,6 +47,13 @@ await orders.list({ total: new Money(900n) });   // compared in cents, in the da
     result of a function, and `having({ sum: { gt: 900 } })` a number the database
     computed.
 
+!!! note "A pattern is a text, not a domain value"
+
+    `like`, `ilike` and `iContains` look for a text **in what the column stores**, so the
+    pattern does not go through `toDb`. The same goes for a JSON column:
+    `{ data: { like: "%abc%" } }` searches the text of the document. PostgreSQL has no
+    `LIKE` over `jsonb`: write `cast("data", "text").like("%abc%")` there.
+
 !!! info "The schema knows nothing about the custom type — which is why it cannot drift"
 
     The DDL emits the `base` type (`BIGINT`), so introspection and `tempest-db check` see

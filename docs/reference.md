@@ -368,6 +368,7 @@ const compiled = sqlite.compile(
 | `SqliteDialect` / `PostgresDialect` | Implementações concretas. |
 | `CompiledQuery` | `{ sql: string; params: readonly unknown[] }`. |
 | `QueryNode` | União das ASTs compiláveis. |
+| `Params`, `ColumnScope`, `SourceMap`, `SourceColumns` | O que os métodos protegidos de um dialeto recebem, para nomear quando você estende um. |
 
 Diferenças por dialeto: placeholder (`?` vs `$1`), `ilike` (nativo `ILIKE` no
 Postgres; `LIKE` no SQLite, case-insensitive em ASCII), `like` (case-sensitive no Postgres,

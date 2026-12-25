@@ -4,6 +4,7 @@ import { getDialect } from "../src/dialect.js";
 import {
   BaseRepository,
   Model,
+  cast,
   codecsOf,
   col,
   column,
@@ -45,17 +46,42 @@ describe("date columns", () => {
     expect(codecsOf(Plain)).toBeNull();
   });
 
-  it("compare with the time of day of the operand, in a table or in a join", () => {
+  it("order against a moment by whole days, so no driver has to keep its time", () => {
     const noon = new Date("2026-01-15T12:00:00.000Z");
-    const pg = getDialect("postgresql");
-    const single = pg.compile(
-      select(Holiday).where({ day: { lt: noon, gte: DAY } }).node,
-    );
-    const joined = pg.compile(join(Holiday, "h").where({ "h.day": { gt: noon } }).node);
-    const joinedDay = pg.compile(join(Holiday, "h").where({ "h.day": DAY }).node);
-    expect(single.params.map((p) => p instanceof CalendarDate)).toEqual([false, true]);
-    expect(joined.params.map((p) => p instanceof CalendarDate)).toEqual([false]);
-    expect(joinedDay.params.map((p) => p instanceof CalendarDate)).toEqual([true]);
+    for (const name of ["postgresql", "mysql"] as const) {
+      const where = (builder: { node: unknown }): [string, unknown[]] => {
+        const query = getDialect(name).compile(builder.node as never);
+        expect(query.params.every((param) => param instanceof CalendarDate)).toBe(true);
+        const text = query.sql.replaceAll("`", '"').replace(/\$\d/g, "?");
+        return [text.slice(text.indexOf("WHERE ") + 6), [...query.params]];
+      };
+      const day = (operand: unknown) =>
+        where(select(Holiday).where({ day: operand } as never));
+      expect(day({ lt: noon, gte: DAY })).toEqual([
+        '"day" <= ? AND "day" >= ?',
+        [DAY, DAY],
+      ]);
+      expect(day({ lte: noon })).toEqual(['"day" <= ?', [DAY]]);
+      expect(day({ gte: noon })).toEqual(['"day" > ?', [DAY]]);
+      expect(day({ gt: noon })).toEqual(['"day" > ?', [DAY]]);
+      expect(day({ gt: DAY })).toEqual(['"day" > ?', [DAY]]);
+      expect(day({ between: [DAY, DAY] })).toEqual(['"day" BETWEEN ? AND ?', [DAY, DAY]]);
+      expect(day({ between: [noon, noon] })).toEqual([
+        '"day" > ? AND "day" <= ?',
+        [DAY, DAY],
+      ]);
+      expect(where(join(Holiday, "h").where({ "h.day": { gt: noon } }))).toEqual([
+        '"h"."day" > ?',
+        [DAY],
+      ]);
+      expect(where(select(Holiday).where(val(noon).gt(col("day"))))).toEqual([
+        '"day" <= ?',
+        [DAY],
+      ]);
+      expect(where(select(Holiday).where(cast("day", "date").eq(noon)))[1]).toEqual([
+        DAY,
+      ]);
+    }
   });
 
   it("ask for the day in an equality, however it is written", () => {
@@ -73,11 +99,6 @@ describe("date columns", () => {
     ]) {
       expect(day(select(Holiday).where(where))).toEqual([true]);
     }
-    expect(day(select(Holiday).where(val(noon).gt(col("day"))))).toEqual([false]);
-    expect(day(select(Holiday).where({ day: { between: [DAY, noon] } }))).toEqual([
-      true,
-      false,
-    ]);
   });
 
   it("store the day of a date with a time of day", () => {
@@ -125,7 +146,7 @@ describe("date columns", () => {
         .leftJoin(Holiday, "h", { "p.id": "h.id" })
         .where({ "h.text": "2026-01-15" }).node,
     );
-    expect(params[0]).toEqual(DAY);
+    expect(params).toEqual(["2026-01-15", "2026-01-16"]);
   });
 
   it("keep what SQLite has always stored", async () => {

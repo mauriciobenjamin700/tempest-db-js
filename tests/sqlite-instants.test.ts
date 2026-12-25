@@ -15,6 +15,7 @@ import {
   val,
 } from "../src/index.js";
 import { renderDefault } from "../src/migrations/index.js";
+import { checkDayMoments } from "./support/day-moments.js";
 
 const sqlite = getDialect("sqlite");
 
@@ -273,5 +274,15 @@ describe("the clock of the database on SQLite", () => {
     expect(await count({ day: sql.currentDate() })).toEqual([1]);
     expect(await count({ day: { gt: sql.currentDate() } })).toEqual([2]);
     expect(await count({ day: { in: [new Date()] } })).toEqual([1]);
+  });
+});
+
+describe("a date compared with a moment on SQLite", () => {
+  it("answers what the other databases do", async () => {
+    const engine = createEngine("sqlite://:memory:");
+    const session = engine.session();
+    await session.raw("CREATE TABLE moments (id INTEGER PRIMARY KEY, day TEXT)").all();
+    await checkDayMoments(session, "moments");
+    await engine.close();
   });
 });

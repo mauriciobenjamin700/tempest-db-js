@@ -89,9 +89,11 @@ um que tenha uma chave como `in` ou `contains` é lido como operadores.
 ??? info "Textos que uma versão antiga guardou no SQLite"
 
     Até a 0.11.3, uma string entrava numa coluna JSON do SQLite sem aspas. Um texto que não é
-    JSON ainda é lido como essa string, mas um `123` ou `true` guardado não se distingue de
-    um número ou booleano, e `where({ value: { eq: "hello" } })` procura a forma com aspas.
-    Para converter os que não são JSON:
+    JSON ainda é lido como essa string, e `eq`, `ne`, `in` e `notIn` a encontram nas duas
+    formas. O mesmo vale para um número guardado como `42.0`. O que não dá para distinguir:
+    um `123` ou `true` que era string é lido como número ou booleano, e `1.0` é lido como o
+    número mesmo quando era `true` (`eq: true` o encontra, e `eq: 1` também). Para converter
+    as strings que não são JSON:
 
     ```sql
     UPDATE settings SET value = json_quote(value) WHERE NOT json_valid(value);

@@ -16,27 +16,45 @@ export class CalendarDate extends Date {
   toDay(): string {
     return this.toISOString().slice(0, 10);
   }
+
+  /** The day after, as `YYYY-MM-DD`. */
+  nextDay(): string {
+    return new CalendarDate(this.getTime() + MS_PER_DAY).toDay();
+  }
 }
 
-/** Operators that ask which day it is, rather than what comes before or after. */
-const DAY_OPERATORS: ReadonlySet<string> = new Set(["eq", "ne", "in", "notIn"]);
+/** Whether a value is a moment with a time of day, and not the midnight of one. */
+export function isWithinDay(value: unknown): value is Date {
+  return value instanceof Date && value.getTime() % MS_PER_DAY !== 0;
+}
+
+/** The midnight that starts the day of a moment, in UTC, as a timestamp. */
+export function startOfDay(moment: Date): number {
+  return Math.floor(moment.getTime() / MS_PER_DAY) * MS_PER_DAY;
+}
+
+/** An operator that orders its two sides. */
+export type Ordering = "gt" | "gte" | "lt" | "lte";
 
 /**
- * Prepare a value to be compared with a `date` column.
+ * Turn the comparison of a day with a moment into the comparison of two days.
  *
- * A day never equals a moment within it, so an equality asks for the day: whoever
- * stored a `Date` finds the row with the same `Date`. An ordering has to keep the
- * time: `day < now` includes today, and cutting `now` to its day would leave today
- * out.
+ * A day stands for its midnight, so `day < noon` holds for the day of that noon and
+ * `day >= noon` does not. Left to the database, the moment loses its time when the
+ * parameter is taken for a `date`, and moves by the zone of the session when it is
+ * taken for a `timestamptz`.
  *
- * @param value The operand, already in stored representation.
- * @param operator The operator it belongs to, when there is one.
- * @returns The operand, as a plain `Date` when its time of day counts.
+ * @param operator The operator, with the day on the left.
+ * @param moment The other side.
+ * @returns The operator and the day that give the same answer.
  */
-export function toComparable(value: unknown, operator?: string): unknown {
-  if (!(value instanceof CalendarDate)) return value;
-  if (operator !== undefined && DAY_OPERATORS.has(operator)) return value;
-  return value.getTime() % MS_PER_DAY === 0 ? value : new Date(value);
+export function dayComparison(
+  operator: Ordering,
+  moment: Date,
+): { readonly operator: Ordering; readonly day: CalendarDate } {
+  const day = new CalendarDate(startOfDay(moment));
+  if (!isWithinDay(moment)) return { operator, day };
+  return { operator: operator === "lt" || operator === "lte" ? "lte" : "gt", day };
 }
 
 /** Mark a value bound for a `date` column; anything but a `Date` passes through. */
