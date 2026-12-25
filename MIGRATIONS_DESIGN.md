@@ -370,6 +370,11 @@ schema (`findVersionTable`). Um nome sem schema passa pelo `search_path` inteiro
   novo. No Postgres a trava é pedida em intervalos, e não numa chamada que bloqueia:
   uma sessão bloqueada segura um snapshot, e o `CREATE INDEX CONCURRENTLY` de quem tem
   a trava espera por todos os snapshots.
+- **Espera no SQLite**: no modo de journal padrão, qualquer comando pode achar o banco
+  travado (um `COMMIT` espera os leitores; um `SELECT`, quem está fazendo commit). Cada um
+  é pedido de novo por até 10 s (`effects.ts`), em vez de usar `PRAGMA busy_timeout`, que
+  para o processo inteiro e, com a outra conexão no mesmo processo, nunca a deixaria
+  terminar.
 - **`transaction: false`**: para comandos que recusam transação. No Postgres a trava
   passa a ser de sessão; no SQLite não há trava que conviva com `VACUUM`.
 - O SQL de `op.execute()` é lido antes de rodar (`sql-text.ts`): `BEGIN`/`COMMIT`

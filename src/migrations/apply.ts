@@ -75,11 +75,8 @@ interface OpenRun extends RunContext {
 /** The first half of the advisory lock key: `tdjs` in ASCII. */
 const LOCK_CLASS = 0x74646a73;
 
-/** How long to wait before asking for a lock again. */
+/** How long to wait before asking for the advisory lock again. */
 const LOCK_POLL_MS = 100;
-
-/** How long to wait for SQLite's write lock. */
-const SQLITE_LOCK_TIMEOUT_MS = 10_000;
 
 /** The schema a database has, given what is applied to it. */
 function schemaOf(
@@ -379,27 +376,16 @@ function* runOnPostgres(
   }
 }
 
-/** Whether an error says another connection holds SQLite's lock. */
-function isBusy(error: unknown): boolean {
-  return error instanceof Error && /database is locked|SQLITE_BUSY/i.test(error.message);
-}
-
-/** Open a write transaction, waiting for another writer to finish. */
+/** Open a write transaction, which no other writer gets into. */
 function* beginImmediate(): Steps<void> {
-  for (let waited = 0; ; waited += LOCK_POLL_MS) {
-    try {
-      yield* query("BEGIN IMMEDIATE");
-      return;
-    } catch (error) {
-      if (/within a transaction/i.test(String(error))) {
-        throw new Error(
-          "the connection already has a transaction open, and a migration needs one of its own. Migrate outside it.",
-          { cause: error },
-        );
-      }
-      if (!isBusy(error) || waited >= SQLITE_LOCK_TIMEOUT_MS) throw error;
-    }
-    yield { sleepMs: LOCK_POLL_MS };
+  try {
+    yield* query("BEGIN IMMEDIATE");
+  } catch (error) {
+    if (!/within a transaction/i.test(String(error))) throw error;
+    throw new Error(
+      "the connection already has a transaction open, and a migration needs one of its own. Migrate outside it.",
+      { cause: error },
+    );
   }
 }
 
