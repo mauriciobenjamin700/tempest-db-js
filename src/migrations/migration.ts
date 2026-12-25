@@ -75,6 +75,12 @@ export interface Migration {
    * a failure half way leaves what already ran.
    */
   readonly transaction?: boolean;
+  /**
+   * Record the change.
+   *
+   * It is not async: the runner reads what was recorded when it returns. A file with
+   * the SQL is read before the migration is exported.
+   */
   up(op: Op): void;
   /**
    * Record the way back.
@@ -88,19 +94,39 @@ export interface Migration {
 /** The direction a migration runs in. */
 export type Direction = "up" | "down";
 
+/** Raised when `up()` or `down()` is async, so nobody sees what it records. */
+export class AsyncMigration extends Error {
+  constructor(migration: Migration, direction: Direction) {
+    super(
+      `${direction}() of migration ${migration.revision} returns a promise, and what it records after its first \`await\` would never run. Make it synchronous: wait at the top of the file, before the export, as in \`const sql = await readFile(file, "utf8")\`, and use the value inside ${direction}().`,
+    );
+    this.name = "AsyncMigration";
+  }
+}
+
+/** Whether a value is something to wait for. */
+function isThenable(value: unknown): value is PromiseLike<unknown> {
+  return typeof (value as { then?: unknown } | null | undefined)?.then === "function";
+}
+
 /**
  * The operations a migration records.
  *
  * @param migration The migration.
  * @param direction Which way to run it.
  * @returns The operations, in order.
+ * @throws AsyncMigration When the function returns a promise.
  */
 export function recordOperations(
   migration: Migration,
   direction: Direction,
 ): Operation[] {
   const op = new Op();
-  migration[direction](op);
+  const returned: unknown = migration[direction](op);
+  if (isThenable(returned)) {
+    returned.then(undefined, () => undefined);
+    throw new AsyncMigration(migration, direction);
+  }
   if (direction === "up" || op.operations.length > 0) return op.operations;
   return invertAll(recordOperations(migration, "up"));
 }

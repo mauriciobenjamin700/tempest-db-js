@@ -21,7 +21,12 @@ import { type FailureState, MigrationFailed } from "./failure.js";
 import { topoOrder } from "./graph.js";
 import { type SchemaIR, type TableIR, emptySchema } from "./ir.js";
 import { lowerOperation } from "./lower.js";
-import { type Direction, type Migration, recordOperations } from "./migration.js";
+import {
+  AsyncMigration,
+  type Direction,
+  type Migration,
+  recordOperations,
+} from "./migration.js";
 import type { Operation } from "./operations.js";
 import { orderOperations } from "./order.js";
 import { foreignKeysPragma, splitStatements, transactionControl } from "./sql-text.js";
@@ -501,6 +506,33 @@ function* runMigration(
 }
 
 /**
+ * Refuse a run with an async migration in it before the first one starts.
+ *
+ * Any other error a migration throws belongs to it alone: the ones before it run.
+ */
+function assertSynchronous(
+  migrations: readonly Migration[],
+  direction: Direction,
+  dialect: Dialect,
+): void {
+  for (const migration of migrations) {
+    try {
+      recordOperations(migration, direction);
+    } catch (cause) {
+      if (!(cause instanceof AsyncMigration)) continue;
+      throw new MigrationFailed({
+        migration,
+        direction,
+        dialect,
+        state: "untouched",
+        completed: [],
+        cause,
+      });
+    }
+  }
+}
+
+/**
  * Apply every migration a database does not have yet, parents first.
  *
  * @param context The migrations, the dialect and the clock.
@@ -511,7 +543,11 @@ export function* upgradeSteps(context: RunContext): Steps<string[]> {
   const versions: VersionTable = yield* findVersionTable(context.dialect);
   const run: OpenRun = { ...context, versions };
   let applied: readonly AppliedRevision[] = yield* readApplied(versions);
-  for (const migration of topoOrder(context.migrations)) {
+  const known: Set<string> = new Set(applied.map((row) => row.revision));
+  const order: Migration[] = topoOrder(context.migrations);
+  const pending: Migration[] = order.filter((one) => !known.has(one.revision));
+  assertSynchronous(pending, "up", context.dialect);
+  for (const migration of order) {
     const attempt: Attempt = yield* runMigration(
       migration,
       "up",
@@ -599,7 +635,9 @@ export function* downgradeSteps(context: RunContext, steps: number): Steps<strin
   const versions: VersionTable = yield* findVersionTable(context.dialect);
   const run: OpenRun = { ...context, versions };
   let applied: readonly AppliedRevision[] = yield* readApplied(versions);
-  for (const migration of chooseReverted(context.migrations, applied, steps)) {
+  const chosen: Migration[] = chooseReverted(context.migrations, applied, steps);
+  assertSynchronous(chosen, "down", context.dialect);
+  for (const migration of chosen) {
     const attempt: Attempt = yield* runMigration(
       migration,
       "down",

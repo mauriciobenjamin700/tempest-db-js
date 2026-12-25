@@ -239,6 +239,24 @@ op.execute(`
 `);
 ```
 
+Para trazer o SQL de um arquivo, leia-o no topo da migração. `up()` e `down()` são
+síncronos: o runner olha o que eles registraram assim que retornam, e recusa uma função
+`async` antes de rodar qualquer migração.
+
+```ts
+import { readFile } from "node:fs/promises";
+import type { Migration } from "tempest-db-js/migrations";
+
+const sql = await readFile(new URL("./slugs.sql", import.meta.url), "utf8");
+
+export default {
+  revision: "m3",
+  downRevision: ["m2"],
+  up: (op) => op.execute(sql),
+  down: (op) => op.execute("DROP INDEX ix_users_slug"),
+} satisfies Migration;
+```
+
 !!! info "A ordem das operações no PostgreSQL"
 
     As operações rodam na ordem do arquivo. Quando uma precisa de outra escrita mais
