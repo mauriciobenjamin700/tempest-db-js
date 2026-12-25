@@ -402,7 +402,17 @@ What the rebuild takes care of:
   is compiled with an `EXPLAIN` of an `INSERT`, an `UPDATE` and a `DELETE`. If something
   broke, the migration fails and is rolled back;
 - a `__new_<table>` copy left by an interrupted run is removed. When it has rows the table
-  does not have, the rebuild stops and says how many.
+  does not have, the rebuild stops and says how many;
+- **every row is kept**, even when no column stays. A new integer key takes the number the
+  row had, and the other columns take their default.
+
+!!! warning "A required column with no value"
+
+    When a new column is required, has no default and the table has rows, the migration stops
+    and nothing changes. Replacing `id` with a text `uid` is the usual case. If it is only a
+    new name, generate the migration again with `--rename-column`. Otherwise give the column a
+    default, fill it in an earlier migration, or delete the rows with `op.execute()` before
+    the change.
 
 !!! warning "A column the migrations do not know"
 

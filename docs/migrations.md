@@ -399,7 +399,16 @@ O que o rebuild cuida por você:
   compilado com um `EXPLAIN` de `INSERT`, `UPDATE` e `DELETE`. Se algo quebrou, a migração
   falha e é desfeita;
 - uma cópia `__new_<tabela>` deixada por uma execução interrompida é removida. Se ela tem
-  linhas que a tabela não tem, o rebuild para e diz quantas são.
+  linhas que a tabela não tem, o rebuild para e diz quantas são;
+- **toda linha é mantida**, mesmo quando nenhuma coluna permanece. Uma chave inteira nova
+  recebe o número que a linha tinha, e as outras colunas recebem o default delas.
+
+!!! warning "Coluna obrigatória sem valor"
+
+    Se uma coluna nova é obrigatória, não tem default e a tabela tem linhas, a migração para
+    e nada muda. Trocar `id` por um `uid` de texto é o caso comum. Se é só um nome novo, gere
+    a migração de novo com `--rename-column`. Senão, dê um default à coluna, preencha-a numa
+    migração anterior, ou apague as linhas com `op.execute()` antes da mudança.
 
 !!! warning "Coluna que as migrações não conhecem"
 

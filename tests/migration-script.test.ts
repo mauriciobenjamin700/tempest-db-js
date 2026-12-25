@@ -69,6 +69,27 @@ describe("the script of upgrade --sql on SQLite", () => {
     });
   };
 
+  it("keeps the rows of a table that has no column left", async () => {
+    await history.add([table("users", () => ({ id: column.integer().primaryKey() }))]);
+    await history.cli("upgrade");
+    run("INSERT INTO users (id) VALUES (3), (8)");
+    await history.add([table("users", () => ({ key: column.integer().primaryKey() }))]);
+    await runStrictly(await script(), send);
+    expect(rows("SELECT * FROM users")).toEqual([{ key: 3 }, { key: 8 }]);
+    expect(recorded()).toEqual([0, 1]);
+  });
+
+  it("does not lose the rows a new required column has no value for", async () => {
+    await history.add([table("users", () => ({ id: column.integer().primaryKey() }))]);
+    await history.cli("upgrade");
+    run("INSERT INTO users (id) VALUES (3), (8)");
+    await history.add([table("users", () => ({ uid: column.text().primaryKey() }))]);
+    const errors = await runBlindly(await script(), send);
+    expect(errors[0]).toMatch(/NOT NULL constraint failed: __new_users.uid/);
+    expect(rows("SELECT * FROM users")).toEqual([{ id: 3 }, { id: 8 }]);
+    expect(recorded()).toEqual([0]);
+  });
+
   it("tells the shell to stop at the first error", async () => {
     await history.add([optional]);
     const lines = await script();

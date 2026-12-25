@@ -3,6 +3,20 @@
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the
 project adopts [Semantic Versioning](https://semver.org/).
 
+## [0.12.1] — 2026-12-25
+
+Upgrade if you use migrations on SQLite.
+
+### Fixed
+
+- **SQLite, a migration deleted every row** of a table when no column stayed, as when the key
+  `id` is replaced by `uid`, and was recorded as applied. Since 0.12.0, `--autogenerate` wrote
+  that migration. The rows are kept, in the script of `upgrade --sql` too. When a required
+  column has no value for them, the migration stops, says what to do and changes nothing.
+- **SQLite, an integer key under another name** takes the numbers of the old one. The rows used
+  to be numbered again.
+- **SQLite, replacing the only column of a table** generated a migration that failed.
+
 ## [0.12.0] — 2026-12-25
 
 A full review of the library: every area was read by someone who had not written it, and what

@@ -18,6 +18,7 @@ import { quoteId, quoteLiteral } from "./ddl-common.js";
 import {
   rebuildName,
   rebuildSqliteTable,
+  rowidName,
   rowidToCopy,
   sameSqliteTable,
 } from "./ddl-sqlite.js";
@@ -377,6 +378,8 @@ export class SqliteScript implements ScriptWriter {
         ? {
             rowid:
               table?.rowid === false ? null : rowidToCopy(to, Object.keys(from.columns)),
+            oldRowid:
+              table?.rowid === false ? null : rowidName(Object.keys(from.columns)),
           }
         : yield* readRebuildSource({
             from,
