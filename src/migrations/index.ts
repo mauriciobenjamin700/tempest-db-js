@@ -88,9 +88,8 @@ export {
   type RenameCandidate,
 } from "./renames.js";
 
-export {
-  type CliConfig,
-  type CliResult,
-  defineMigrationConfig,
-  runMigrationCli,
-} from "./cli.js";
+export { type CliResult, runMigrationCli } from "./cli.js";
+
+export { type CliConfig, defineMigrationConfig, type MigrationConfig } from "./config.js";
+
+export { loadMigrations } from "./files.js";

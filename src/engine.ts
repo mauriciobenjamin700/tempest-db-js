@@ -1913,8 +1913,9 @@ function emitNotice(logger: NoticeLogger | undefined, notice: unknown): void {
 export class SyncEngine {
   readonly dialect: Dialect = "sqlite";
 
+  /** @param driver The connection, also for what takes a driver, such as migrations. */
   constructor(
-    private readonly driver: SyncDriver,
+    readonly driver: SyncDriver,
     private readonly hooks?: QueryHooks,
   ) {}
 
@@ -1942,8 +1943,9 @@ const CONTROL_STATEMENT =
 
 /** An asynchronous engine. */
 export class AsyncEngine {
+  /** @param driver The connection, also for what takes a driver, such as migrations. */
   constructor(
-    private readonly driver: AsyncDriver,
+    readonly driver: AsyncDriver,
     readonly dialect: Dialect,
     private readonly hooks?: QueryHooks,
   ) {}

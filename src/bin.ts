@@ -18,28 +18,33 @@
 
 import { existsSync, realpathSync } from "node:fs";
 import { createRequire } from "node:module";
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 // Everything comes from the package root on purpose: the CLI must share the very
 // same `Column` class and caches as the models a user's config module imports,
 // and a second bundled copy would reflect every model as having no columns.
 import {
   type CliConfig,
   type CliResult,
+  type MigrationConfig,
   MigrationFailed,
   type RenameCandidate,
   backupDatabase,
   detectSchemaRenames,
+  loadMigrations,
   reflectSchema,
   replaySchema,
   restoreDatabase,
   runMigrationCli,
 } from "./index.js";
 import { type ParsedArgs, UsageError, parseArgs } from "./migrations/cli-args.js";
+import { defaultExport, importFile } from "./migrations/import-file.js";
 
 /** Config file names looked up in the current directory, in order. */
 const DEFAULT_CONFIG_NAMES: readonly string[] = [
+  "tempest-db.config.ts",
+  "tempest-db.config.mts",
   "tempest-db.config.mjs",
   "tempest-db.config.js",
   "tempest-db.config.cjs",
@@ -103,12 +108,12 @@ function resolveConfigPath(explicit: string | null): string | null {
  * @throws If the module has neither a default nor a `config` export, or the config
  *   has no driver.
  */
-async function loadConfig(path: string): Promise<CliConfig> {
-  const mod = (await import(pathToFileURL(path).href)) as {
-    default?: CliConfig;
-    config?: CliConfig;
-  };
-  const config = mod.default ?? mod.config;
+async function loadConfig(path: string): Promise<MigrationConfig> {
+  if (!existsSync(path)) throw new Error(`the config ${path} does not exist`);
+  const exports = await importFile(path);
+  const config = (defaultExport(exports) ?? exports.config) as
+    | MigrationConfig
+    | undefined;
   if (!config) {
     throw new Error(
       `config at ${path} must default-export (or export \`config\`) a CliConfig`,
@@ -116,6 +121,30 @@ async function loadConfig(path: string): Promise<CliConfig> {
   }
   if (!config.driver) throw new Error(`the config at ${path} has no driver`);
   return config;
+}
+
+/**
+ * Read the migrations of a config that says where they are.
+ *
+ * @param config The config.
+ * @param path The path of its file, which is where a relative directory starts.
+ * @param command The command to run. `revision` is what creates the directory, so it is
+ *   the one that can do without it.
+ * @returns The config with the migrations themselves.
+ */
+async function withMigrations(
+  config: MigrationConfig,
+  path: string,
+  command: string | undefined,
+): Promise<CliConfig> {
+  const { migrations } = config;
+  if (typeof migrations !== "string" && !(migrations instanceof URL)) {
+    return { ...config, migrations: migrations ?? [] };
+  }
+  const directory: string | URL =
+    typeof migrations === "string" ? resolve(dirname(path), migrations) : migrations;
+  const isFirst: boolean = command === "revision" && !existsSync(directory);
+  return { ...config, migrations: isFirst ? [] : await loadMigrations(directory) };
 }
 
 /** Turn a confirmed candidate into the `--rename-*` flag args the CLI parses. */
@@ -234,7 +263,7 @@ function reportFailure(error: unknown): void {
  * The command is over by then, and its exit code is what a deploy looks at, so a
  * driver that fails to close is reported and does not change it.
  */
-async function closeDriver(config: CliConfig): Promise<void> {
+async function closeDriver(config: MigrationConfig): Promise<void> {
   try {
     await config.driver.close();
   } catch (error) {
@@ -278,9 +307,9 @@ export async function main(argv: readonly string[]): Promise<void> {
         `no config found. Create one of ${DEFAULT_CONFIG_NAMES.join(", ")} or pass --config <path>.`,
       );
     }
-    const config: CliConfig = await loadConfig(resolved);
+    const config: MigrationConfig = await loadConfig(resolved);
     try {
-      await runWithConfig(config, rest);
+      await runWithConfig(await withMigrations(config, resolved, rest[0]), rest);
     } finally {
       await closeDriver(config);
     }

@@ -16,6 +16,8 @@ export interface MigrationDraft {
   readonly downRevision: readonly string[];
   readonly label: string;
   readonly operations: readonly Operation[];
+  /** The language of the file. Defaults to TypeScript. */
+  readonly language?: "typescript" | "javascript" | undefined;
 }
 
 /**
@@ -41,36 +43,74 @@ function sourceOf(value: unknown): string {
   return `{${fields.join(",")}}`;
 }
 
+/** What the two languages write differently. */
+interface Syntax {
+  readonly header: string;
+  /** Declare a constant of a type of the library. */
+  declare(name: string, type: "Operation[]" | "string[]", value: string): string;
+  /** Open a function that takes an `Op`. */
+  open(name: string): string;
+  /** Open a function that takes nothing. */
+  openEmpty(name: string): string;
+  readonly footer: string;
+}
+
+/** The object a migration file exports. */
+const EXPORTED = "{ revision, downRevision, label, up, down }";
+
+/** The types come from an import that disappears. */
+const TYPESCRIPT: Syntax = {
+  header: 'import type { Migration, Op, Operation } from "tempest-db-js/migrations";\n\n',
+  declare: (name, type, value) => `const ${name}: ${type} = ${value};`,
+  open: (name) => `const ${name} = (op: Op): void => {`,
+  openEmpty: (name) => `const ${name} = (): void => {`,
+  footer: `export default ${EXPORTED} satisfies Migration;`,
+};
+
+/** The same types as comments, which editors read. */
+const JAVASCRIPT: Syntax = {
+  header: `/**
+ * @import { Migration, Op, Operation } from "tempest-db-js/migrations"
+ */
+
+`,
+  declare: (name, type, value) => `const ${name} = /** @type {${type}} */ (${value});`,
+  open: (name) => `const ${name} = (/** @type {Op} */ op) => {`,
+  openEmpty: (name) => `const ${name} = () => {`,
+  footer: `/** @type {Migration} */
+export default ${EXPORTED};`,
+};
+
 /** Declare a list of operations, typed so an empty one compiles as well. */
-function declareOps(name: string, ops: readonly Operation[]): string {
+function declareOps(name: string, ops: readonly Operation[], syntax: Syntax): string {
   const body: string =
     ops.length === 0 ? "[]" : `[\n${ops.map((op) => `  ${sourceOf(op)},`).join("\n")}\n]`;
-  return `const ${name}: Operation[] = ${body};`;
+  return syntax.declare(name, "Operation[]", body);
 }
 
 /** Write a function that records a declared list. */
-function runOps(direction: "up" | "down", list: string): string {
-  return `export const ${direction} = (op: Op): void => {
+function runOps(direction: "up" | "down", list: string, syntax: Syntax): string {
+  return `export ${syntax.open(direction)}
   for (const operation of ${list}) op.run(operation);
 };`;
 }
 
 /** Write `down()`, which throws when there is no way back. */
-function downSource(operations: readonly Operation[]): string {
+function downSource(operations: readonly Operation[], syntax: Syntax): string {
   let inverse: Operation[];
   try {
     inverse = invertAll(operations);
   } catch (error) {
     const message = `irreversible migration: ${(error as Error).message}`;
-    return `export const down = (): void => {
+    return `export ${syntax.openEmpty("down")}
   throw new Error(${JSON.stringify(message)});
 };`;
   }
-  return `${declareOps("downOps", inverse)}\n\n${runOps("down", "downOps")}`;
+  return `${declareOps("downOps", inverse, syntax)}\n\n${runOps("down", "downOps", syntax)}`;
 }
 
 /**
- * Render a migration file body as TypeScript source.
+ * Render a migration file.
  *
  * The generated `down()` inverts `up()`; if any operation is irreversible, the
  * generation still succeeds but `down()` throws when it is called with a clear
@@ -81,19 +121,18 @@ function downSource(operations: readonly Operation[]): string {
  * @returns The migration file source.
  */
 export function generateMigration(draft: MigrationDraft): string {
-  return `import type { Migration, Op, Operation } from "tempest-db-js/migrations";
-
-export const revision = ${JSON.stringify(draft.revision)};
-export const downRevision: string[] = ${JSON.stringify(draft.downRevision)};
+  const syntax: Syntax = draft.language === "javascript" ? JAVASCRIPT : TYPESCRIPT;
+  return `${syntax.header}export const revision = ${JSON.stringify(draft.revision)};
+export ${syntax.declare("downRevision", "string[]", JSON.stringify(draft.downRevision))}
 export const label = ${JSON.stringify(draft.label)};
 
-${declareOps("upOps", draft.operations)}
+${declareOps("upOps", draft.operations, syntax)}
 
-${runOps("up", "upOps")}
+${runOps("up", "upOps", syntax)}
 
-${downSource(draft.operations)}
+${downSource(draft.operations, syntax)}
 
-export default { revision, downRevision, label, up, down } satisfies Migration;
+${syntax.footer}
 `;
 }
 

@@ -7,14 +7,14 @@
  * `bin` wrapper just maps `process.argv`/`process.exit` onto it.
  */
 
-import type { AsyncDriver, SyncDriver } from "../engine.js";
 import type { ModelClass } from "../index.js";
-import type { Dialect } from "../url.js";
 import type { RunContext } from "./apply.js";
 import { canonical } from "./canonical.js";
 import { type ParsedArgs, UsageError, parseArgs } from "./cli-args.js";
-import { generateMigration, makeRevisionId } from "./codegen.js";
+import { type MigrationDraft, generateMigration, makeRevisionId } from "./codegen.js";
+import type { CliConfig } from "./config.js";
 import { runPinned, runStepsAsync } from "./effects.js";
+import { writeMigration } from "./files.js";
 import { heads as graphHeads, topoOrder } from "./graph.js";
 import { type PostgresCatalog, readPostgresCatalog } from "./introspect-postgres.js";
 import { checkDriftAsync } from "./introspect.js";
@@ -30,24 +30,6 @@ import { upgradeScript } from "./script.js";
 import { applyOperation } from "./state.js";
 import { destructiveChanges, momentDefaults, narrowerTypes } from "./warnings.js";
 
-/** Configuration the CLI operates against. */
-export interface CliConfig {
-  /**
-   * The driver for the live database — sync (SQLite) or async (PostgreSQL,
-   * MySQL). Both are accepted, so a Postgres migration runs through the same
-   * commands as a SQLite one.
-   *
-   * `runMigrationCli` leaves it open: whoever opened it closes it. The `tempest-db`
-   * executable loads the config to run one command, and closes it at the end.
-   */
-  readonly driver: SyncDriver | AsyncDriver;
-  readonly dialect: Dialect;
-  readonly migrations: readonly Migration[];
-  readonly models?: readonly ModelClass[];
-  /** Timestamp recorded with each applied revision. Defaults to the current time. */
-  readonly appliedAt?: string;
-}
-
 /** The result of a CLI run. */
 export interface CliResult {
   readonly code: number;
@@ -59,36 +41,9 @@ export interface CliResult {
   readonly warnings?: readonly string[];
 }
 
-/**
- * Identity helper for authoring a typed migration config file. Gives editor
- * autocompletion and type-checking on the object the `tempest-db` bin loads.
- *
- * @example
- * ```ts
- * // tempest-db.config.mjs
- * import { defineMigrationConfig } from "tempest-db-js/migrations";
- * import { NodeSqliteDriver } from "tempest-db-js";
- * import { migrations } from "./migrations/index.js";
- * import { User } from "./models.js";
- *
- * export default defineMigrationConfig({
- *   driver: NodeSqliteDriver.open("app.db"),
- *   dialect: "sqlite",
- *   migrations,
- *   models: [User],
- * });
- * ```
- *
- * @param config The migration config to pass through unchanged.
- * @returns The same config, typed as `CliConfig`.
- */
-export function defineMigrationConfig(config: CliConfig): CliConfig {
-  return config;
-}
-
 /** The commands, as shown when one is not understood. */
-const USAGE =
-  "commands: current | history | heads | upgrade [--sql] | downgrade [N] | check | revision -m <msg> [--autogenerate [--autorename] [--rename-table <from>:<to>] [--rename-column <table>.<from>:<to>]] [--repair]";
+export const USAGE =
+  "commands: current | history | heads | upgrade [--sql] | downgrade [N] | check | revision -m <msg> [--out <directory>] [--autogenerate [--autorename] [--rename-table <from>:<to>] [--rename-column <table>.<from>:<to>]] [--repair]";
 
 /** What `check` adds when the database itself went wrong. */
 const REPAIR_HINT =
@@ -234,7 +189,7 @@ async function repair(config: CliConfig): Promise<Operation[]> {
 async function revision(rest: readonly string[], config: CliConfig): Promise<CliResult> {
   const args: ParsedArgs = parseArgs(rest, {
     flags: ["--autogenerate", "--autorename", "--repair"],
-    values: ["-m"],
+    values: ["-m", "--out"],
     lists: ["--rename-table", "--rename-column"],
   });
   const auto: boolean = args.has("--autogenerate");
@@ -258,20 +213,26 @@ async function revision(rest: readonly string[], config: CliConfig): Promise<Cli
   const label: string = args.value("-m") ?? "revision";
   const parents: string[] = graphHeads(config.migrations);
   const content = `${clock(config)}|${canonical(operations)}`;
-  const source: string = generateMigration({
+  const draft: MigrationDraft = {
     revision: freeRevisionId(label, parents, content, config.migrations),
     downRevision: parents,
     label,
     operations,
-  });
-  return ok(source.split("\n"), [
-    ...(operations.length === 0 && (auto || args.has("--repair"))
-      ? ["there is nothing to change; the generated migration is empty"]
-      : []),
+  };
+  const directory: string | undefined = args.value("--out");
+  const nothing: boolean = operations.length === 0 && (auto || args.has("--repair"));
+  if (nothing && directory) return ok(["nothing to change; no file was written"]);
+  const warnings: string[] = [
+    ...(nothing ? ["there is nothing to change; the generated migration is empty"] : []),
     ...destructiveChanges(operations),
     ...narrowerTypes(operations, config.dialect),
     ...momentDefaults(operations),
-  ]);
+  ];
+  const typescript: string = generateMigration(draft);
+  if (!directory) return ok(typescript.split("\n"), warnings);
+  const javascript: string = generateMigration({ ...draft, language: "javascript" });
+  const file: string = await writeMigration(directory, { label, typescript, javascript });
+  return ok([`created ${file}`], warnings);
 }
 
 /** What the migrations do not have of the models yet, or why they cannot have it. */
