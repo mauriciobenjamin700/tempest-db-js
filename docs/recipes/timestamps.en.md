@@ -123,6 +123,13 @@ SET day = substr(day, 1, 10) || 'T00:00:00.000Z'
 WHERE day NOT LIKE '%T00:00:00.000Z';
 ```
 
+!!! tip "Index a day that joins two tables"
+
+    On SQLite, a `join` compares two `date` columns by a range, so that it finds the rows of
+    both kinds. SQLite uses an index of the table for that, but does not make a temporary
+    one as it does for `=`. If the day is the **only** key of the join, create an index on it
+    in one of the two tables: without one, two tables of 5,000 rows take seconds.
+
 ### When the UPDATE answers `UNIQUE constraint failed`
 
 The table already has two rows for the same day, told apart by the time alone. The

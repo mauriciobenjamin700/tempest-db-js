@@ -124,6 +124,13 @@ SET day = substr(day, 1, 10) || 'T00:00:00.000Z'
 WHERE day NOT LIKE '%T00:00:00.000Z';
 ```
 
+!!! tip "Indexe um dia que junta duas tabelas"
+
+    No SQLite, um `join` compara duas colunas `date` por um intervalo, para encontrar as
+    linhas dos dois tipos. O SQLite usa um índice da tabela para isso, mas não cria um
+    temporário como faz com `=`. Se o dia é a **única** chave do join, crie um índice nele em
+    uma das duas tabelas: sem nenhum, duas tabelas de 5.000 linhas levam segundos.
+
 ### Quando o UPDATE responde `UNIQUE constraint failed`
 
 A tabela já tem duas linhas para o mesmo dia, distintas só pela hora. O `UPDATE` não muda
