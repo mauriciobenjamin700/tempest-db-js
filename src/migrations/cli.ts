@@ -21,13 +21,14 @@ import { checkDriftAsync } from "./introspect.js";
 import { type SchemaIR, reflectSchema } from "./ir.js";
 import type { Migration } from "./migration.js";
 import type { Operation } from "./operations.js";
-import { describeOperation, destructiveChanges, planMigration } from "./plan.js";
+import { describeOperation, planMigration } from "./plan.js";
 import { type RenameCandidate, detectSchemaRenames } from "./renames.js";
 import { planRepairs } from "./repair.js";
 import { replaySchema } from "./replay.js";
 import { AsyncMigrationRunner } from "./runner.js";
 import { upgradeScript } from "./script.js";
 import { applyOperation } from "./state.js";
+import { destructiveChanges, momentDefaults, narrowerTypes } from "./warnings.js";
 
 /** Configuration the CLI operates against. */
 export interface CliConfig {
@@ -93,12 +94,18 @@ const USAGE =
 const REPAIR_HINT =
   "the database is not what its own migrations describe; `revision -m <msg> --repair` generates the migration that puts it right";
 
-function ok(lines: string[], warnings: readonly string[] = []): CliResult {
-  return warnings.length > 0 ? { code: 0, lines, warnings } : { code: 0, lines };
+/** A result, with the warnings only when there are any. */
+function result(code: number, lines: string[], warnings: readonly string[]): CliResult {
+  return warnings.length > 0 ? { code, lines, warnings } : { code, lines };
 }
-function fail(lines: string[]): CliResult {
-  return { code: 1, lines };
-}
+
+/** The result of a command that did its job. */
+const ok = (lines: string[], warnings: readonly string[] = []): CliResult =>
+  result(0, lines, warnings);
+
+/** The result of a command that did not, or that found something wrong. */
+const fail = (lines: string[], warnings: readonly string[] = []): CliResult =>
+  result(1, lines, warnings);
 
 /**
  * Read the renames spelled out on the command line.
@@ -262,19 +269,26 @@ async function revision(rest: readonly string[], config: CliConfig): Promise<Cli
       ? ["there is nothing to change; the generated migration is empty"]
       : []),
     ...destructiveChanges(operations),
+    ...narrowerTypes(operations, config.dialect),
+    ...momentDefaults(operations),
   ]);
 }
 
 /** What the migrations do not have of the models yet, or why they cannot have it. */
-function uncaptured(config: CliConfig, models: readonly ModelClass[]): string[] {
+function uncaptured(
+  config: CliConfig,
+  models: readonly ModelClass[],
+): Pick<CliResult, "lines" | "warnings"> {
   const current: SchemaIR = replaySchema(config.migrations);
   const target: SchemaIR = reflectSchema(models);
   try {
-    return planMigration(current, target, { dialect: config.dialect }).map(
-      describeOperation,
-    );
+    const operations = planMigration(current, target, { dialect: config.dialect });
+    return {
+      lines: operations.map(describeOperation),
+      warnings: momentDefaults(operations),
+    };
   } catch (error) {
-    return [(error as Error).message];
+    return { lines: [(error as Error).message] };
   }
 }
 
@@ -289,13 +303,14 @@ async function check(config: CliConfig): Promise<CliResult> {
   const { driver, dialect, models } = config;
   const { pending, unknown } = await historyGap(config);
   const drift: string[] = await checkDriftAsync(driver, dialect, models);
+  const { lines, warnings = [] } = uncaptured(config, models);
   const issues: string[] = [
     ...pending.map((migration) => `pending: ${described(migration)}; run upgrade`),
     ...unknown.map(
       (id) => `unknown: the database has the revision ${id}, and no migration file does`,
     ),
     ...drift.map((issue) => `drift: ${issue}`),
-    ...uncaptured(config, models).map((issue) => `uncaptured: ${issue}`),
+    ...lines.map((issue) => `uncaptured: ${issue}`),
   ];
   if (issues.length === 0) return ok(["no drift; models match migrations"]);
   const repairable: boolean =
@@ -303,7 +318,7 @@ async function check(config: CliConfig): Promise<CliResult> {
     drift.length > 0 &&
     pending.length === 0 &&
     (await repairs(config)).length > 0;
-  return repairable ? { ...fail(issues), warnings: [REPAIR_HINT] } : fail(issues);
+  return fail(issues, [...warnings, ...(repairable ? [REPAIR_HINT] : [])]);
 }
 
 /** Revert the number of revisions asked for. */

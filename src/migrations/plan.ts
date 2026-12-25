@@ -202,39 +202,3 @@ export function describeOperation(op: Operation): string {
       return op.kind;
   }
 }
-
-/**
- * What a plan deletes, one line for each table and column.
- *
- * A rename nobody confirmed looks exactly like this, so the line says how to turn it
- * into one. A constraint a repair drops is listed too: it may have been added by hand.
- *
- * @param operations The operations.
- * @returns The warnings; empty when no data is lost.
- */
-export function destructiveChanges(operations: readonly Operation[]): string[] {
-  const column = (table: string, name: string): string =>
-    `drops the column ${table}.${name} and its data; if it was renamed, generate again with --rename-column ${table}.${name}:<new name>`;
-  return operations.flatMap((op) => {
-    switch (op.kind) {
-      case "drop_table":
-        return [
-          `drops the table ${op.table.name} and its data; if it was renamed, generate again with --rename-table ${op.table.name}:<new name>`,
-        ];
-      case "drop_column":
-        return [column(op.table, op.column.name)];
-      case "recreate_table":
-        return Object.keys(op.from.columns)
-          .filter((name) => !op.to.columns[name])
-          .map((name) => column(op.to.name, name));
-      case "repair":
-        return op.fix.type === "drop_unique" || op.fix.type === "drop_foreign_key"
-          ? [
-              `drops the constraint ${op.fix.constraint.name} of ${op.table}, which no migration declares`,
-            ]
-          : [];
-      default:
-        return [];
-    }
-  });
-}
