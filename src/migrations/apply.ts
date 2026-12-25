@@ -14,6 +14,7 @@
  */
 
 import type { Dialect } from "../url.js";
+import { quoteLiteral } from "./ddl-common.js";
 import { renderOperation } from "./ddl.js";
 import { type Steps, query } from "./effects.js";
 import { type FailureState, MigrationFailed } from "./failure.js";
@@ -27,7 +28,9 @@ import { guardIntegrity, rebuildTable } from "./sqlite-rebuild.js";
 import { applyOperation } from "./state.js";
 import {
   type AppliedRevision,
+  type VersionTable,
   createVersionTableSql,
+  findVersionTable,
   forgetRevision,
   readApplied,
   recordRevision,
@@ -56,6 +59,11 @@ export interface RunContext {
   readonly migrations: readonly Migration[];
   readonly dialect: Dialect;
   readonly appliedAt: string;
+}
+
+/** A run that knows which schema it is for. */
+interface OpenRun extends RunContext {
+  readonly versions: VersionTable;
 }
 
 /** The first half of the advisory lock key: `tdjs` in ASCII. */
@@ -233,11 +241,11 @@ function* rollback(): Steps<void> {
 }
 
 /** Record a revision as applied, or forget it. */
-function* updateVersion(run: PreparedRun, context: RunContext): Steps<void> {
+function* updateVersion(run: PreparedRun, context: OpenRun): Steps<void> {
   if (run.direction === "up") {
-    yield* recordRevision(run.migration, context.appliedAt, context.dialect);
+    yield* recordRevision(run.migration, context.appliedAt, context.versions);
   } else {
-    yield* forgetRevision(run.migration.revision, context.dialect);
+    yield* forgetRevision(run.migration.revision, context.versions);
   }
 }
 
@@ -265,12 +273,12 @@ interface Attempt {
  */
 function* runIfCurrent(
   run: PreparedRun,
-  context: RunContext,
+  context: OpenRun,
   expected: readonly AppliedRevision[],
   progress: Progress,
 ): Steps<Attempt> {
-  yield* query(createVersionTableSql(context.dialect));
-  const applied: AppliedRevision[] = yield* readApplied(context.dialect);
+  yield* query(createVersionTableSql(context.versions));
+  const applied: AppliedRevision[] = yield* readApplied(context.versions);
   if (!sameRevisions(applied, expected)) return { applied, ran: false };
   const work: Steps<void> = runTasks(run, progress);
   const rebuilds: boolean = run.tasks.some((task) => task.kind === "rebuild");
@@ -278,7 +286,7 @@ function* runIfCurrent(
     ? guardIntegrity(work, rebuilds)
     : work;
   yield* updateVersion(run, context);
-  return { applied: yield* readApplied(context.dialect), ran: true };
+  return { applied: yield* readApplied(context.versions), ran: true };
 }
 
 /** End a transaction the way its work ended. */
@@ -294,7 +302,9 @@ function* commitOrRollBack(work: Steps<Attempt>): Steps<Attempt> {
 }
 
 /** The key of the advisory lock, one per schema migrations run in. */
-const LOCK_KEY = `${LOCK_CLASS}, hashtext(coalesce(current_schema(), ''))`;
+export function advisoryLockKey({ schema }: VersionTable): string {
+  return `${LOCK_CLASS}, hashtext(${quoteLiteral(schema ?? "")})`;
+}
 
 /**
  * Ask for the advisory lock until it is free.
@@ -303,9 +313,10 @@ const LOCK_KEY = `${LOCK_CLASS}, hashtext(coalesce(current_schema(), ''))`;
  * the lock holds a snapshot, and `CREATE INDEX CONCURRENTLY` in the migration that
  * has the lock waits for every snapshot to go away: each would wait for the other.
  *
+ * @param key What {@link advisoryLockKey} answers.
  * @param scope `transaction` for a lock the commit releases.
  */
-function* takeAdvisoryLock(scope: "transaction" | "session"): Steps<void> {
+function* takeAdvisoryLock(key: string, scope: "transaction" | "session"): Steps<void> {
   const inTransaction: boolean = scope === "transaction";
   const lock: string = inTransaction
     ? "pg_try_advisory_xact_lock"
@@ -314,9 +325,7 @@ function* takeAdvisoryLock(scope: "transaction" | "session"): Steps<void> {
     if (inTransaction) yield* query("BEGIN ISOLATION LEVEL READ COMMITTED");
     let locked = false;
     try {
-      const [row] = yield* query<{ locked: unknown }>(
-        `SELECT ${lock}(${LOCK_KEY}) AS locked`,
-      );
+      const [row] = yield* query<{ locked: unknown }>(`SELECT ${lock}(${key}) AS locked`);
       locked = row?.locked !== false;
     } finally {
       if (inTransaction && !locked) yield* rollback();
@@ -327,16 +336,20 @@ function* takeAdvisoryLock(scope: "transaction" | "session"): Steps<void> {
 }
 
 /** Run a migration on PostgreSQL. */
-function* runOnPostgres(run: PreparedRun, work: Steps<Attempt>): Steps<Attempt> {
+function* runOnPostgres(
+  run: PreparedRun,
+  key: string,
+  work: Steps<Attempt>,
+): Steps<Attempt> {
   if (run.transactional) {
-    yield* takeAdvisoryLock("transaction");
+    yield* takeAdvisoryLock(key, "transaction");
     return yield* commitOrRollBack(work);
   }
-  yield* takeAdvisoryLock("session");
+  yield* takeAdvisoryLock(key, "session");
   try {
     return yield* work;
   } finally {
-    yield* query(`SELECT pg_advisory_unlock(${LOCK_KEY})`);
+    yield* query(`SELECT pg_advisory_unlock(${key})`);
   }
 }
 
@@ -385,14 +398,14 @@ function* runOnSqlite(run: PreparedRun, work: Steps<Attempt>): Steps<Attempt> {
 /** Run a migration under whatever the database has for a lock and a transaction. */
 function* runPrepared(
   run: PreparedRun,
-  context: RunContext,
+  context: OpenRun,
   expected: readonly AppliedRevision[],
   progress: Progress,
 ): Steps<Attempt> {
   const work: Steps<Attempt> = runIfCurrent(run, context, expected, progress);
   switch (context.dialect) {
     case "postgresql":
-      return yield* runOnPostgres(run, work);
+      return yield* runOnPostgres(run, advisoryLockKey(context.versions), work);
     case "sqlite":
       return yield* runOnSqlite(run, work);
     case "mysql":
@@ -421,10 +434,10 @@ function assertNothingAbove(revision: string, applied: readonly AppliedRevision[
  * @returns What the database has now, and whether this call is what changed it.
  * @throws MigrationFailed When anything goes wrong; its `state` says what is left.
  */
-export function* runMigration(
+function* runMigration(
   migration: Migration,
   direction: Direction,
-  context: RunContext,
+  context: OpenRun,
   known: readonly AppliedRevision[],
   completed: readonly string[],
 ): Steps<Attempt> {
@@ -474,12 +487,14 @@ export function* runMigration(
  */
 export function* upgradeSteps(context: RunContext): Steps<string[]> {
   const completed: string[] = [];
-  let applied: readonly AppliedRevision[] = yield* readApplied(context.dialect);
+  const versions: VersionTable = yield* findVersionTable(context.dialect);
+  const run: OpenRun = { ...context, versions };
+  let applied: readonly AppliedRevision[] = yield* readApplied(versions);
   for (const migration of topoOrder(context.migrations)) {
     const attempt: Attempt = yield* runMigration(
       migration,
       "up",
-      context,
+      run,
       applied,
       completed,
     );
@@ -560,12 +575,14 @@ export function assertSteps(steps: number): void {
  */
 export function* downgradeSteps(context: RunContext, steps: number): Steps<string[]> {
   const completed: string[] = [];
-  let applied: readonly AppliedRevision[] = yield* readApplied(context.dialect);
+  const versions: VersionTable = yield* findVersionTable(context.dialect);
+  const run: OpenRun = { ...context, versions };
+  let applied: readonly AppliedRevision[] = yield* readApplied(versions);
   for (const migration of chooseReverted(context.migrations, applied, steps)) {
     const attempt: Attempt = yield* runMigration(
       migration,
       "down",
-      context,
+      run,
       applied,
       completed,
     );

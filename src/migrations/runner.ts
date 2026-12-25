@@ -9,11 +9,22 @@
 import type { AsyncDriver, SyncDriver } from "../engine.js";
 import type { Dialect } from "../url.js";
 import { type RunContext, assertSteps, downgradeSteps, upgradeSteps } from "./apply.js";
-import { query, runPinned, runSteps, runStepsAsync } from "./effects.js";
+import { type Steps, query, runPinned, runSteps, runStepsAsync } from "./effects.js";
 import type { Migration } from "./migration.js";
-import { createVersionTableSql, readApplied } from "./version-table.js";
+import { createVersionTableSql, findVersionTable, readApplied } from "./version-table.js";
 
 export { type Migration, Op } from "./migration.js";
+
+/** Create the version table of the current schema, unless it is there. */
+function* ensureVersionTable(dialect: Dialect): Steps<void> {
+  yield* query(createVersionTableSql(yield* findVersionTable(dialect)));
+}
+
+/** The revisions applied to the current schema. */
+function* appliedRevisions(dialect: Dialect): Steps<Set<string>> {
+  const rows = yield* readApplied(yield* findVersionTable(dialect));
+  return new Set(rows.map((row) => row.revision));
+}
 
 /** Runs migrations against a sync driver, tracking applied revisions. */
 export class MigrationRunner {
@@ -24,13 +35,12 @@ export class MigrationRunner {
 
   /** Create the version-tracking table if it does not exist. */
   ensureVersionTable(): void {
-    runSteps(query(createVersionTableSql(this.dialect)), this.driver);
+    runSteps(ensureVersionTable(this.dialect), this.driver);
   }
 
   /** The set of applied revision ids. */
   applied(): Set<string> {
-    const rows = runSteps(readApplied(this.dialect), this.driver);
-    return new Set(rows.map((row) => row.revision));
+    return runSteps(appliedRevisions(this.dialect), this.driver);
   }
 
   /**
@@ -81,13 +91,12 @@ export class AsyncMigrationRunner {
 
   /** Create the version-tracking table if it does not exist. */
   async ensureVersionTable(): Promise<void> {
-    await runStepsAsync(query(createVersionTableSql(this.dialect)), this.driver);
+    await runStepsAsync(ensureVersionTable(this.dialect), this.driver);
   }
 
   /** The set of applied revision ids. */
   async applied(): Promise<Set<string>> {
-    const rows = await runStepsAsync(readApplied(this.dialect), this.driver);
-    return new Set(rows.map((row) => row.revision));
+    return runStepsAsync(appliedRevisions(this.dialect), this.driver);
   }
 
   /**

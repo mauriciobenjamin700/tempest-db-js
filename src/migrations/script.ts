@@ -8,13 +8,18 @@
 
 import type { Dialect } from "../url.js";
 import { type PreparedRun, type RunContext, prepareRun } from "./apply.js";
-import { quoteId, quoteLiteral } from "./ddl-common.js";
+import { quoteLiteral } from "./ddl-common.js";
 import { rebuildSqliteTable, sameSqliteTable } from "./ddl-sqlite.js";
 import type { Steps } from "./effects.js";
 import { topoOrder } from "./graph.js";
 import { splitStatements } from "./sql-text.js";
 import { undeclaredObjects } from "./sqlite-rebuild.js";
-import { VERSION_TABLE, createVersionTableSql, readApplied } from "./version-table.js";
+import {
+  type VersionTable,
+  createVersionTableSql,
+  findVersionTable,
+  readApplied,
+} from "./version-table.js";
 
 /** End a statement, on the next line when it ends in a comment. */
 function terminate(statement: string): string {
@@ -64,13 +69,14 @@ function inTransaction(
  */
 export function* upgradeScript(context: RunContext): Steps<string[]> {
   const { dialect, appliedAt } = context;
+  const versions: VersionTable = yield* findVersionTable(dialect);
   const applied: Set<string> = new Set(
-    (yield* readApplied(dialect)).map((row) => row.revision),
+    (yield* readApplied(versions)).map((row) => row.revision),
   );
   const lines: string[] = [];
   for (const migration of topoOrder(context.migrations)) {
     if (applied.has(migration.revision)) continue;
-    if (lines.length === 0) lines.push(terminate(createVersionTableSql(dialect)));
+    if (lines.length === 0) lines.push(terminate(createVersionTableSql(versions)));
     const run: PreparedRun = prepareRun(migration, "up", context, applied);
     const values: string = [
       migration.revision,
@@ -81,7 +87,7 @@ export function* upgradeScript(context: RunContext): Steps<string[]> {
       .join(", ");
     const statements: string[] = [
       ...(yield* statementsOf(run, dialect)),
-      `INSERT INTO ${quoteId(VERSION_TABLE, dialect)} (revision, applied_at, down_revision) VALUES (${values})`,
+      `INSERT INTO ${versions.name} (revision, applied_at, down_revision) VALUES (${values})`,
     ];
     lines.push(
       `-- ${migration.revision}${migration.label ? ` (${migration.label.replace(/\s+/g, " ")})` : ""}`,

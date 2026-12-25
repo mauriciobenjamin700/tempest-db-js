@@ -338,11 +338,18 @@ Tabela de controle no banco, criada na primeira execução:
 ```sql
 CREATE TABLE tempest_db_js_migrations (
   revision     TEXT PRIMARY KEY,
-  applied_at   TIMESTAMP NOT NULL,
+  applied_at   TEXT NOT NULL,
   -- guarda o caminho aplicado p/ auditoria do DAG
-  down_revision TEXT
+  down_revision TEXT NOT NULL
 );
 ```
+
+`applied_at` é o texto ISO 8601 que o runner recebe, igual nos três dialetos (no MySQL
+as colunas são `VARCHAR(255)`, porque lá `TEXT` não pode ser chave).
+
+No Postgres a tabela é procurada **só** em `current_schema()` e depois sempre citada com o
+schema (`findVersionTable`). Um nome sem schema passa pelo `search_path` inteiro: com
+`tenant, public`, a tabela de `public` responderia por um tenant que ainda não tem nenhuma.
 
 - `upgrade`: calcula a ordem topológica das revisões não aplicadas e roda cada `up()`
   numa transação **junto com a linha da tabela de versões**. MySQL não tem DDL

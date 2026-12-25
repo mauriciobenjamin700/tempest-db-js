@@ -171,6 +171,13 @@ waits for the lock, reads again what is applied, and carries on.
     migration. The runner notices it **before** running anything and says what to
     change.
 
+!!! info "One database with several schemas (PostgreSQL)"
+
+    Everything happens in `current_schema()`, the first schema of the `search_path` that
+    exists: the version table, the lock, what `check` reads. With
+    `search_path = tenant, public`, the history of `public` does not count for `tenant`,
+    which starts empty and gets every migration.
+
 ### When a statement does not take a transaction
 
 `CREATE INDEX CONCURRENTLY` and `VACUUM` refuse to run inside a transaction. Put the

@@ -169,6 +169,13 @@ espera a trava, relê o que está aplicado e segue.
     migração. O runner reconhece isso **antes** de rodar qualquer coisa e explica o
     que mudar.
 
+!!! info "Um banco com vários schemas (PostgreSQL)"
+
+    Tudo acontece no `current_schema()`, o primeiro schema do `search_path` que existe:
+    a tabela de versões, a trava, o que `check` lê. Com `search_path = tenant, public`, o
+    histórico de `public` não vale para `tenant`, que começa vazio e recebe todas as
+    migrações.
+
 ### Quando o comando não aceita transação
 
 `CREATE INDEX CONCURRENTLY` e `VACUUM` se recusam a rodar dentro de uma transação.
