@@ -294,6 +294,14 @@ dados:
   tabela ou coluna apagada. `--autorename` aceita todos os candidatos, e
   `--rename-table`/`--rename-column` dizem um por um.
 
+### Avisos: o que só se nota depois (`warnings.ts`)
+
+Além do que apaga, o gerador avisa quando um tipo novo guarda menos que o antigo, e diz se
+os valores são arredondados ou se a migração falha. E quando um default literal é uma data
+criada neste processo: `.default(new Date())` lê como "agora", é uma constante diferente a
+cada execução, e o `check` nunca passaria. Datas escritas no modelo são anteriores ao
+início do processo, e por isso não são confundidas com ela.
+
 ### Repair: quando o histórico está certo e o banco não
 
 O drift tem duas origens. Se alguém mexeu no banco à mão, os modelos ou uma migração nova

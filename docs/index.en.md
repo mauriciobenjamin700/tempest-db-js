@@ -24,7 +24,7 @@ It's the data layer for the upcoming **`tempest-ts-sdk`**.
 You define the model **once**, as a class — and tempest-db-js infers everything else:
 
 ```ts
-import { Model, column, type InferModel, type InferInsert } from "tempest-db-js";
+import { Model, column, sql, type InferModel, type InferInsert } from "tempest-db-js";
 
 class User extends Model {
   static tablename = "users";
@@ -32,7 +32,7 @@ class User extends Model {
   name = column.text().notNull();
   age = column.integer().notNull();
   nickname = column.text();                  // nullable
-  createdAt = column.timestamp().default(new Date());
+  createdAt = column.timestamp().default(sql.now());
 }
 
 type UserRow    = InferModel<typeof User>;

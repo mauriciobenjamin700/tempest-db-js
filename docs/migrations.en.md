@@ -441,7 +441,9 @@ npx tempest-db revision -m "add role" --autogenerate > migrations/0002_role.ts
 
 The migration goes to standard output. The questions about renames and the warnings go to
 standard error, and each table or column the migration deletes gets a warning with the
-command that would make it a rename.
+command that would make it a rename. There is also a warning when the new type holds less
+than the old one (`numeric` to `integer`, `timestamp` to `date`, a shorter `varchar`), with
+what happens to the values.
 
 ### The `--sql` script
 

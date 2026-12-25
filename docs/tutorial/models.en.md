@@ -6,7 +6,7 @@ Every table in tempest-db-js is a **class** that extends `Model`. The class fiel
 ## Step 1 — Declare the table
 
 ```ts
-import { Model, column } from "tempest-db-js";
+import { Model, column, sql } from "tempest-db-js";
 
 class User extends Model {
   static tablename = "users";
@@ -14,7 +14,7 @@ class User extends Model {
   name = column.text().notNull();
   age = column.integer().notNull();
   nickname = column.text();                  // no .notNull() → nullable
-  createdAt = column.timestamp().default(new Date());
+  createdAt = column.timestamp().default(sql.now());
 }
 ```
 
@@ -181,6 +181,12 @@ Available expressions: `sql.now()`, `sql.currentDate()`, `sql.currentTime()`,
 `sql.uuidv4()`, and `sql.raw("...")` (escape hatch). The default is **stored on the
 column** (`column.createdAt.defaultValue`) — it's what feeds the migration IR in
 Phase 6.
+
+!!! warning "`.default(new Date())` is not the time of the insert"
+
+    The model is read once, when the process starts, and its date goes into every row. It is
+    also another one in every process, so each `revision --autogenerate` finds a different
+    default and `check` never passes; both warn about it. Use `sql.now()`.
 
 ## Step 3 — Infer the row type (SELECT)
 

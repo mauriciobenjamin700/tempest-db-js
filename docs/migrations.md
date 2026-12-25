@@ -439,7 +439,9 @@ npx tempest-db revision -m "add role" --autogenerate > migrations/0002_role.ts
 
 A migração vai para a saída padrão. As perguntas sobre renomeação e os avisos vão para a
 de erro, e cada tabela ou coluna que a migração apaga ganha um aviso com o comando que a
-transformaria em renomeação.
+transformaria em renomeação. Também há aviso quando o tipo novo guarda menos que o antigo
+(`numeric` para `integer`, `timestamp` para `date`, um `varchar` mais curto), com o que
+acontece aos valores.
 
 ### O script do `--sql`
 
