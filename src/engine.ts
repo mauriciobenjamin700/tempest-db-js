@@ -39,6 +39,7 @@ import { ValidationError, coerceAliasedRow, coerceRow } from "./serialize.js";
 import { SessionStream } from "./session-stream.js";
 import type { SetBuilder } from "./setops.js";
 import { queueSqlite } from "./sqlite-queue.js";
+import { StatementCache } from "./statement-cache.js";
 import {
   TransactionBlock,
   TransactionError,
@@ -153,13 +154,7 @@ function readExactly(prepared: NodeStatement): void {
 export class NodeSqliteDriver implements SyncDriver {
   // biome-ignore lint/suspicious/noExplicitAny: node:sqlite DatabaseSync has no shipped types here.
   private readonly db: any;
-  /**
-   * Prepared-statement cache keyed by SQL text. tempest-db-js always
-   * parameterizes, so a query shape maps to one stable SQL string — reusing the
-   * compiled statement avoids re-`prepare()` on every call (the dominant cost of
-   * per-row inserts and point lookups).
-   */
-  private readonly statements = new Map<string, NodeStatement>();
+  private readonly statements = new StatementCache<NodeStatement>();
   private readonly cursors = new OpenCursors();
   private closed = false;
 
@@ -188,20 +183,17 @@ export class NodeSqliteDriver implements SyncDriver {
     );
   }
 
-  /** Return the cached prepared statement for `sql`, preparing it on first use. */
+  /** Prepare a statement, and learn how it has to be run. */
   private prepare(sql: string): NodeStatement {
-    const cached = this.statements.get(sql);
-    if (cached) return cached;
     const stmt = this.db.prepare(sql);
     const reader: boolean = stmt.columns ? stmt.columns().length > 0 : returnsRows(sql);
     const prepared: NodeStatement = { stmt, reader, exact: false };
     if (/\breturning\b/i.test(sql)) readExactly(prepared);
-    this.statements.set(sql, prepared);
     return prepared;
   }
 
   execute(sql: string, params: readonly unknown[]): DriverResult {
-    const prepared = this.prepare(sql);
+    const prepared = this.statements.get(sql, () => this.prepare(sql));
     const bound = params.map(encodeSqliteParam);
     if (prepared.reader) return { rows: this.read(prepared, bound), changes: 0 };
     const info = prepared.stmt.run(...bound);
@@ -288,9 +280,8 @@ export class NodeSqliteDriver implements SyncDriver {
 export class BetterSqliteDriver implements SyncDriver {
   // biome-ignore lint/suspicious/noExplicitAny: the peer dep's types are optional here.
   private readonly db: any;
-  /** Prepared-statement cache keyed by SQL text — see {@link NodeSqliteDriver}. */
   // biome-ignore lint/suspicious/noExplicitAny: see above.
-  private readonly statements = new Map<string, any>();
+  private readonly statements = new StatementCache<any>();
   /** The cached statements that read integers as `bigint`, to be narrowed here. */
   private readonly exact = new WeakSet<object>();
   private readonly cursors = new OpenCursors();
@@ -331,19 +322,16 @@ export class BetterSqliteDriver implements SyncDriver {
     );
   }
 
-  /** Return the cached prepared statement for `sql`, preparing it on first use. */
+  /** Prepare a statement, and choose how it reads integers. */
   // biome-ignore lint/suspicious/noExplicitAny: statement type is optional here.
   private prepare(sql: string): any {
-    const cached = this.statements.get(sql);
-    if (cached) return cached;
     const stmt = this.db.prepare(sql);
     if (stmt.reader && !stmt.readonly) this.readExactly(stmt);
-    this.statements.set(sql, stmt);
     return stmt;
   }
 
   execute(sql: string, params: readonly unknown[]): DriverResult {
-    const stmt = this.prepare(sql);
+    const stmt = this.statements.get(sql, () => this.prepare(sql));
     const bound = params.map(encodeSqliteParam);
     if (stmt.reader) return { rows: this.read(stmt, bound), changes: 0 };
     const info = stmt.run(...bound);
