@@ -25,7 +25,10 @@ describe.skipIf(!url)("the script of upgrade --sql on PostgreSQL", () => {
   let history: History;
 
   beforeAll(async () => {
-    database = await PostgresDatabase.create(url as string, "tempest_script");
+    database = await PostgresDatabase.create(
+      url as string,
+      `tempest_db_js_script_test_${process.pid}`,
+    );
     driver = database.connect("tenant, public");
     send = database.session();
   });

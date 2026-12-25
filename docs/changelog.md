@@ -29,6 +29,10 @@ diziam que deu certo o que o banco tinha descartado.
   do dia dela, então `lt`, `lte`, `gt`, `gte` e `between` podem escolher outras linhas, **também
   num `delete`**. Se a hora importa, declare a coluna como `datetime` antes de atualizar, e não
   rode o `UPDATE` acima, que a descarta.
+- **`tempest-db check` sai com código 1** também quando há migração pendente ou uma revisão
+  aplicada sem arquivo. Uma esteira que o roda antes do `upgrade` precisa trocar a ordem.
+- **Arquivos de migração recusados agora**: `up()` ou `down()` `async`, que era registrado sem
+  rodar, e um `PRAGMA` que a transação ignora, que pede `transaction: false`.
 - **`raw()` pode devolver um `bigint`** no SQLite e no MySQL, para um inteiro acima de 2^53.
   Antes devolvia outro número.
 
@@ -87,11 +91,28 @@ diziam que deu certo o que o banco tinha descartado.
   vez, e mantém as linhas, os índices, os triggers, as views e as tabelas que apontam para ela.
 - **`op.execute`** pulava SQL que começava com comentário e, no SQLite, tudo depois do primeiro
   comando. Recusa `BEGIN` e `COMMIT`, que encerrariam a transação.
+- **Reconstruir uma tabela no SQLite** para e diz o que se perderia, quando ela tem algo que as
+  migrações não descrevem, como um `CHECK` escrito à mão. O arquivo pode aceitar a perda, item
+  por item, com `mayLose`.
+- **Um arquivo gerado pela 0.11 com operações fora de ordem** roda: elas são postas numa ordem
+  que funciona, sem atravessar um `op.execute`.
+- **PostgreSQL, um schema por cliente**: a tabela de versões e os tipos enum são os do schema
+  atual. Um cliente novo podia ser dado como migrado, ou perder o tipo de outro.
+- **PostgreSQL, enum de uma tabela renomeada** é encontrado pela coluna. Nomes gerados longos
+  demais ganham um hash, em vez de colidirem quando cortados.
+- **SQLite, um segundo processo espera** a trava, em vez de falhar com `database is locked`.
+- **Um arquivo de configuração CommonJS** tem os modelos reconhecidos.
 - **Um `down()` que lança** interrompe o downgrade; antes era registrado como desfeito.
+- **Adicionado**: `migrations: "./migrations"` na configuração lê a pasta, sem lista para manter,
+  e `revision --out <pasta>` grava o arquivo nela. `loadMigrations` faz o mesmo no seu código, e
+  `engine.driver` é público. `--help` e `--version` funcionam sem configuração.
+- **Adicionado**: avisos para um tipo que guarda menos que o anterior e para um default `Date`
+  que é o momento em que o arquivo foi gerado.
 - **Adicionado**: `--rename-table` e `--rename-column`, `--repair`, `planMigration`,
   `detectSchemaRenames`, `MigrationFailed`, `DuplicateRevision`, e um aviso para cada tabela ou
   coluna que uma migração gerada apaga.
-- **`upgrade --sql`** imprime o script completo. Perguntas e avisos vão para o stderr. `current`,
+- **`upgrade --sql`** imprime o script completo, que para no primeiro erro; as primeiras linhas
+  são comandos do `sqlite3` ou do `psql`. Perguntas e avisos vão para o stderr. `current`,
   `history` e `heads` não escrevem mais no banco.
 
 ### Alterado
@@ -129,7 +150,7 @@ diziam que deu certo o que o banco tinha descartado.
 
 - **backup**: a senha do banco aparecia na linha de comando e nos erros. O `restore` dizia que
   deu certo quando não deu. Um arquivo `.sql` restaura tudo ou nada, e restaurar sobre um
-  arquivo SQLite exige `--force`.
+  arquivo SQLite exige `--force`. Um backup vazio é recusado.
 - **postgres.js 3**: arrays de qualquer tipo, com nulos, e datas anteriores a 1914 são lidos
   corretamente. `engine.close()` não espera mais para sempre com uma transação aberta.
 - **mysql**: `beginNested` funciona.
