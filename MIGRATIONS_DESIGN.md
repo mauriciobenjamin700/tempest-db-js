@@ -416,7 +416,7 @@ Espelha o vocabulário do Alembic (familiaridade) com nomes claros:
 | `tempest-db current` | Revisões aplicadas no banco. |
 | `tempest-db history` | Histórico em ordem de aplicação. |
 | `tempest-db heads` | Lista heads. |
-| `tempest-db check` | Falha se banco, migrações e models divergem (gate de CI). |
+| `tempest-db check` | Falha se banco, migrações e models divergem, se há migração pendente ou revisão registrada sem arquivo (gate de CI). |
 
 `tempest-db check` no CI é o que impede "esqueci de gerar a migração": se o diff
 models×replay não for vazio, falha o build.

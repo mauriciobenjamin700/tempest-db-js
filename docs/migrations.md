@@ -415,7 +415,7 @@ await runMigrationCli(["revision", "-m", "x", "--autogenerate"], config);
 | `upgrade` | Aplica as pendentes. |
 | `upgrade --sql` | Imprime o script e não muda nada. |
 | `downgrade [N]` | Reverte as `N` últimas; sem `N`, uma. |
-| `check` | Compara banco, migrações e modelos. Sai com 1 se algo difere. |
+| `check` | Compara banco, migrações e modelos. Sai com 1 se algo difere, se há migração pendente ou se o banco tem uma revisão que nenhum arquivo tem. |
 | `revision -m <msg>` | Imprime uma migração vazia. |
 | … `--autogenerate` | Preenche com a diferença entre as migrações e os modelos. |
 | … `--autorename` | Trata como renomeação todo par sem ambiguidade. |

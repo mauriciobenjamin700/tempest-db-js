@@ -417,7 +417,7 @@ await runMigrationCli(["revision", "-m", "x", "--autogenerate"], config);
 | `upgrade` | Applies the pending ones. |
 | `upgrade --sql` | Prints the script and changes nothing. |
 | `downgrade [N]` | Reverts the last `N`; one, without `N`. |
-| `check` | Compares database, migrations and models. Exits with 1 when something differs. |
+| `check` | Compares database, migrations and models. Exits with 1 when something differs, when a migration is pending, or when the database has a revision no file has. |
 | `revision -m <msg>` | Prints an empty migration. |
 | … `--autogenerate` | Fills it with the difference between the migrations and the models. |
 | … `--autorename` | Takes every unambiguous pair for a rename. |

@@ -166,14 +166,28 @@ function freeRevisionId(
   return id;
 }
 
-/** The revisions the database does not have yet. */
-async function pendingRevisions(config: CliConfig): Promise<string[]> {
+/** What the files and the version table do not agree on. */
+interface HistoryGap {
+  /** The migrations the database does not have yet, in the order they run. */
+  readonly pending: readonly Migration[];
+  /** The revisions the database has and no file does. */
+  readonly unknown: readonly string[];
+}
+
+/** Compare the files with what the database says it has. */
+async function historyGap(config: CliConfig): Promise<HistoryGap> {
   const runner = new AsyncMigrationRunner(config.driver, config.dialect);
   const applied: Set<string> = await runner.applied();
-  return topoOrder(config.migrations)
-    .map((migration) => migration.revision)
-    .filter((id) => !applied.has(id));
+  const files: Set<string> = new Set(config.migrations.map((m) => m.revision));
+  return {
+    pending: topoOrder(config.migrations).filter((m) => !applied.has(m.revision)),
+    unknown: [...applied].filter((id) => !files.has(id)).sort(),
+  };
 }
+
+/** A migration, as the commands show it. */
+const described = ({ revision, label }: Migration): string =>
+  label ? `${revision} — ${label}` : revision;
 
 /** Compare a PostgreSQL database with its own history. */
 async function repairs(config: CliConfig): Promise<Operation[]> {
@@ -199,13 +213,10 @@ async function repair(config: CliConfig): Promise<Operation[]> {
       "--repair is for PostgreSQL; on SQLite a table is rebuilt whole",
     );
   }
-  const applied: Set<string> = await new AsyncMigrationRunner(driver, dialect).applied();
-  const pending: string[] = topoOrder(migrations)
-    .map((migration) => migration.revision)
-    .filter((id) => !applied.has(id));
+  const { pending } = await historyGap(config);
   if (pending.length > 0) {
     throw new UsageError(
-      `--repair compares the database with its history; run upgrade first (pending: ${pending.join(", ")})`,
+      `--repair compares the database with its history; run upgrade first (pending: ${pending.map((m) => m.revision).join(", ")})`,
     );
   }
   const catalog: PostgresCatalog = await runStepsAsync(readPostgresCatalog(), driver);
@@ -267,12 +278,22 @@ function uncaptured(config: CliConfig, models: readonly ModelClass[]): string[] 
   }
 }
 
-/** Compare the database, the migrations and the models. */
+/**
+ * Compare the database, the migrations and the models.
+ *
+ * A migration that only changes data leaves no other trace when it is missing, and
+ * neither does a file that was lost after it ran, so the version table is compared too.
+ */
 async function check(config: CliConfig): Promise<CliResult> {
   if (!config.models) return fail(["check requires models in the config"]);
   const { driver, dialect, models } = config;
+  const { pending, unknown } = await historyGap(config);
   const drift: string[] = await checkDriftAsync(driver, dialect, models);
   const issues: string[] = [
+    ...pending.map((migration) => `pending: ${described(migration)}; run upgrade`),
+    ...unknown.map(
+      (id) => `unknown: the database has the revision ${id}, and no migration file does`,
+    ),
     ...drift.map((issue) => `drift: ${issue}`),
     ...uncaptured(config, models).map((issue) => `uncaptured: ${issue}`),
   ];
@@ -280,7 +301,7 @@ async function check(config: CliConfig): Promise<CliResult> {
   const repairable: boolean =
     dialect === "postgresql" &&
     drift.length > 0 &&
-    (await pendingRevisions(config)).length === 0 &&
+    pending.length === 0 &&
     (await repairs(config)).length > 0;
   return repairable ? { ...fail(issues), warnings: [REPAIR_HINT] } : fail(issues);
 }
@@ -326,8 +347,7 @@ async function dispatch(argv: readonly string[], config: CliConfig): Promise<Cli
       const done: Set<string> = await runner.applied();
       return ok(
         topoOrder(migrations).map(
-          (m) =>
-            `${done.has(m.revision) ? "✓" : "·"} ${m.revision}${m.label ? ` — ${m.label}` : ""}`,
+          (m) => `${done.has(m.revision) ? "✓" : "·"} ${described(m)}`,
         ),
       );
     }

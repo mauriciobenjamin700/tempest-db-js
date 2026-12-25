@@ -238,15 +238,17 @@ describe("CLI over an async driver", () => {
   });
 
   it("reports that MySQL drift checking is not implemented", async () => {
-    const driver = NodeSqliteDriver.open(":memory:");
+    const driver: AsyncDriver = {
+      execute: async () => ({ rows: [], changes: 0 }),
+      close: async () => undefined,
+    };
     const cfg: CliConfig = {
-      driver: asyncDriver(driver),
+      driver,
       dialect: "mysql",
       migrations: [migration()],
       models: [User],
     };
     const result = await runMigrationCli(["check"], cfg);
     expect(result.lines.join("\n")).toContain("not implemented for MySQL");
-    driver.close();
   });
 });
