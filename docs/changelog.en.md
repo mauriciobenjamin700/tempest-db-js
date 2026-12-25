@@ -25,6 +25,10 @@ or reported success for what the database had discarded.
   their day, but a unique key or an upsert still sees two texts for one day. Run
   `UPDATE t SET d = substr(d, 1, 10) || 'T00:00:00.000Z' WHERE d NOT LIKE '%T00:00:00.000Z'`;
   the timestamps page says what to do if it finds duplicates.
+- **SQLite, filtering a `date` column by time:** an old row now counts as the midnight of its
+  day, so `lt`, `lte`, `gt`, `gte` and `between` may pick other rows, **in a `delete` too**. If
+  the time matters, declare the column as `datetime` before you upgrade, and do not run the
+  `UPDATE` above, which drops it.
 - **`raw()` may return a `bigint`** on SQLite and MySQL, for an integer beyond 2^53. It used
   to return another number.
 

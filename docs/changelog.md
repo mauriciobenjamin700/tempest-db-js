@@ -25,6 +25,10 @@ diziam que deu certo o que o banco tinha descartado.
   encontradas pelo dia, mas uma chave única ou um upsert ainda vê dois textos para o mesmo dia.
   Rode `UPDATE t SET d = substr(d, 1, 10) || 'T00:00:00.000Z' WHERE d NOT LIKE
   '%T00:00:00.000Z'`; a página de timestamps diz o que fazer se houver duplicatas.
+- **SQLite, filtro por hora numa coluna `date`:** uma linha antiga agora vale como a meia-noite
+  do dia dela, então `lt`, `lte`, `gt`, `gte` e `between` podem escolher outras linhas, **também
+  num `delete`**. Se a hora importa, declare a coluna como `datetime` antes de atualizar, e não
+  rode o `UPDATE` acima, que a descarta.
 - **`raw()` pode devolver um `bigint`** no SQLite e no MySQL, para um inteiro acima de 2^53.
   Antes devolvia outro número.
 
