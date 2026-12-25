@@ -186,9 +186,36 @@ await users.bulkUpsert(
 );
 ```
 
-Underneath, one statement goes out per set of columns, and more than one when the batch is
-over the driver's parameter limit. More than one statement runs inside a transaction: all
-of it is stored, or nothing. The result comes in the order you passed the rows.
+**The result is the one of writing the rows one by one, in the order you passed them.** When
+a key comes more than once in the batch, the last row wins, column by column:
+
+```ts
+await users.bulkUpsert(
+  [
+    { id: 1, name: "Ana" },
+    { id: 1, age: 41 },
+    { id: 1, name: "Ana Lima" },
+  ],
+  { conflictColumns: ["id"] },
+);
+// one row stored: { id: 1, name: "Ana Lima", age: 41 }
+```
+
+Two keys are the same when the database stores the same value for both: `5` and `5n`,
+`"1.5"` and `"1.50"`, two times of one day in a `date` column. A key with a `NULL` never
+repeats. The list you get back has one row per row passed, in the same order, as it is once
+the batch is written: in the example, all three are equal.
+
+Underneath, one statement goes out per set of columns. A repeated key starts another one,
+and so does the driver's parameter limit. More than one statement runs inside a transaction:
+all of it is stored, or nothing.
+
+!!! tip "A key only the database knows"
+
+    A key written as a SQL expression, or left out with a default such as `sql.now()`, may
+    equal any other, so its column does not count when rows are told apart. When it is the
+    only conflict column, one statement goes out per row. Pass the value itself to go back
+    to a few statements.
 
 `update:` restricts which columns get overwritten, still within what each row carries.
 Naming a column there that **no** row of the batch carries resets it to its default. A row

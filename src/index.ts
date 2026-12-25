@@ -1114,11 +1114,22 @@ export function dbColumn(names: NameMap | null | undefined, prop: string): strin
  * @throws Error When the model declares no primary key.
  */
 export function primaryKeysOf(model: ModelClass): string[] {
+  return [...keysOf(model)];
+}
+
+/** Memoized primary keys, by property name. */
+const keysCache = new WeakMap<ModelClass, readonly string[]>();
+
+/** The primary key of a model; every write asks for it. */
+function keysOf(model: ModelClass): readonly string[] {
+  const cached = keysCache.get(model);
+  if (cached) return cached;
   const keys: string[] = [];
   for (const [name, col] of Object.entries(columnsOf(model))) {
     if (col.flags.primaryKey) keys.push(name);
   }
   if (keys.length === 0) throw new Error(`${model.tablename} has no primary key`);
+  keysCache.set(model, keys);
   return keys;
 }
 
@@ -1139,7 +1150,7 @@ export function primaryKeyFilter(
   model: ModelClass,
   id: unknown,
 ): Record<string, unknown> {
-  const keys = primaryKeysOf(model);
+  const keys = keysOf(model);
   const asObject =
     typeof id === "object" && id !== null && !Array.isArray(id) && !(id instanceof Date)
       ? (id as Record<string, unknown>)
