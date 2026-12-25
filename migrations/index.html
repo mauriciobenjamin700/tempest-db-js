@@ -3235,8 +3235,17 @@ também roda no SQLite: o runner conhece a tabela pelo histórico e a reconstró
   compilado com um <code>EXPLAIN</code> de <code>INSERT</code>, <code>UPDATE</code> e <code>DELETE</code>. Se algo quebrou, a migração
   falha e é desfeita;</li>
 <li>uma cópia <code>__new_&lt;tabela&gt;</code> deixada por uma execução interrompida é removida. Se ela tem
-  linhas que a tabela não tem, o rebuild para e diz quantas são.</li>
+  linhas que a tabela não tem, o rebuild para e diz quantas são;</li>
+<li><strong>toda linha é mantida</strong>, mesmo quando nenhuma coluna permanece. Uma chave inteira nova
+  recebe o número que a linha tinha, e as outras colunas recebem o default delas.</li>
 </ul>
+<div class="admonition warning">
+<p class="admonition-title">Coluna obrigatória sem valor</p>
+<p>Se uma coluna nova é obrigatória, não tem default e a tabela tem linhas, a migração para
+e nada muda. Trocar <code>id</code> por um <code>uid</code> de texto é o caso comum. Se é só um nome novo, gere
+a migração de novo com <code>--rename-column</code>. Senão, dê um default à coluna, preencha-a numa
+migração anterior, ou apague as linhas com <code>op.execute()</code> antes da mudança.</p>
+</div>
 <div class="admonition warning">
 <p class="admonition-title">Coluna que as migrações não conhecem</p>
 <p>Se a tabela tem uma coluna criada fora das migrações, o rebuild a apagaria. Ele

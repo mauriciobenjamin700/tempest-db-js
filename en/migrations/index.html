@@ -3238,8 +3238,18 @@ SQLite too: the runner knows the table from the history and rebuilds it.</p>
   is compiled with an <code>EXPLAIN</code> of an <code>INSERT</code>, an <code>UPDATE</code> and a <code>DELETE</code>. If something
   broke, the migration fails and is rolled back;</li>
 <li>a <code>__new_&lt;table&gt;</code> copy left by an interrupted run is removed. When it has rows the table
-  does not have, the rebuild stops and says how many.</li>
+  does not have, the rebuild stops and says how many;</li>
+<li><strong>every row is kept</strong>, even when no column stays. A new integer key takes the number the
+  row had, and the other columns take their default.</li>
 </ul>
+<div class="admonition warning">
+<p class="admonition-title">A required column with no value</p>
+<p>When a new column is required, has no default and the table has rows, the migration stops
+and nothing changes. Replacing <code>id</code> with a text <code>uid</code> is the usual case. If it is only a
+new name, generate the migration again with <code>--rename-column</code>. Otherwise give the column a
+default, fill it in an earlier migration, or delete the rows with <code>op.execute()</code> before
+the change.</p>
+</div>
 <div class="admonition warning">
 <p class="admonition-title">A column the migrations do not know</p>
 <p>When the table has a column created outside the migrations, a rebuild would delete it.
