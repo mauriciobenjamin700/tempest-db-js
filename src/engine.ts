@@ -39,6 +39,8 @@ import { queueSqlite } from "./sqlite-queue.js";
 import {
   TransactionBlock,
   TransactionError,
+  type TransactionScope,
+  type TransactionStream,
   findTransaction,
   runInTransaction,
 } from "./transaction-context.js";
@@ -771,14 +773,6 @@ export class AsyncResult<Row> implements PromiseLike<SyncResult<Row>> {
 const NO_OPEN_TRANSACTION =
   "beginNested() needs an open transaction: a savepoint only exists inside one. Call it on the session a transaction() block gives you, or use transaction() here.";
 
-/** Whether a statement went through, for one whose failure changes nothing. */
-async function succeeds(statement: Promise<DriverResult>): Promise<boolean> {
-  return statement.then(
-    () => true,
-    () => false,
-  );
-}
-
 /**
  * Refuse a promise as the outcome of a synchronous block.
  *
@@ -884,12 +878,20 @@ export class SyncSession {
     private readonly dialect: BaseDialect,
     /** Optional per-statement hooks (query tracing and timing). */
     private readonly hooks?: QueryHooks,
-    /** The transaction this session is bound to, on the one a block receives. */
-    private readonly block?: TransactionBlock,
   ) {}
+
+  /** The transaction this session is bound to, on the one a block receives. */
+  private block: TransactionBlock | undefined;
 
   /** The session of the block open on this one, while there is one. */
   private scoped: SyncSession | undefined;
+
+  /** A session bound to a block. */
+  private within(block: TransactionBlock): SyncSession {
+    const bound = new SyncSession(this.driver, this.dialect, this.hooks);
+    bound.block = block;
+    return bound;
+  }
 
   /** The session that does the work: the open block's, or this one. */
   private active(): SyncSession {
@@ -898,7 +900,7 @@ export class SyncSession {
 
   /** Run one statement, unless the block this session belongs to ended. */
   private exec(sql: string, params: readonly unknown[]): DriverResult {
-    this.block?.assertOpen();
+    this.block?.assertUsable();
     return this.run(sql, params);
   }
 
@@ -1028,7 +1030,7 @@ export class SyncSession {
     fn: (tx: SyncSession) => T,
     options?: TransactionOptions,
   ): T {
-    block.assertOpen();
+    block.assertUsable();
     assertNoNestedOptions(options);
     block.depth += 1;
     try {
@@ -1042,7 +1044,7 @@ export class SyncSession {
   private begin<T>(fn: (tx: SyncSession) => T, options?: TransactionOptions): T {
     const statements = this.dialect.beginStatements(options);
     const block = new TransactionBlock();
-    const tx = new SyncSession(this.driver, this.dialect, this.hooks, block);
+    const tx = this.within(block);
     let begun = false;
     try {
       for (const statement of statements) {
@@ -1051,12 +1053,13 @@ export class SyncSession {
       }
       this.scoped = tx;
       const out = assertSynchronous(fn(tx));
-      block.open = false;
+      block.assertComplete();
+      void block.close();
       tx.run("COMMIT", []);
       return out;
     } catch (error) {
-      block.open = false;
-      if (begun) tx.undo("ROLLBACK");
+      void block.close();
+      if (begun) tx.failureOf("ROLLBACK");
       throw error;
     } finally {
       this.scoped = undefined;
@@ -1075,21 +1078,23 @@ export class SyncSession {
     const session = this.active();
     const { block } = session;
     if (!block) throw new TransactionError(NO_OPEN_TRANSACTION);
-    block.assertOpen();
-    const index = block.takeSavepoint();
+    block.assertUsable();
+    const scope: TransactionScope = block.push();
     try {
-      session.exec(`SAVEPOINT qsp_${index}`, []);
+      session.run(`SAVEPOINT ${scope.savepoint}`, []);
       try {
         const out = assertSynchronous(fn(session));
-        session.exec(`RELEASE SAVEPOINT qsp_${index}`, []);
+        session.exec(`RELEASE SAVEPOINT ${scope.savepoint}`, []);
         return out;
       } catch (error) {
-        session.undo(`ROLLBACK TO SAVEPOINT qsp_${index}`);
-        session.undo(`RELEASE SAVEPOINT qsp_${index}`);
+        void block.abandon(scope);
+        const failure = session.failureOf(`ROLLBACK TO SAVEPOINT ${scope.savepoint}`);
+        block.undone(failure);
+        if (!failure) session.failureOf(`RELEASE SAVEPOINT ${scope.savepoint}`);
         throw error;
       }
     } finally {
-      block.freeSavepoint(index);
+      block.leave(scope);
     }
   }
 
@@ -1102,12 +1107,14 @@ export class SyncSession {
    * reports it.
    *
    * @param statement The statement that undoes it.
+   * @returns What it failed with, or `undefined` when it worked.
    */
-  private undo(statement: string): void {
+  private failureOf(statement: string): unknown {
     try {
       this.run(statement, []);
-    } catch {
-      return;
+      return undefined;
+    } catch (error) {
+      return error;
     }
   }
 
@@ -1128,16 +1135,26 @@ export class SyncSession {
       }
       return;
     }
-    this.block?.assertOpen();
+    const { block } = this;
+    block?.assertUsable();
     emitLog(this.hooks, sql, params);
     const startedAt = now();
     let rowCount = 0;
     let failure: { readonly error: unknown } | undefined;
+    let stopped: TransactionError | undefined;
+    const rows = this.driver.iterate(sql, params);
+    const stream: TransactionStream = {
+      stop: async (reason) => {
+        stopped = reason;
+        rows.return?.();
+      },
+    };
+    block?.adopt(stream);
     try {
-      for (const raw of this.driver.iterate(sql, params)) {
+      for (const raw of rows) {
         rowCount++;
         yield coerceOne(builder, raw, this.dialect.name) as RowOf<B>;
-        this.block?.assertOpen();
+        if (stopped) throw stopped;
       }
     } catch (error) {
       failure = { error };
@@ -1145,6 +1162,7 @@ export class SyncSession {
         ? error
         : new QueryExecutionError(error, sql, params);
     } finally {
+      block?.forget(stream);
       emitQueryEnd(this.hooks, {
         sql,
         params,
@@ -1173,9 +1191,18 @@ export class AsyncSession {
     private readonly dialect: BaseDialect,
     /** Optional per-statement hooks (query tracing and timing). */
     private readonly hooks?: QueryHooks,
-    /** The transaction this session is bound to, on the one a block receives. */
-    private readonly block?: TransactionBlock,
   ) {}
+
+  /** The block or savepoint this session is bound to, on the one a body receives. */
+  private scope: TransactionScope | undefined;
+
+  /** A session bound to a block, or to a savepoint in it. */
+  private within(scope: TransactionScope): AsyncSession {
+    const driver: AsyncDriver = scope.block.connection ?? this.driver;
+    const bound = new AsyncSession(driver, this.dialect, this.hooks);
+    bound.scope = scope;
+    return bound;
+  }
 
   /**
    * The session that does the work: that of the block open on this one **around
@@ -1187,8 +1214,8 @@ export class AsyncSession {
    * outside of the block, and stays outside.
    */
   private active(): AsyncSession {
-    if (this.block) return this;
-    return findTransaction((frame) => frame.owner === this)?.scoped ?? this;
+    if (this.scope) return this;
+    return findTransaction((block) => block.owner === this)?.session ?? this;
   }
 
   /** The database this session talks to, for code that has to adapt to it. */
@@ -1196,10 +1223,15 @@ export class AsyncSession {
     return this.dialect.name;
   }
 
-  /** Run one statement, unless the block this session belongs to ended. */
+  /**
+   * Run one statement, in its turn when this session belongs to a block.
+   *
+   * The hooks only see it when it starts, so its time does not include the wait.
+   */
   private async exec(sql: string, params: readonly unknown[]): Promise<DriverResult> {
-    this.block?.assertOpen();
-    return this.run(sql, params);
+    const { scope } = this;
+    if (!scope) return this.run(sql, params);
+    return scope.block.turn(scope, () => this.run(sql, params));
   }
 
   /** Log, run, time, and error-wrap one raw statement. */
@@ -1240,8 +1272,26 @@ export class AsyncSession {
   ): QueryExecutionError | TransactionError {
     if (error instanceof TransactionError) return error;
     const failure = new QueryExecutionError(error, sql, params);
-    if (this.block) this.block.failure ??= failure;
+    if (this.scope) this.scope.block.failure ??= failure;
     return failure;
+  }
+
+  /**
+   * Undo a failed block without replacing the error that failed it.
+   *
+   * The connection may be gone, or the database may have rolled back on its own. That
+   * is not what the caller has to act on; `onQueryEnd` reports it.
+   *
+   * @param statement The statement that undoes it.
+   * @returns What it failed with, or `undefined` when it worked.
+   */
+  private async failureOf(statement: string): Promise<unknown> {
+    try {
+      await this.run(statement, []);
+      return undefined;
+    } catch (error) {
+      return error;
+    }
   }
 
   /**
@@ -1406,21 +1456,43 @@ export class AsyncSession {
       }
       return;
     }
-    this.block?.assertOpen();
+    const { scope } = this;
+    scope?.block.assertUsable(scope);
     emitLog(this.hooks, sql, params);
     const startedAt = now();
     let rowCount = 0;
     let failure: { readonly error: unknown } | undefined;
+    let stopped: TransactionError | undefined;
+    const rows = this.driver.iterate(sql, params);
+    const stream: TransactionStream = {
+      stop: async (reason) => {
+        stopped = reason;
+        await rows.return?.();
+      },
+    };
+    const open = (): ReturnType<typeof rows.next> => {
+      scope?.block.adopt(stream);
+      return rows.next();
+    };
+    const pull = (): ReturnType<typeof rows.next> => {
+      if (stopped) throw stopped;
+      return scope ? scope.block.turn(undefined, () => rows.next()) : rows.next();
+    };
     try {
-      for await (const raw of this.driver.iterate(sql, params)) {
+      let next = await (scope ? scope.block.turn(scope, open) : open());
+      for (;;) {
+        if (stopped) throw stopped;
+        if (next.done) break;
         rowCount++;
-        yield coerceOne(builder, raw, this.dialect.name) as RowOf<B>;
-        this.block?.assertOpen();
+        yield coerceOne(builder, next.value, this.dialect.name) as RowOf<B>;
+        next = await pull();
       }
     } catch (error) {
       failure = { error };
       throw this.failed(error, sql, params);
     } finally {
+      scope?.block.forget(stream);
+      await rows.return?.();
       emitQueryEnd(this.hooks, {
         sql,
         params,
@@ -1439,8 +1511,8 @@ export class AsyncSession {
    * of emitting a second `BEGIN`, and only the outermost exit commits.
    */
   get transactionDepth(): number {
-    const { block } = this.active();
-    return block?.open ? block.depth : 0;
+    const { scope } = this.active();
+    return scope?.open ? scope.block.depth : 0;
   }
 
   /** Whether a `transaction()` block is currently open on this session. */
@@ -1472,25 +1544,27 @@ export class AsyncSession {
    * @returns Whatever `fn` returned.
    * @throws TransactionError When the database discarded the block instead of
    *   committing it, because a statement in it had failed and `fn` went on. The
-   *   first such failure is the `cause`.
+   *   first such failure is the `cause`. Also when a savepoint of it is still running,
+   *   or could not be undone: the block is rolled back.
    */
   async transaction<T>(
     fn: (tx: AsyncSession) => Promise<T>,
     options?: TransactionOptions,
   ): Promise<T> {
     const session = this.active();
-    return session.block
-      ? session.join(session.block, fn, options)
+    return session.scope
+      ? session.join(session.scope, fn, options)
       : session.begin(fn, options);
   }
 
   /** Run `fn` as part of a block that is already open. */
   private async join<T>(
-    block: TransactionBlock,
+    scope: TransactionScope,
     fn: (tx: AsyncSession) => Promise<T>,
     options?: TransactionOptions,
   ): Promise<T> {
-    block.assertOpen();
+    const { block } = scope;
+    block.assertUsable(scope);
     assertNoNestedOptions(options);
     block.depth += 1;
     try {
@@ -1507,20 +1581,18 @@ export class AsyncSession {
   ): Promise<T> {
     const statements = this.dialect.beginStatements(options);
     const reserved = await this.driver.reserve?.();
-    const connection: AsyncDriver = reserved ?? this.driver;
-    const block = new TransactionBlock();
-    const tx = new AsyncSession(connection, this.dialect, this.hooks, block);
+    const block = new TransactionBlock(this, reserved ?? this.driver);
+    const tx = this.within(block.root);
+    block.session = tx;
     let begun = false;
     try {
       for (const statement of statements) {
         await tx.run(statement, []);
         begun = true;
       }
-      const out = await runInTransaction(
-        { owner: this, scoped: tx, connection, block },
-        () => fn(tx),
-      );
-      block.open = false;
+      const out = await runInTransaction(block.root, () => fn(tx));
+      block.assertComplete();
+      await block.close();
       const { command } = await tx.run("COMMIT", []);
       if (command === "ROLLBACK") {
         begun = false;
@@ -1531,8 +1603,8 @@ export class AsyncSession {
       }
       return out;
     } catch (error) {
-      block.open = false;
-      if (begun) await succeeds(tx.run("ROLLBACK", []));
+      await block.close();
+      if (begun) await tx.failureOf("ROLLBACK");
       throw error;
     } finally {
       await reserved?.release();
@@ -1548,37 +1620,51 @@ export class AsyncSession {
    * error and carry on. A nested `transaction()` joins the outer block, and its
    * failure takes the whole block down.
    *
-   * Undoing it takes two statements: `ROLLBACK TO` leaves the savepoint standing,
-   * and only `RELEASE` removes it. When either fails (the connection died, or the
-   * database already rolled everything back) the error of `fn` is still the one the
-   * caller has to act on; `onQueryEnd` reports the other.
+   * The savepoints of a connection are a stack, so undoing one undoes everything that
+   * ran after it was opened. While `fn` runs, only what comes from it goes to the
+   * database: a sibling savepoint, and the statements of the code around, wait until
+   * it ends. So `fn` must not wait for something that was started outside of it and
+   * uses the same transaction, which would be waiting for `fn`.
    *
-   * @param fn The body; receives the session of the enclosing block.
+   * Undoing it takes two statements: `ROLLBACK TO` leaves the savepoint standing,
+   * and only `RELEASE` removes it. When the first fails (the connection died, or the
+   * database already rolled everything back) the error of `fn` is still the one the
+   * caller has to act on, and the transaction can no longer be committed.
+   *
+   * @param fn The body; receives a session bound to the savepoint, which stops working
+   *   when it ends.
    * @returns Whatever `fn` returned.
-   * @throws TransactionError When no transaction is open around the call.
+   * @throws TransactionError When no transaction is open around the call, or when `fn`
+   *   ended with a savepoint of its own still running.
    */
   async beginNested<T>(fn: (sp: AsyncSession) => Promise<T>): Promise<T> {
     const session = this.active();
-    const { block } = session;
-    if (!block) throw new TransactionError(NO_OPEN_TRANSACTION);
-    block.assertOpen();
+    const around = session.scope;
+    if (!around) throw new TransactionError(NO_OPEN_TRANSACTION);
+    const { block } = around;
+    const scope: TransactionScope = await block.openSavepoint(around, ({ savepoint }) =>
+      session.run(`SAVEPOINT ${savepoint}`, []),
+    );
     const { failure } = block;
-    const index = block.takeSavepoint();
     try {
-      await session.exec(`SAVEPOINT qsp_${index}`, []);
-      try {
-        const out = await fn(session);
-        await session.exec(`RELEASE SAVEPOINT qsp_${index}`, []);
-        return out;
-      } catch (error) {
-        if (await succeeds(session.exec(`ROLLBACK TO SAVEPOINT qsp_${index}`, []))) {
+      const out = await runInTransaction(scope, () => fn(session.within(scope)));
+      await block.settle(scope);
+      await session.run(`RELEASE SAVEPOINT ${scope.savepoint}`, []);
+      return out;
+    } catch (error) {
+      if (await block.abandon(scope)) {
+        const failed = await session.failureOf(
+          `ROLLBACK TO SAVEPOINT ${scope.savepoint}`,
+        );
+        block.undone(failed);
+        if (!failed) {
           block.failure = failure;
-          await succeeds(session.exec(`RELEASE SAVEPOINT qsp_${index}`, []));
+          if (!scope.cut) await session.failureOf(`RELEASE SAVEPOINT ${scope.savepoint}`);
         }
-        throw error;
       }
+      throw error;
     } finally {
-      block.freeSavepoint(index);
+      block.leave(scope);
     }
   }
 
@@ -1596,7 +1682,7 @@ export class AsyncSession {
 
   /** Close the connections. Does nothing on the session a block receives. */
   async close(): Promise<void> {
-    if (!this.block) await this.driver.close();
+    if (!this.scope) await this.driver.close();
   }
 
   /** `await using session = ...` closes the driver when the scope exits. */

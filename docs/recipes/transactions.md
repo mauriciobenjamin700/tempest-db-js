@@ -64,6 +64,50 @@ await engine.transaction(async (tx) => {
 });
 ```
 
+### Vários savepoints ao mesmo tempo
+
+```ts
+await engine.transaction(async (tx) => {
+  const saves = lines.map((line) =>
+    tx.beginNested((sp) => sp.execute(insert(Item).values(line)).one()),
+  );
+  const outcomes = await Promise.allSettled(saves); // (1)!
+  await report(tx, outcomes);
+});
+```
+
+1. `allSettled`, e não `all`: com `all`, a primeira falha segue adiante enquanto as
+   outras linhas ainda estão rodando.
+
+Os savepoints de uma conexão são uma **pilha**: desfazer um desfaz tudo o que rodou
+depois que ele abriu, não importa quem rodou. Por isso eles rodam **um depois do outro**,
+na ordem em que foram pedidos, e só o que falhou é desfeito. Pelo mesmo motivo, enquanto
+um savepoint está aberto:
+
+| Instrução | O que acontece |
+| --- | --- |
+| vinda do corpo do savepoint, por qualquer sessão da transação | roda na hora |
+| pedida no `sp`, venha de onde vier | roda na hora |
+| do resto da transação | espera o savepoint terminar |
+
+!!! danger "O savepoint não pode esperar por trabalho de fora dele"
+
+    Uma instrução começada **fora** do savepoint está na fila, esperando ele terminar. Se
+    o corpo do savepoint fizer `await` nela, um espera pelo outro para sempre. Aparece
+    com um agrupador de consultas (como o DataLoader) dividido entre o código de dentro e
+    o de fora: a consulta agrupada pertence a quem a começou. Crie o agrupador dentro do
+    savepoint, ou espere a consulta antes de abri-lo.
+
+!!! warning "Espere todo `beginNested`"
+
+    Se a transação, ou o savepoint de fora, terminar com um savepoint ainda rodando, ela
+    é desfeita e lança `TransactionError`: não há como gravar metade dele. O `sp` deixa
+    de funcionar quando o savepoint termina, como o `tx`.
+
+    Quando um savepoint **não pode** ser desfeito (a conexão caiu, por exemplo), a
+    transação inteira também não é gravada: o commit lança `TransactionError`, com o
+    motivo em `cause`.
+
 !!! info "Sync também tem transação"
 
     Em SQLite síncrono (`createSyncEngine`), `engine.transaction((tx) => { ... })`
@@ -154,7 +198,9 @@ bloco, e o rollback de uma não toca no trabalho da outra.
     Use `tx.transaction` para aderir ou `tx.beginNested` para um savepoint.
 
     Pelo mesmo motivo, não deixe o bloco esperar por trabalho que outra requisição faz
-    no mesmo engine: essa outra está na fila, esperando o bloco.
+    no mesmo engine: essa outra está na fila, esperando o bloco. Vale também para um
+    savepoint e o resto da transação dele, em
+    [qualquer banco](#varios-savepoints-ao-mesmo-tempo).
 
 ## Nível de isolamento
 
@@ -208,6 +254,7 @@ não por transação.
 - `engine.transaction(fn)` → `COMMIT` no sucesso, `ROLLBACK` se `fn` lançar.
 - Deixe o erro **propagar** pra abortar — engolir o erro causa commit indevido.
 - `tx.beginNested(fn)` → savepoint; reverte só a sub-transação.
+- Savepoints pedidos juntos rodam um depois do outro; o resto da transação espera.
 - Repositories na sessão de fora participam do bloco; outra requisição, não.
 - Terminou o bloco, o `tx` deixa de funcionar.
 - Vale pra async (`createEngine`) e sync (`createSyncEngine`).

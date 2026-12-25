@@ -14,7 +14,12 @@ import type {
   ReservedAsyncDriver,
   SyncDriver,
 } from "./engine.js";
-import { TransactionError, findTransaction } from "./transaction-context.js";
+import {
+  type TransactionBlock,
+  TransactionError,
+  type TransactionStream,
+  findTransaction,
+} from "./transaction-context.js";
 
 /**
  * Adapt a sync SQLite driver to the async interface, one transaction at a time.
@@ -32,14 +37,18 @@ export function queueSqlite(driver: SyncDriver): AsyncDriver {
   let closed = false;
   const waiting: (() => void)[] = [];
 
-  /** Whether the running code is part of the transaction that holds the connection. */
-  const holding = (): boolean =>
-    holder !== null &&
-    findTransaction((frame) => frame.connection === holder) !== undefined;
+  /** The transaction that holds the connection, when the running code is part of it. */
+  const holding = (): TransactionBlock | undefined =>
+    holder === null ? undefined : findTransaction((block) => block.connection === holder);
 
-  /** Run `work` now, or when everybody ahead of the caller is done. */
-  const inTurn = async <T>(work: () => T): Promise<T> => {
-    if (holder === null || holding()) return work();
+  /**
+   * Run `work` now, or when everybody ahead of the caller is done. From inside the
+   * transaction that holds the connection, the line is the one of its savepoints.
+   */
+  const inTurn = async <T>(work: (block?: TransactionBlock) => T): Promise<T> => {
+    if (holder === null) return work();
+    const block = holding();
+    if (block) return block.turn<T>(undefined, () => work(block));
     return new Promise<T>((resolve, reject) => {
       waiting.push(() => {
         try {
@@ -66,21 +75,36 @@ export function queueSqlite(driver: SyncDriver): AsyncDriver {
   async function* rowsOf(
     sql: string,
     params: readonly unknown[],
-    step: <T>(work: () => T) => Promise<T>,
+    step: <T>(work: (block?: TransactionBlock) => T) => Promise<T>,
   ): AsyncIterableIterator<Record<string, unknown>> {
     let rows: Iterator<Record<string, unknown>> | undefined;
+    let around: TransactionBlock | undefined;
+    let stopped: TransactionError | undefined;
+    const stream: TransactionStream = {
+      stop: async (reason) => {
+        stopped = reason;
+        rows?.return?.();
+      },
+    };
+    const open = (block?: TransactionBlock): Iterator<Record<string, unknown>> => {
+      around = block;
+      around?.adopt(stream);
+      return driver.iterate
+        ? driver.iterate(sql, params)
+        : driver.execute(sql, params).rows.values();
+    };
     try {
       for (;;) {
-        const next = await step(() => {
-          rows ??= driver.iterate
-            ? driver.iterate(sql, params)
-            : driver.execute(sql, params).rows.values();
+        const next = await step((block) => {
+          if (stopped) throw stopped;
+          rows ??= open(block);
           return rows.next();
         });
         if (next.done) return;
         yield next.value;
       }
     } finally {
+      around?.forget(stream);
       rows?.return?.();
     }
   }

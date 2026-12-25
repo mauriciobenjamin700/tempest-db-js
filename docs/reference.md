@@ -390,8 +390,8 @@ Banco identificado pela URL; execução **async por padrão**, sync opcional pra
 | `session.raw(sql, params?, opts?)` | Statement cru **parametrizado**; mesmo `Result`. `{ as: Model }` coage as linhas. |
 | `toAsyncDriver(driver)` | Adapta driver sync **ou** async à interface async (usado pelo CLI). |
 | `session.stream(builder)` | Iteração preguiçosa (sync: `Iterable`; async: `AsyncIterable`). |
-| `session.beginNested(fn)` | Savepoint (transação aninhada), nas duas sessions. Recuperável: falha só descarta o savepoint. Fora de uma transação lança `TransactionError`. |
-| `TransactionError` | Transação usada de um jeito que não funciona: `tx` depois do fim, savepoint fora de bloco, `COMMIT` recusado (motivo em `cause`), segunda transação independente no SQLite. |
+| `session.beginNested(fn)` | Savepoint (transação aninhada), nas duas sessions. Recuperável: falha só descarta o savepoint. Os que são pedidos juntos rodam um depois do outro, e o resto da transação espera. O `sp` vale até o fim do bloco. Fora de uma transação lança `TransactionError`. |
+| `TransactionError` | Transação usada de um jeito que não funciona: `tx` depois do fim, savepoint fora de bloco, `COMMIT` recusado (motivo em `cause`), savepoint ainda rodando no fim do bloco ou que não pôde ser desfeito, segunda transação independente no SQLite. |
 | `transaction(fn, { isolation, readOnly })` | Características do bloco. SQLite só aceita `serializable`; nível/`readOnly` em bloco aninhado lança. |
 | `session.unitOfWork()` | Identity map + change log; `get`/`track`/`add`/`remove` e `flush()` numa transação. |
 | `session.transactionDepth` / `session.inTransaction` | Profundidade dos blocos abertos; `transaction()` aninhado adere ao de fora. |
