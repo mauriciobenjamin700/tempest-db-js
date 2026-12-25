@@ -7,10 +7,12 @@
  */
 
 export {
+  type CheckIR,
   type ColumnIR,
   type DefaultIR,
   emptySchema,
   type ForeignKeyIR,
+  type IndexIR,
   type NamedConstraint,
   reflectSchema,
   reflectTable,
@@ -24,9 +26,11 @@ export {
   invertAll,
   IrreversibleMigration,
   type Operation,
+  type RepairFix,
 } from "./operations.js";
 
 export {
+  type RenderContext,
   renderColumnDef,
   renderColumnType,
   renderDefault,
@@ -52,7 +56,9 @@ export {
   type MigrationDraft,
 } from "./codegen.js";
 
-export { type FailureState, MigrationFailed } from "./failure.js";
+export { type FailureDetails, type FailureState, MigrationFailed } from "./failure.js";
+
+export type { Direction as MigrationDirection } from "./migration.js";
 
 export {
   AsyncMigrationRunner,

@@ -244,7 +244,7 @@ export function isSubquery(value: unknown): value is Subquery<unknown> {
 export type Operand<T> = T | Expression | SqlExpression;
 
 /** Operators valid on every column type. */
-interface BaseOperators<T> {
+export interface BaseOperators<T> {
   /** Equal to. */
   eq?: Operand<T>;
   /** Not equal to. */
@@ -261,7 +261,7 @@ interface BaseOperators<T> {
 }
 
 /** Extra operators for ordered types (numbers, bigint, dates). */
-interface OrderedOperators<T> extends BaseOperators<T> {
+export interface OrderedOperators<T> extends BaseOperators<T> {
   /** Greater than. */
   gt?: Operand<T>;
   /** Greater than or equal. */
@@ -275,7 +275,7 @@ interface OrderedOperators<T> extends BaseOperators<T> {
 }
 
 /** Extra operators for string-like types. */
-interface StringOperators<T> extends BaseOperators<T> {
+export interface StringOperators<T> extends BaseOperators<T> {
   /**
    * `LIKE` pattern. `%` and `_` are wildcards, and `\` escapes them (`escapeLike`).
    *
@@ -309,7 +309,7 @@ interface StringOperators<T> extends BaseOperators<T> {
 }
 
 /** Extra operators for array columns (PostgreSQL). */
-interface ArrayOperators<T> extends BaseOperators<T> {
+export interface ArrayOperators<T> extends BaseOperators<T> {
   /** `@>` — the column contains every element of the operand. */
   contains?: T;
   /** `<@` — every element of the column is in the operand. */

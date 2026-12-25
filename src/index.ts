@@ -1254,6 +1254,7 @@ export {
   cast,
   type CastType,
   col,
+  type CondFields,
   type CondNode,
   type Condition,
   Expression,
@@ -1286,27 +1287,33 @@ export {
 export {
   Agg,
   type AggregateTerm,
+  type ArrayOperators,
   avg,
+  type BaseOperators,
   count,
   type LockClause,
   type LockOptions,
   max,
   min,
   exists,
+  type ExpressionValue,
   firstOf,
   type FirstOfOptions,
   isSubquery,
   notExists,
   scalar,
   type SubqueryLike,
+  type Operand,
   type Operator,
   type OperatorsFor,
   OPERATORS,
+  type OrderedOperators,
   type OrderTerm,
   type SelectNode,
   SelectBuilder,
   select,
   type SortDirection,
+  type StringOperators,
   type Subquery,
   sum,
   type WhereInput,
@@ -1361,6 +1368,12 @@ export {
   SqliteDialect,
 } from "./dialect.js";
 
+export type {
+  ColumnScope,
+  SourceColumns,
+  SourceMap,
+} from "./column-scope.js";
+
 export {
   type ColRef,
   join,
@@ -1410,6 +1423,7 @@ export {
 } from "./signals.js";
 
 export {
+  type Branch as SetBranch,
   except,
   intersect,
   SetBuilder,
@@ -1495,6 +1509,7 @@ export {
   type PaginationFilter,
   type PaginationResult,
   RecordNotFound,
+  type UpdatedRows,
 } from "./repository.js";
 
 export {
