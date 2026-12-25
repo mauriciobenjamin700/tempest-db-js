@@ -503,4 +503,6 @@ modelo; `leftJoin` produz `null` quando não há correspondência.
 | `replaySchema(migrations)` | IR "atual" sem banco. |
 | `introspectSqlite` / `checkDrift` | Schema vivo + drift (SQLite). |
 | `introspectPostgres` / `checkDriftPostgres` | Idem (PostgreSQL). |
+| `loadMigrations(pasta)` | Lê todas as migrações de uma pasta. |
+| `defineMigrationConfig(config)` | O config do `tempest-db`: `driver`, `dialect`, `models` e `migrations` (pasta ou lista). |
 | `runMigrationCli(argv, config)` | CLI: `upgrade`/`downgrade`/`check`/`revision`... → `{ code, lines, warnings? }`. |

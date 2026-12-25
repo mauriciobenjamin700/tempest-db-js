@@ -8,6 +8,7 @@
  * This is a SPIKE, not the final API. It validates the type machinery only.
  */
 
+import { hasBrand } from "./brand.js";
 import { CalendarDate } from "./calendar-date.js";
 import {
   type CondNode,
@@ -140,6 +141,9 @@ export type DefaultValue =
  * how `Condition` is branded, so the check is a symbol lookup, not duck typing.
  */
 const EXPRESSION = Symbol.for("tempest-db-js.expression");
+
+/** The mark of a {@link Column}. */
+const COLUMN = Symbol.for("tempest-db-js.column");
 
 /**
  * A SQL expression, usable both as a column default (`.default(sql.now())`) and
@@ -316,6 +320,16 @@ function parseReference(ref: string, options?: ForeignKeyOptions): ForeignKeyRef
  * used purely for inference.
  */
 class Column<T, F extends ColumnFlags = ColumnFlags> {
+  /** Recognise an instance of another copy of the library. See {@link hasBrand}. */
+  static [Symbol.hasInstance](value: unknown): boolean {
+    return hasBrand(value, COLUMN);
+  }
+
+  /** The mark {@link hasBrand} looks for. */
+  get [COLUMN](): true {
+    return true;
+  }
+
   /** Phantom: never read at runtime, only inspected by the type system. */
   declare readonly [TYPE]: T;
 

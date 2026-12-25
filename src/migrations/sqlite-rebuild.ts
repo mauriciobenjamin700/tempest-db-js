@@ -17,92 +17,20 @@ import {
 } from "./ddl-sqlite.js";
 import { type Steps, query } from "./effects.js";
 import type { TableIR } from "./ir.js";
+import {
+  type AcceptedLosses,
+  assertNoRowsLeft,
+  brokenTriggers,
+  findName,
+  liveColumns,
+  liveObjects,
+  objectsToRestore,
+  readRebuildSource,
+  unreadableViews,
+} from "./sqlite-source.js";
 
 /** Quote a name for a `PRAGMA`, which takes no parameters. */
 const id = (name: string): string => quoteId(name, "sqlite");
-
-/** One column of the live table. */
-interface LiveColumn {
-  readonly name: string;
-  /** `0` for a plain column; `2` and `3` for a generated one. */
-  readonly hidden: number;
-}
-
-/** Read the columns of a live table, generated ones included. */
-function* liveColumns(table: string): Steps<LiveColumn[]> {
-  const rows = yield* query<LiveColumn>(`PRAGMA table_xinfo(${id(table)})`);
-  return rows.map((row) => ({ name: String(row.name), hidden: Number(row.hidden) }));
-}
-
-/** SQLite compares names without case, so the history and the table may differ in it. */
-function findName(names: readonly string[], wanted: string): string | undefined {
-  return names.find((name) => name.toLowerCase() === wanted.toLowerCase());
-}
-
-/**
- * The indexes and triggers a rebuild would lose.
- *
- * An index the operation declares is created again from the declaration, and one
- * over a column that leaves goes with it, as it does in every database.
- *
- * @param from The table as the history knows it.
- * @param to The table as it should be.
- * @param live The columns the table has now.
- * @returns The statements that create them, as `sqlite_master` keeps them.
- */
-export function* undeclaredObjects(
-  from: TableIR,
-  to: TableIR,
-  live: readonly string[],
-): Steps<string[]> {
-  const rows = yield* query<{ type: string; name: string; sql: string }>(
-    "SELECT type, name, sql FROM sqlite_master WHERE tbl_name = ? COLLATE NOCASE AND type IN ('index', 'trigger') AND sql IS NOT NULL ORDER BY type, name",
-    [from.name],
-  );
-  const declared: string[] = [...from.indexes, ...to.indexes].map((ix) => ix.name);
-  const leaving: string[] = live.filter(
-    (name) => !findName(Object.keys(to.columns), name),
-  );
-  const statements: string[] = [];
-  for (const row of rows) {
-    if (row.type === "index") {
-      if (findName(declared, row.name)) continue;
-      const columns = yield* query<{ name: string | null }>(
-        `PRAGMA index_info(${id(row.name)})`,
-      );
-      if (columns.some(({ name }) => name !== null && findName(leaving, name))) continue;
-    }
-    statements.push(row.sql);
-  }
-  return statements;
-}
-
-/**
- * Read what a rebuild has to carry over from the live table.
- *
- * @param from The table as the history knows it.
- * @param to The table as it should be.
- * @returns The columns to copy and the statements to run at the end.
- * @throws Error When the table has a column neither version knows. Copying the rest
- *   would delete its data.
- */
-export function* readRebuildSource(from: TableIR, to: TableIR): Steps<RebuildSource> {
-  const live: LiveColumn[] = yield* liveColumns(from.name);
-  const known: string[] = [...Object.keys(from.columns), ...Object.keys(to.columns)];
-  const unknown: string[] = live
-    .filter(({ name }) => !findName(known, name))
-    .map(({ name }) => name);
-  if (unknown.length > 0) {
-    throw new Error(
-      `table ${from.name} has columns the migrations do not know (${unknown.join(", ")}), and rebuilding it would delete them. Add them to the model, or drop them in a migration first.`,
-    );
-  }
-  const stored: string[] = live.filter((col) => col.hidden === 0).map((col) => col.name);
-  return {
-    columns: Object.keys(to.columns).filter((name) => findName(stored, name)),
-    restore: yield* undeclaredObjects(from, to, stored),
-  };
-}
 
 /**
  * Rebuild a table, or finish a rebuild that was cut short.
@@ -111,8 +39,13 @@ export function* readRebuildSource(from: TableIR, to: TableIR): Steps<RebuildSou
  *
  * @param from The table as the history knows it.
  * @param to The table as it should be.
+ * @param accepted What the migration says it may lose.
  */
-export function* rebuildTable(from: TableIR, to: TableIR): Steps<void> {
+export function* rebuildTable(
+  from: TableIR,
+  to: TableIR,
+  accepted: AcceptedLosses,
+): Steps<void> {
   const temporary: string = rebuildName(to.name);
   const tables = (yield* query<{ name: string }>(
     "SELECT name FROM sqlite_master WHERE type = 'table'",
@@ -121,8 +54,15 @@ export function* rebuildTable(from: TableIR, to: TableIR): Steps<void> {
   let statements: string[];
   if (findName(tables, from.name)) {
     if (sameSqliteTable(from, to)) return;
-    if (hasTemporary) yield* query(`DROP TABLE ${id(temporary)}`);
-    statements = rebuildSqliteTable(from, to, yield* readRebuildSource(from, to));
+    const source: RebuildSource = {
+      ...(yield* readRebuildSource({ from, to, accepted })),
+      restore: objectsToRestore(yield* liveObjects(from.name), from, to),
+    };
+    if (hasTemporary) {
+      yield* assertNoRowsLeft(temporary, from);
+      yield* query(`DROP TABLE ${id(temporary)}`);
+    }
+    statements = rebuildSqliteTable(from, to, source);
   } else {
     const left: string[] = hasTemporary
       ? (yield* liveColumns(temporary)).map((col) => col.name)
@@ -166,22 +106,6 @@ function* countViolations(): Steps<Violations> {
   return counts;
 }
 
-/** The views that cannot be read right now. */
-function* unreadableViews(): Steps<string[]> {
-  const views = yield* query<{ name: string }>(
-    "SELECT name FROM sqlite_master WHERE type = 'view'",
-  );
-  const broken: string[] = [];
-  for (const { name } of views) {
-    try {
-      yield* query(`SELECT * FROM ${id(name)} LIMIT 0`);
-    } catch {
-      broken.push(name);
-    }
-  }
-  return broken;
-}
-
 /** Run a procedure, or answer `null` when it fails. */
 function* attempt<T>(steps: Steps<T>): Steps<T | null> {
   try {
@@ -198,12 +122,13 @@ function* attempt<T>(steps: Steps<T>): Steps<T | null> {
  * table that is long gone, and neither is a reason to block an unrelated migration.
  *
  * @param body The changes.
- * @param checkViews Whether they can break a view.
- * @throws Error When rows lost their parent or a view stopped working.
+ * @param rebuilds Whether they rebuild a table, which can break a view or a trigger.
+ * @throws Error When rows lost their parent, or a view or a trigger stopped working.
  */
-export function* guardIntegrity(body: Steps<void>, checkViews: boolean): Steps<void> {
+export function* guardIntegrity(body: Steps<void>, rebuilds: boolean): Steps<void> {
   const before: Violations | null = yield* attempt(countViolations());
-  const broken: string[] = checkViews ? yield* unreadableViews() : [];
+  const broken: string[] = rebuilds ? yield* unreadableViews() : [];
+  const refused: Map<string, string> = rebuilds ? yield* brokenTriggers() : new Map();
   yield* body;
   if (before !== null) {
     const after: Violations = yield* countViolations();
@@ -218,7 +143,17 @@ export function* guardIntegrity(body: Steps<void>, checkViews: boolean): Steps<v
       );
     }
   }
-  const stopped: string[] = checkViews
+  const failing: string[] = rebuilds
+    ? [...(yield* brokenTriggers())]
+        .filter(([write]) => !refused.has(write))
+        .map(([write, message]) => `${write} (${message})`)
+    : [];
+  if (failing.length > 0) {
+    throw new Error(
+      `the migration breaks a trigger, and these would fail from now on: ${failing.join(", ")}. Drop the trigger before the change and create it again after it, in the same migration.`,
+    );
+  }
+  const stopped: string[] = rebuilds
     ? (yield* unreadableViews()).filter((name) => !broken.includes(name))
     : [];
   if (stopped.length > 0) {

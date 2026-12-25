@@ -133,6 +133,10 @@ session.execute(select(Ticket).where({ status: { in: ["open", "pending"] } })).a
     Changing the values in the model changes the type in the next migration, and a `text`
     column can become an enum with the rows it has, as long as each one is a value of it.
 
+    The type is called `<table>_<column>` and is renamed along with them. When it already
+    has another name, a migration uses the type the column has, and `check` says so.
+    Dropping the column or the table drops the type too, unless another table uses it.
+
 ## Coercion on serialization
 
 `toJSON`/`fromDict` respect these types: JSON is serialized/parsed, and the enum is

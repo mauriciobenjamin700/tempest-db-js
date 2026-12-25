@@ -21,6 +21,7 @@ import type {
   TableIR,
   UniqueConstraintIR,
 } from "./ir.js";
+import { postgresName } from "./names.js";
 
 /** Quote an identifier for the dialect (backticks on MySQL, double-quotes else). */
 export function quoteId(name: string, dialect: Dialect): string {
@@ -39,30 +40,9 @@ export function quoteList(names: readonly string[], dialect: Dialect): string {
   return names.map((name) => quoteId(name, dialect)).join(", ");
 }
 
-/** How many bytes of a name PostgreSQL keeps. */
-const POSTGRES_NAME_BYTES = 63;
-
-/**
- * The name PostgreSQL stores for an identifier.
- *
- * It cuts a longer one with a notice instead of an error, so a generated
- * `ix_<table>_<columns>` is not always the name the catalog answers with.
- *
- * @param name The name as written.
- * @param room Bytes to leave free for a suffix.
- * @returns The name, cut at a character boundary.
- */
-export function postgresName(name: string, room = 0): string {
-  const limit: number = POSTGRES_NAME_BYTES - room;
-  if (Buffer.byteLength(name) <= limit) return name;
-  let kept = "";
-  let bytes = 0;
-  for (const char of name) {
-    bytes += Buffer.byteLength(char);
-    if (bytes > limit) break;
-    kept += char;
-  }
-  return kept;
+/** Quote the name of a constraint or an index, in the form the database stores. */
+function quoteObject(name: string, dialect: Dialect): string {
+  return quoteId(dialect === "postgresql" ? postgresName(name) : name, dialect);
 }
 
 /**
@@ -400,7 +380,7 @@ export function renderForeignKey(fk: ForeignKeyIR, dialect: Dialect): string {
 
 /** Render a named table-level constraint clause. */
 export function renderConstraint(named: NamedConstraint, dialect: Dialect): string {
-  const prefix = `CONSTRAINT ${quoteId(named.constraint.name, dialect)}`;
+  const prefix = `CONSTRAINT ${quoteObject(named.constraint.name, dialect)}`;
   switch (named.type) {
     case "unique":
       return `${prefix} UNIQUE (${quoteList(named.constraint.columns, dialect)})`;
@@ -462,7 +442,7 @@ export function renderCreateIndex(table: string, ix: IndexIR, dialect: Dialect):
   }
   const unique = ix.unique ? "UNIQUE " : "";
   const where = ix.where ? ` WHERE ${renderPredicate(ix.where, dialect)}` : "";
-  return `CREATE ${unique}INDEX ${quoteId(ix.name, dialect)} ON ${quoteId(table, dialect)} (${quoteList(ix.columns, dialect)})${where}`;
+  return `CREATE ${unique}INDEX ${quoteObject(ix.name, dialect)} ON ${quoteId(table, dialect)} (${quoteList(ix.columns, dialect)})${where}`;
 }
 
 /**
@@ -478,7 +458,7 @@ export function renderCreateIndex(table: string, ix: IndexIR, dialect: Dialect):
 export function renderDropIndex(table: string, ix: IndexIR, dialect: Dialect): string {
   return dialect === "mysql"
     ? `DROP INDEX ${quoteId(ix.name, dialect)} ON ${quoteId(table, dialect)}`
-    : `DROP INDEX ${quoteId(ix.name, dialect)}`;
+    : `DROP INDEX ${quoteObject(ix.name, dialect)}`;
 }
 
 /**

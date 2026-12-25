@@ -195,6 +195,32 @@ export function columnsInCondition(node: CondNode): Set<string> {
   return found;
 }
 
+/** What a table has that reads a column in a condition. */
+export interface ColumnConditions {
+  readonly checks: readonly CheckIR[];
+  /** The partial indexes. */
+  readonly indexes: readonly IndexIR[];
+}
+
+/**
+ * The conditions of a table that read a column.
+ *
+ * PostgreSQL ties a condition to the types it was written for, so `status = 'new'` over
+ * a `TEXT` column stops the column from becoming an enum.
+ *
+ * @param table The table.
+ * @param column The column's name.
+ * @returns The `CHECK` constraints and the partial indexes.
+ */
+export function conditionsOver(table: TableIR, column: string): ColumnConditions {
+  return {
+    checks: table.checks.filter((ck) => columnsInCondition(ck.expression).has(column)),
+    indexes: table.indexes.filter(
+      (ix) => ix.where && columnsInCondition(ix.where).has(column),
+    ),
+  };
+}
+
 /**
  * Reduce a default to what the schema stores.
  *
@@ -295,11 +321,21 @@ export function reflectTable(model: ModelClass): TableIR {
  *
  * @param models The model classes that make up the schema.
  * @returns The reflected schema IR.
+ * @throws Error When two models have the same table. Only one could be the target, and
+ *   the columns of the other would be dropped.
  */
 export function reflectSchema(models: readonly ModelClass[]): SchemaIR {
   const tables: Record<string, TableIR> = {};
+  const owners: Map<string, ModelClass> = new Map();
   for (const model of models) {
     const table = reflectTable(model);
+    const owner: ModelClass | undefined = owners.get(table.name);
+    if (owner && owner !== model) {
+      throw new Error(
+        `${owner.name} and ${model.name} are both models of the table "${table.name}"`,
+      );
+    }
+    owners.set(table.name, model);
     tables[table.name] = table;
   }
   return { tables };

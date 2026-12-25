@@ -18,6 +18,25 @@ export function uniqueId(columns: readonly string[]): string {
   return JSON.stringify([...columns].sort());
 }
 
+/** The keys of a table that are constraints: its primary key and the unique ones. */
+export function keyConstraintsOf(table: TableIR): (readonly string[])[] {
+  return [
+    ...(table.primaryKey.length > 0 ? [table.primaryKey] : []),
+    ...Object.values(table.columns)
+      .filter((col) => col.unique)
+      .map((col) => [col.name]),
+    ...table.uniqueConstraints.map((unique) => unique.columns),
+  ];
+}
+
+/** Every key a foreign key may point at: the constraints, and the unique indexes. */
+export function keysOf(table: TableIR): (readonly string[])[] {
+  return [
+    ...keyConstraintsOf(table),
+    ...table.indexes.filter((ix) => ix.unique && !ix.where).map((ix) => ix.columns),
+  ];
+}
+
 /**
  * Leave out the unique constraints that repeat another key of their table.
  *

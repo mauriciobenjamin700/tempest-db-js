@@ -1,5 +1,10 @@
+import { hasBrand } from "./brand.js";
+
 /** The length of a UTC day. */
 const MS_PER_DAY: number = 86_400_000;
+
+/** The mark of a {@link CalendarDate}. */
+const CALENDAR_DATE = Symbol.for("tempest-db-js.calendar-date");
 
 /**
  * A `Date` on its way to a `date` column.
@@ -12,6 +17,16 @@ const MS_PER_DAY: number = 86_400_000;
  * else it is a `Date` like any other.
  */
 export class CalendarDate extends Date {
+  /** Recognise an instance of another copy of the library. See {@link hasBrand}. */
+  static override [Symbol.hasInstance](value: unknown): boolean {
+    return hasBrand(value, CALENDAR_DATE);
+  }
+
+  /** The mark {@link hasBrand} looks for. */
+  get [CALENDAR_DATE](): true {
+    return true;
+  }
+
   /** The day, as `YYYY-MM-DD`. */
   toDay(): string {
     return this.toISOString().slice(0, 10);

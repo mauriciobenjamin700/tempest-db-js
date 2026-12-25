@@ -7,6 +7,7 @@
  */
 import { stripTypeScriptTypes } from "node:module";
 import type { AsyncDriver, SyncDriver } from "../../src/index.js";
+import { canonical } from "../../src/migrations/canonical.js";
 import {
   type Migration,
   generateMigration,
@@ -15,7 +16,9 @@ import {
   replaySchema,
   runMigrationCli,
 } from "../../src/migrations/index.js";
-import type { Operation, RenameCandidate } from "../../src/migrations/index.js";
+import type { Operation, RenameCandidate, SchemaIR } from "../../src/migrations/index.js";
+import { invertAll } from "../../src/migrations/operations.js";
+import { orderOperations } from "../../src/migrations/order.js";
 import {
   Random,
   SchemaGenerator,
@@ -25,6 +28,7 @@ import {
   rowsOf,
   sharedColumns,
 } from "./schema-fuzz.js";
+import { runStrictly } from "./script-client.js";
 
 /** A database the promise is checked on. */
 export interface Playground {
@@ -33,6 +37,8 @@ export interface Playground {
   empty(): Promise<SyncDriver | AsyncDriver>;
   /** Run statements without the foreign keys being checked. */
   load(statements: readonly string[]): Promise<void>;
+  /** Run one statement of a script, always on the same connection. */
+  send(sql: string): unknown;
   /** Everything the catalog knows, one line each, in no particular order. */
   catalog(): Promise<string[]>;
 }
@@ -113,6 +119,9 @@ function originalNames(renames: readonly RenameCandidate[]): {
 /**
  * Check one pair of schemas.
  *
+ * Every other pair goes up through the script of `upgrade --sql`, which has to leave
+ * what the command leaves.
+ *
  * @param seed What the pair is made from.
  * @param playground The database.
  * @returns What went wrong; empty problems when the promise holds.
@@ -136,13 +145,13 @@ export async function roundTrip(
       migrations: Migration[],
       models = newModels,
     ): Promise<string[]> => {
-      const result = await runMigrationCli(argv, {
-        driver,
-        dialect,
-        migrations,
-        models,
-        appliedAt: AT,
-      });
+      const config = { driver, dialect, migrations, models, appliedAt: AT };
+      if (seed % 2 === 0 && argv[0] === "upgrade") {
+        const { lines } = await runMigrationCli([...argv, "--sql"], config);
+        await runStrictly(lines, playground.send);
+        return [];
+      }
+      const result = await runMigrationCli(argv, config);
       return result.code === 0 ? [] : result.lines;
     };
     const values = async (columns: [string, string][]): Promise<string[]> => {
@@ -187,6 +196,16 @@ export async function roundTrip(
       { dialect, renames },
     );
     const history: Migration[] = [first, await build("b", ["a"], operations)];
+    const start: SchemaIR = replaySchema([first]);
+    const ways: [string, readonly Operation[], SchemaIR][] = [
+      ["up", operations, start],
+      ["down", invertAll(operations), replaySchema(history)],
+    ];
+    for (const [way, written, schema] of ways) {
+      if (canonical(orderOperations(written, schema)) !== canonical(written)) {
+        problems.push(`the generated order of the way ${way} was changed`);
+      }
+    }
 
     stage = "up";
     const names = originalNames(renames);

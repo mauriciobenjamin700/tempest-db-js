@@ -14,20 +14,35 @@
  */
 
 import type { Dialect } from "../url.js";
+import { quoteLiteral } from "./ddl-common.js";
 import { renderOperation } from "./ddl.js";
 import { type Steps, query } from "./effects.js";
 import { type FailureState, MigrationFailed } from "./failure.js";
 import { topoOrder } from "./graph.js";
 import { type SchemaIR, type TableIR, emptySchema } from "./ir.js";
 import { lowerOperation } from "./lower.js";
-import { type Direction, type Migration, recordOperations } from "./migration.js";
+import {
+  AsyncMigration,
+  type Direction,
+  type Migration,
+  recordOperations,
+} from "./migration.js";
 import type { Operation } from "./operations.js";
-import { foreignKeysPragma, splitStatements, transactionControl } from "./sql-text.js";
+import { orderOperations } from "./order.js";
+import {
+  type SqlStatement,
+  foreignKeysPragma,
+  splitStatements,
+  transactionControl,
+  uselessPragma,
+} from "./sql-text.js";
 import { guardIntegrity, rebuildTable } from "./sqlite-rebuild.js";
 import { applyOperation } from "./state.js";
 import {
   type AppliedRevision,
+  type VersionTable,
   createVersionTableSql,
+  findVersionTable,
   forgetRevision,
   readApplied,
   recordRevision,
@@ -35,7 +50,12 @@ import {
 
 /** One thing to run. */
 export type Task =
-  | { readonly kind: "sql"; readonly sql: string }
+  | {
+      readonly kind: "sql";
+      readonly sql: string;
+      /** Whether it comes from an `op.execute()`. */
+      readonly handWritten: boolean;
+    }
   | { readonly kind: "rebuild"; readonly from: TableIR; readonly to: TableIR };
 
 /** A migration rendered for one database at one point of the history. */
@@ -58,17 +78,24 @@ export interface RunContext {
   readonly appliedAt: string;
 }
 
+/** A run that knows which schema it is for. */
+interface OpenRun extends RunContext {
+  readonly versions: VersionTable;
+}
+
 /** The first half of the advisory lock key: `tdjs` in ASCII. */
 const LOCK_CLASS = 0x74646a73;
 
-/** How long to wait before asking for a lock again. */
+/** How long to wait before asking for the advisory lock again. */
 const LOCK_POLL_MS = 100;
 
-/** How long to wait for SQLite's write lock. */
-const SQLITE_LOCK_TIMEOUT_MS = 10_000;
-
-/** The schema a database has, given what is applied to it. */
-function schemaOf(
+/**
+ * The schema a database has, given what is applied to it.
+ *
+ * @param migrations All known migrations.
+ * @param applied The revisions it has.
+ */
+export function schemaOf(
   migrations: readonly Migration[],
   applied: ReadonlySet<string>,
 ): SchemaIR {
@@ -79,6 +106,17 @@ function schemaOf(
       schema = applyOperation(schema, op);
   }
   return schema;
+}
+
+/** Refuse a pragma that would be recorded as applied without having changed anything. */
+function refuseUseless(statements: readonly SqlStatement[]): void {
+  for (const statement of statements) {
+    const name: string | null = uselessPragma(statement);
+    if (name === null) continue;
+    throw new Error(
+      `PRAGMA ${name} has no effect inside a transaction, and the migration runs in one. Move it to a migration of its own and add \`transaction: false\` to that migration.`,
+    );
+  }
 }
 
 /** Collects the tasks of one migration and what its raw SQL asks for. */
@@ -96,6 +134,7 @@ class TaskList {
   addScript(sql: string): void {
     const statements = splitStatements(sql, this.dialect);
     if (statements.length === 0) return;
+    if (this.dialect === "sqlite" && this.transactional) refuseUseless(statements);
     for (const statement of statements) {
       const control = transactionControl(statement);
       if (control === null) continue;
@@ -110,19 +149,19 @@ class TaskList {
       this.dialect === "mysql" ||
       (this.dialect === "postgresql" && this.transactional)
     ) {
-      this.addSql(sql);
+      this.addSql(sql, true);
       return;
     }
     for (const statement of statements) {
       const pragma: boolean | null =
         this.dialect === "sqlite" ? foreignKeysPragma(statement) : null;
       if (pragma !== null) this.foreignKeys ??= pragma;
-      if (pragma === null || !this.transactional) this.addSql(statement.text);
+      if (pragma === null || !this.transactional) this.addSql(statement.text, true);
     }
   }
 
-  addSql(sql: string): void {
-    this.tasks.push({ kind: "sql", sql });
+  addSql(sql: string, handWritten = false): void {
+    this.tasks.push({ kind: "sql", sql, handWritten });
   }
 
   addRebuild(from: TableIR, to: TableIR): void {
@@ -138,6 +177,31 @@ class TaskList {
       );
     }
   }
+}
+
+/**
+ * The operations of a migration as the database takes them.
+ *
+ * They are put in an order that can run. On SQLite that has to happen before a change
+ * becomes a rebuild, which carries the table as it was at that point. MySQL keeps the
+ * order of the file.
+ */
+function stepsOf(
+  migration: Migration,
+  direction: Direction,
+  dialect: Dialect,
+  before: SchemaIR,
+): Operation[] {
+  const recorded: Operation[] = recordOperations(migration, direction);
+  const operations: Operation[] =
+    dialect === "sqlite" ? orderOperations(recorded, before) : recorded;
+  let schema: SchemaIR = before;
+  const steps: Operation[] = operations.flatMap((op, at) => {
+    const lowered = lowerOperation(op, dialect, schema, operations.slice(0, at));
+    schema = lowered.reduce(applyOperation, schema);
+    return lowered;
+  });
+  return dialect === "postgresql" ? orderOperations(steps, before) : steps;
 }
 
 /**
@@ -157,25 +221,22 @@ export function prepareRun(
 ): PreparedRun {
   const { dialect, migrations } = context;
   const transactional: boolean = migration.transaction !== false && dialect !== "mysql";
-  const operations: Operation[] = recordOperations(migration, direction);
   const list = new TaskList(dialect, transactional);
   let schema: SchemaIR = schemaOf(migrations, applied);
-  operations.forEach((op, at) => {
-    const earlier: Operation[] = operations.slice(0, at);
-    const later: Operation[] = transactional ? operations.slice(at + 1) : [];
-    for (const step of lowerOperation(op, dialect, schema, earlier)) {
-      if (step.kind === "execute") {
-        list.addScript(step.up);
-      } else if (step.kind === "recreate_table" && dialect === "sqlite") {
-        list.addRebuild(step.from, step.to);
-      } else {
-        for (const sql of renderOperation(step, dialect, { schema, later })) {
-          list.addSql(sql);
-        }
-        if (step.kind === "drop_table") list.foreignKeys = false;
+  const steps: Operation[] = stepsOf(migration, direction, dialect, schema);
+  steps.forEach((step, at) => {
+    const later: Operation[] = transactional ? steps.slice(at + 1) : [];
+    if (step.kind === "execute") {
+      list.addScript(step.up);
+    } else if (step.kind === "recreate_table" && dialect === "sqlite") {
+      list.addRebuild(step.from, step.to);
+    } else {
+      for (const sql of renderOperation(step, dialect, { schema, later })) {
+        list.addSql(sql);
       }
-      schema = applyOperation(schema, step);
+      if (step.kind === "drop_table") list.foreignKeys = false;
     }
+    schema = applyOperation(schema, step);
   });
   list.finish();
   return {
@@ -204,7 +265,11 @@ function* runTasks(run: PreparedRun, progress: Progress): Steps<void> {
       yield* query(task.sql);
     } else {
       progress.sql = undefined;
-      const rebuild: Steps<void> = rebuildTable(task.from, task.to);
+      const rebuild: Steps<void> = rebuildTable(
+        task.from,
+        task.to,
+        run.migration.mayLose ?? {},
+      );
       yield* run.transactional ? rebuild : isolatedRebuild(rebuild);
     }
   }
@@ -233,11 +298,11 @@ function* rollback(): Steps<void> {
 }
 
 /** Record a revision as applied, or forget it. */
-function* updateVersion(run: PreparedRun, context: RunContext): Steps<void> {
+function* updateVersion(run: PreparedRun, context: OpenRun): Steps<void> {
   if (run.direction === "up") {
-    yield* recordRevision(run.migration, context.appliedAt, context.dialect);
+    yield* recordRevision(run.migration, context.appliedAt, context.versions);
   } else {
-    yield* forgetRevision(run.migration.revision, context.dialect);
+    yield* forgetRevision(run.migration.revision, context.versions);
   }
 }
 
@@ -265,12 +330,12 @@ interface Attempt {
  */
 function* runIfCurrent(
   run: PreparedRun,
-  context: RunContext,
+  context: OpenRun,
   expected: readonly AppliedRevision[],
   progress: Progress,
 ): Steps<Attempt> {
-  yield* query(createVersionTableSql(context.dialect));
-  const applied: AppliedRevision[] = yield* readApplied(context.dialect);
+  yield* query(createVersionTableSql(context.versions));
+  const applied: AppliedRevision[] = yield* readApplied(context.versions);
   if (!sameRevisions(applied, expected)) return { applied, ran: false };
   const work: Steps<void> = runTasks(run, progress);
   const rebuilds: boolean = run.tasks.some((task) => task.kind === "rebuild");
@@ -278,7 +343,7 @@ function* runIfCurrent(
     ? guardIntegrity(work, rebuilds)
     : work;
   yield* updateVersion(run, context);
-  return { applied: yield* readApplied(context.dialect), ran: true };
+  return { applied: yield* readApplied(context.versions), ran: true };
 }
 
 /** End a transaction the way its work ended. */
@@ -294,7 +359,9 @@ function* commitOrRollBack(work: Steps<Attempt>): Steps<Attempt> {
 }
 
 /** The key of the advisory lock, one per schema migrations run in. */
-const LOCK_KEY = `${LOCK_CLASS}, hashtext(coalesce(current_schema(), ''))`;
+export function advisoryLockKey({ schema }: VersionTable): string {
+  return `${LOCK_CLASS}, hashtext(${quoteLiteral(schema ?? "")})`;
+}
 
 /**
  * Ask for the advisory lock until it is free.
@@ -303,9 +370,10 @@ const LOCK_KEY = `${LOCK_CLASS}, hashtext(coalesce(current_schema(), ''))`;
  * the lock holds a snapshot, and `CREATE INDEX CONCURRENTLY` in the migration that
  * has the lock waits for every snapshot to go away: each would wait for the other.
  *
+ * @param key What {@link advisoryLockKey} answers.
  * @param scope `transaction` for a lock the commit releases.
  */
-function* takeAdvisoryLock(scope: "transaction" | "session"): Steps<void> {
+function* takeAdvisoryLock(key: string, scope: "transaction" | "session"): Steps<void> {
   const inTransaction: boolean = scope === "transaction";
   const lock: string = inTransaction
     ? "pg_try_advisory_xact_lock"
@@ -314,9 +382,7 @@ function* takeAdvisoryLock(scope: "transaction" | "session"): Steps<void> {
     if (inTransaction) yield* query("BEGIN ISOLATION LEVEL READ COMMITTED");
     let locked = false;
     try {
-      const [row] = yield* query<{ locked: unknown }>(
-        `SELECT ${lock}(${LOCK_KEY}) AS locked`,
-      );
+      const [row] = yield* query<{ locked: unknown }>(`SELECT ${lock}(${key}) AS locked`);
       locked = row?.locked !== false;
     } finally {
       if (inTransaction && !locked) yield* rollback();
@@ -327,40 +393,33 @@ function* takeAdvisoryLock(scope: "transaction" | "session"): Steps<void> {
 }
 
 /** Run a migration on PostgreSQL. */
-function* runOnPostgres(run: PreparedRun, work: Steps<Attempt>): Steps<Attempt> {
+function* runOnPostgres(
+  run: PreparedRun,
+  key: string,
+  work: Steps<Attempt>,
+): Steps<Attempt> {
   if (run.transactional) {
-    yield* takeAdvisoryLock("transaction");
+    yield* takeAdvisoryLock(key, "transaction");
     return yield* commitOrRollBack(work);
   }
-  yield* takeAdvisoryLock("session");
+  yield* takeAdvisoryLock(key, "session");
   try {
     return yield* work;
   } finally {
-    yield* query(`SELECT pg_advisory_unlock(${LOCK_KEY})`);
+    yield* query(`SELECT pg_advisory_unlock(${key})`);
   }
 }
 
-/** Whether an error says another connection holds SQLite's lock. */
-function isBusy(error: unknown): boolean {
-  return error instanceof Error && /database is locked|SQLITE_BUSY/i.test(error.message);
-}
-
-/** Open a write transaction, waiting for another writer to finish. */
+/** Open a write transaction, which no other writer gets into. */
 function* beginImmediate(): Steps<void> {
-  for (let waited = 0; ; waited += LOCK_POLL_MS) {
-    try {
-      yield* query("BEGIN IMMEDIATE");
-      return;
-    } catch (error) {
-      if (/within a transaction/i.test(String(error))) {
-        throw new Error(
-          "the connection already has a transaction open, and a migration needs one of its own. Migrate outside it.",
-          { cause: error },
-        );
-      }
-      if (!isBusy(error) || waited >= SQLITE_LOCK_TIMEOUT_MS) throw error;
-    }
-    yield { sleepMs: LOCK_POLL_MS };
+  try {
+    yield* query("BEGIN IMMEDIATE");
+  } catch (error) {
+    if (!/within a transaction/i.test(String(error))) throw error;
+    throw new Error(
+      "the connection already has a transaction open, and a migration needs one of its own. Migrate outside it.",
+      { cause: error },
+    );
   }
 }
 
@@ -385,14 +444,14 @@ function* runOnSqlite(run: PreparedRun, work: Steps<Attempt>): Steps<Attempt> {
 /** Run a migration under whatever the database has for a lock and a transaction. */
 function* runPrepared(
   run: PreparedRun,
-  context: RunContext,
+  context: OpenRun,
   expected: readonly AppliedRevision[],
   progress: Progress,
 ): Steps<Attempt> {
   const work: Steps<Attempt> = runIfCurrent(run, context, expected, progress);
   switch (context.dialect) {
     case "postgresql":
-      return yield* runOnPostgres(run, work);
+      return yield* runOnPostgres(run, advisoryLockKey(context.versions), work);
     case "sqlite":
       return yield* runOnSqlite(run, work);
     case "mysql":
@@ -421,10 +480,10 @@ function assertNothingAbove(revision: string, applied: readonly AppliedRevision[
  * @returns What the database has now, and whether this call is what changed it.
  * @throws MigrationFailed When anything goes wrong; its `state` says what is left.
  */
-export function* runMigration(
+function* runMigration(
   migration: Migration,
   direction: Direction,
-  context: RunContext,
+  context: OpenRun,
   known: readonly AppliedRevision[],
   completed: readonly string[],
 ): Steps<Attempt> {
@@ -467,6 +526,33 @@ export function* runMigration(
 }
 
 /**
+ * Refuse a run with an async migration in it before the first one starts.
+ *
+ * Any other error a migration throws belongs to it alone: the ones before it run.
+ */
+function assertSynchronous(
+  migrations: readonly Migration[],
+  direction: Direction,
+  dialect: Dialect,
+): void {
+  for (const migration of migrations) {
+    try {
+      recordOperations(migration, direction);
+    } catch (cause) {
+      if (!(cause instanceof AsyncMigration)) continue;
+      throw new MigrationFailed({
+        migration,
+        direction,
+        dialect,
+        state: "untouched",
+        completed: [],
+        cause,
+      });
+    }
+  }
+}
+
+/**
  * Apply every migration a database does not have yet, parents first.
  *
  * @param context The migrations, the dialect and the clock.
@@ -474,12 +560,18 @@ export function* runMigration(
  */
 export function* upgradeSteps(context: RunContext): Steps<string[]> {
   const completed: string[] = [];
-  let applied: readonly AppliedRevision[] = yield* readApplied(context.dialect);
-  for (const migration of topoOrder(context.migrations)) {
+  const versions: VersionTable = yield* findVersionTable(context.dialect);
+  const run: OpenRun = { ...context, versions };
+  let applied: readonly AppliedRevision[] = yield* readApplied(versions);
+  const known: Set<string> = new Set(applied.map((row) => row.revision));
+  const order: Migration[] = topoOrder(context.migrations);
+  const pending: Migration[] = order.filter((one) => !known.has(one.revision));
+  assertSynchronous(pending, "up", context.dialect);
+  for (const migration of order) {
     const attempt: Attempt = yield* runMigration(
       migration,
       "up",
-      context,
+      run,
       applied,
       completed,
     );
@@ -560,12 +652,16 @@ export function assertSteps(steps: number): void {
  */
 export function* downgradeSteps(context: RunContext, steps: number): Steps<string[]> {
   const completed: string[] = [];
-  let applied: readonly AppliedRevision[] = yield* readApplied(context.dialect);
-  for (const migration of chooseReverted(context.migrations, applied, steps)) {
+  const versions: VersionTable = yield* findVersionTable(context.dialect);
+  const run: OpenRun = { ...context, versions };
+  let applied: readonly AppliedRevision[] = yield* readApplied(versions);
+  const chosen: Migration[] = chooseReverted(context.migrations, applied, steps);
+  assertSynchronous(chosen, "down", context.dialect);
+  for (const migration of chosen) {
     const attempt: Attempt = yield* runMigration(
       migration,
       "down",
-      context,
+      run,
       applied,
       completed,
     );

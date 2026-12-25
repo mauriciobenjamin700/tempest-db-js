@@ -144,14 +144,43 @@ describe("a changed column", () => {
     expect(up).toContain(`AS ENUM ('new', 'done')`);
     expect(up).toContain('USING "status"::text::');
     expect(statements(two, three, "postgresql")).toMatch(
-      /ALTER TYPE "jobs_status" ADD VALUE 'failed' (?:AFTER 'new'|BEFORE 'done')/,
+      /ADD VALUE IF NOT EXISTS %L AFTER %L', kind, 'failed', 'new'/,
     );
     const removed = statements(three, two, "postgresql");
     expect(removed).toContain("CREATE TYPE");
     expect(removed).toContain("RENAME TO");
-    expect(statements(two, text, "postgresql")).toContain(
-      'DROP TYPE IF EXISTS "jobs_status"',
+    expect(statements(two, text, "postgresql")).toContain("DROP TYPE");
+  });
+
+  it("quotes a block with a word its names do not contain", () => {
+    const odd = "$tempest$ $tempest_$";
+    const one = schema(table(odd, () => ({ kind: column.enum("a") })));
+    const two = schema(table(odd, () => ({ kind: column.enum("a", odd) })));
+    expect(statements(one, two, "postgresql")).toMatch(
+      /^DO \$tempest__\$ [\s\S]+ \$tempest__\$$/,
     );
+  });
+
+  it("gives long names that begin the same a different end", () => {
+    const start = "integration_webhook_delivery_attempt_configurations_by_";
+    const names = ["strategy_on_timeout", "strategy_on_failure"].map((n) => start + n);
+    const before = schema(table("t", () => ({ a: column.text(), b: column.text() })));
+    const after = schema(
+      table(
+        "t",
+        () => ({ a: column.text(), b: column.text() }),
+        () => [
+          index(["a"], { name: names[0] as string }),
+          index(["b"], { name: names[1] as string }),
+        ],
+      ),
+    );
+    const created = [
+      ...statements(before, after, "postgresql").matchAll(/INDEX "([^"]+)"/g),
+    ].map(([, name]) => name as string);
+    expect(new Set(created).size).toBe(2);
+    expect(created.every((name) => name.length === 63)).toBe(true);
+    expect(statements(before, after, "sqlite")).toContain(names[0]);
   });
 
   it("goes from a boolean to any number, and back", () => {

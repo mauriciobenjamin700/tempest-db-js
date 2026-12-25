@@ -7,7 +7,7 @@ tabela: usuários.
 ## Passo 1 — Declare a tabela
 
 ```ts
-import { Model, column } from "tempest-db-js";
+import { Model, column, sql } from "tempest-db-js";
 
 class User extends Model {
   static tablename = "users";
@@ -15,7 +15,7 @@ class User extends Model {
   name = column.text().notNull();
   age = column.integer().notNull();
   nickname = column.text();                  // sem .notNull() → anulável
-  createdAt = column.timestamp().default(new Date());
+  createdAt = column.timestamp().default(sql.now());
 }
 ```
 
@@ -181,6 +181,12 @@ Expressões disponíveis: `sql.now()`, `sql.currentDate()`, `sql.currentTime()`,
 `sql.uuidv4()` e `sql.raw("...")` (escape hatch). O default fica **guardado na
 coluna** (`column.createdAt.defaultValue`) — é o que alimenta o IR de migração na
 Fase 6.
+
+!!! warning "`.default(new Date())` não é a hora do insert"
+
+    O modelo é lido uma vez, quando o processo começa, e a data dele vale para todas as
+    linhas. Ela também muda a cada processo, então cada `revision --autogenerate` acha um
+    default diferente e o `check` nunca passa; os dois avisam. Use `sql.now()`.
 
 ## Passo 3 — Infira o tipo de linha (SELECT)
 

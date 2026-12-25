@@ -208,6 +208,13 @@ class Order extends Model {
     For the same reason a `CHECK` is compared by name only on PostgreSQL and not at all on
     SQLite. Migrations create, replace and drop both as usual.
 
+!!! info "A name longer than 63 bytes on PostgreSQL"
+
+    PostgreSQL cuts the name without an error, and two indexes of a table with a long name
+    would become one. The migration cuts it first and ends it with an 8 digit code
+    (`ix_…_configura_1f3870be`). The merely cut name, in a database an earlier version
+    created, is still accepted.
+
 | | PostgreSQL | SQLite | MySQL |
 | --- | --- | --- | --- |
 | `CHECK` | ✅ | ✅ (rebuild to alter) | ✅ |

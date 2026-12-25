@@ -7,13 +7,14 @@
  */
 
 import type { ColumnType } from "../index.js";
-import { postgresName } from "./ddl-common.js";
 import { isNumberedKey, renderColumnType } from "./ddl-common.js";
+import { enumTypeName, enumTypeNames } from "./ddl-postgres-enum.js";
 import { actionsOf, foreignKeysOf } from "./foreign-keys.js";
 import type { PostgresCatalog, PostgresTable } from "./introspect-postgres.js";
 import { type SqliteAffinity, sqliteAffinity } from "./introspect-sqlite.js";
 import type { ColumnIR, ForeignKeyIR, IndexIR, SchemaIR, TableIR } from "./ir.js";
 import { uniqueId, withoutRepeatedKeys } from "./keys.js";
+import { storedNames } from "./names.js";
 
 /**
  * Text that is equal for two foreign keys that do the same thing.
@@ -239,6 +240,54 @@ function numberingDrift(found: ColumnIR, wanted: ColumnIR, table: TableIR): stri
 }
 
 /**
+ * What is wrong with the name of the type behind an enum column.
+ *
+ * Version 0.11 renamed a table without it. Everything works until a table with the
+ * old name comes back, and wants a type with the same name.
+ *
+ * @param live The table as it is.
+ * @param table The table's name.
+ * @param column The column's name.
+ * @returns The difference, or `null`; also for a column that is no enum in the
+ *   database, which is reported as such.
+ */
+export function enumNameDrift(
+  live: PostgresTable,
+  table: string,
+  column: string,
+): string | null {
+  const found: string | undefined = live.enumTypes[column];
+  return found === undefined || enumTypeNames(table, column).includes(found)
+    ? null
+    : `uses the enum type ${JSON.stringify(found)}, which should be called ${JSON.stringify(enumTypeName(table, column))}`;
+}
+
+/**
+ * The names the catalog should have, for names of any length.
+ *
+ * A long name may have been cut by an earlier version, and is right that way too,
+ * unless another name already stands for the same cut one.
+ *
+ * @param names The names as the models have them.
+ * @param live The names in the catalog.
+ * @returns The name to look for, by the name in the models.
+ */
+function namesIn(names: readonly string[], live: readonly string[]): Map<string, string> {
+  const free: Set<string> = new Set(live);
+  const result: Map<string, string> = new Map();
+  for (const name of names) {
+    const [now = name] = storedNames(name);
+    if (free.delete(now)) result.set(name, now);
+  }
+  for (const name of names) {
+    if (result.has(name)) continue;
+    const [now = name, before = now] = storedNames(name);
+    result.set(name, free.delete(before) ? before : now);
+  }
+  return result;
+}
+
+/**
  * Compare a live PostgreSQL schema against the reflected models.
  *
  * `CHECK` constraints are compared by name only: PostgreSQL rewrites their text.
@@ -252,9 +301,16 @@ export function comparePostgres(catalog: PostgresCatalog, expected: SchemaIR): s
   for (const [name, { table }] of Object.entries(catalog)) tables[name] = table;
   const renamed: Record<string, TableIR> = {};
   for (const [name, table] of Object.entries(expected.tables)) {
+    const stored: Map<string, string> = namesIn(
+      table.indexes.map((ix) => ix.name),
+      tables[name]?.indexes.map((ix) => ix.name) ?? [],
+    );
     renamed[name] = {
       ...table,
-      indexes: table.indexes.map((ix) => ({ ...ix, name: postgresName(ix.name) })),
+      indexes: table.indexes.map((ix) => ({
+        ...ix,
+        name: stored.get(ix.name) ?? ix.name,
+      })),
     };
   }
   return compareSchemas(
@@ -264,16 +320,20 @@ export function comparePostgres(catalog: PostgresCatalog, expected: SchemaIR): s
       const live = catalog[table.name] as PostgresTable;
       const model: string = describeType(wanted.type);
       const db: string = live.foreignTypes[found.name] ?? describeType(found.type);
-      return [
-        ...(model === db ? [] : [`type differs: model ${model}, db ${db}`]),
-        ...numberingDrift(found, wanted, table),
-      ];
+      const name: string | null =
+        wanted.type.kind === "enum" ? enumNameDrift(live, table.name, found.name) : null;
+      const type: string | null =
+        model === db ? name : `type differs: model ${model}, db ${db}`;
+      return [...(type === null ? [] : [type]), ...numberingDrift(found, wanted, table)];
     },
     (table) => {
       const live = catalog[table.name] as PostgresTable;
       return [
         ...differences(
-          table.checks.map((ck) => postgresName(ck.name)),
+          namesIn(
+            table.checks.map((ck) => ck.name),
+            live.checks,
+          ).values(),
           live.checks,
           (id) => `check constraint "${table.name}.${id}"`,
         ),

@@ -1,3 +1,8 @@
+import { hasBrand } from "./brand.js";
+
+/** The mark of a {@link JsonValue}. */
+const JSON_VALUE = Symbol.for("tempest-db-js.json-value");
+
 /**
  * A value of a JSON column, on its way to the database.
  *
@@ -7,6 +12,16 @@
  * wraps the value in an object, which every driver sends as `JSON.stringify` writes it.
  */
 export class JsonValue {
+  /** Recognise an instance of another copy of the library. See {@link hasBrand}. */
+  static [Symbol.hasInstance](value: unknown): boolean {
+    return hasBrand(value, JSON_VALUE);
+  }
+
+  /** The mark {@link hasBrand} looks for. */
+  get [JSON_VALUE](): true {
+    return true;
+  }
+
   constructor(private readonly value: unknown) {}
 
   /** What `JSON.stringify` writes in place of this object. */

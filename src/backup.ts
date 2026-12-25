@@ -225,19 +225,44 @@ async function copySqlite(file: string, copy: string): Promise<void> {
   } finally {
     driver.close();
   }
+  if ((await stat(copy)).size === 0) {
+    throw new Error(`${file} is empty, so there is no database in it to restore`);
+  }
+}
+
+/**
+ * Move what only the log of a database has into its file.
+ *
+ * SQLite removes the log when the last connection closes. A database it cannot read is
+ * left as it is: that one is being replaced for a reason.
+ */
+function mergeLog(database: string): void {
+  try {
+    const driver = NodeSqliteDriver.open(database);
+    try {
+      driver.execute("SELECT count(*) FROM sqlite_schema", []);
+      driver.execute("PRAGMA wal_checkpoint(TRUNCATE)", []);
+    } finally {
+      driver.close();
+    }
+  } catch {
+    return;
+  }
 }
 
 /**
  * Put a SQLite backup in the place of a database.
  *
  * The copy is made next to the database and takes its name in one step, so a full
- * disk or a crash leaves the old one whole. The log of the old database goes first:
- * SQLite would apply it to the new file.
+ * disk or a crash leaves the old one whole. The log of the old database cannot stay,
+ * because SQLite would apply it to the new file. It is merged first; what is left of it,
+ * when it cannot be merged, keeps another name until the new file is in place.
  *
  * @param file The backup.
  * @param database The file to create or replace.
  * @param force Whether to replace it.
- * @throws Error When there is no backup, or a database is there without `force`.
+ * @throws Error When there is no backup, it is empty, or a database is there without
+ *   `force`.
  */
 async function replaceSqlite(
   file: string,
@@ -251,11 +276,21 @@ async function replaceSqlite(
   }
   const target: string = exists ? await realpath(database) : database;
   const copy = `${target}.${randomUUID()}.tmp`;
+  const aside: string[] = [];
   try {
     await copySqlite(file, copy);
     if (exists) await chmod(copy, (await stat(target)).mode);
-    for (const suffix of SQLITE_COMPANIONS) await rm(target + suffix, { force: true });
+    if (exists) mergeLog(target);
+    for (const suffix of SQLITE_COMPANIONS) {
+      if (!existsSync(target + suffix)) continue;
+      await rename(target + suffix, `${copy}.old${suffix}`);
+      aside.push(suffix);
+    }
     await rename(copy, target);
+    for (const suffix of aside.splice(0)) await rm(`${copy}.old${suffix}`);
+  } catch (error) {
+    for (const suffix of aside) await rename(`${copy}.old${suffix}`, target + suffix);
+    throw error;
   } finally {
     for (const suffix of ["", ...SQLITE_COMPANIONS]) {
       await rm(copy + suffix, { force: true });

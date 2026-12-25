@@ -365,6 +365,50 @@ describe("MigrationRunner — op.execute()", () => {
     expect(runner.upgrade([{ ...vacuum, transaction: false }], AT)).toEqual(["001"]);
   });
 
+  it.each([
+    ["PRAGMA journal_mode = WAL", "journal_mode"],
+    ["pragma main.journal_mode('wal')", "journal_mode"],
+    ["PRAGMA synchronous=NORMAL", "synchronous"],
+    ["PRAGMA auto_vacuum = FULL", "auto_vacuum"],
+    ["PRAGMA page_size = 8192", "page_size"],
+    ["PRAGMA wal_checkpoint", "wal_checkpoint"],
+  ])("refuses %s in a transaction, where it does nothing", (sql, name) => {
+    const own = migration("001", (op) => op.execute(sql));
+    const error = failureOf(() => runner.upgrade([own], AT));
+    expect(error.message).toContain(
+      `PRAGMA ${name} has no effect inside a transaction, and the migration runs in one. Move it to a migration of its own and add \`transaction: false\` to that migration.`,
+    );
+    expect(error.state).toBe("untouched");
+    expect([...runner.applied()]).toEqual([]);
+    expect(runner.upgrade([{ ...own, transaction: false }], AT)).toEqual(["001"]);
+  });
+
+  it("changes the journal mode of a file outside a transaction", () => {
+    const directory: string = mkdtempSync(join(tmpdir(), "tempest-db-js-"));
+    const file = NodeSqliteDriver.open(join(directory, "app.db"));
+    const wal = migration("001", (op) => op.execute("PRAGMA journal_mode = WAL"), {
+      transaction: false,
+    });
+    new MigrationRunner(file, "sqlite").upgrade([wal], AT);
+    expect(values(file, "PRAGMA journal_mode")).toEqual(["wal"]);
+    file.close();
+    rmSync(directory, { recursive: true, force: true });
+  });
+
+  it("lets a migration read a pragma and set one that works in a transaction", () => {
+    runner.upgrade(
+      [
+        migration("001", (op) =>
+          op.execute(
+            "PRAGMA journal_mode; PRAGMA user_version = 7; PRAGMA cache_size(9)",
+          ),
+        ),
+      ],
+      AT,
+    );
+    expect(values(driver, "PRAGMA user_version")).toEqual([7]);
+  });
+
   it("says what stays when a migration without a transaction fails", () => {
     const failing = migration(
       "001",

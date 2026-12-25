@@ -7,6 +7,7 @@
  */
 
 import type {
+  ColumnConditions,
   ColumnIR,
   ForeignKeyIR,
   IndexIR,
@@ -25,7 +26,13 @@ import type {
  * that was never wrong.
  */
 export type RepairFix =
-  | { readonly type: "column"; readonly column: ColumnIR; readonly numbered: boolean }
+  | {
+      readonly type: "column";
+      readonly column: ColumnIR;
+      readonly numbered: boolean;
+      /** The conditions to write again when the type of the column changes. */
+      readonly conditions?: ColumnConditions | undefined;
+    }
   | { readonly type: "primary_key"; readonly columns: readonly string[] }
   | { readonly type: "add_unique"; readonly constraint: UniqueConstraintIR }
   | { readonly type: "add_foreign_key"; readonly constraint: ForeignKeyIR }

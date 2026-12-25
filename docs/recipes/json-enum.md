@@ -133,6 +133,10 @@ session.execute(select(Ticket).where({ status: { in: ["open", "pending"] } })).a
     Mudar os valores no modelo muda o tipo na próxima migração, e uma coluna `text` pode
     virar enum com as linhas que tem, desde que todas sejam valores dele.
 
+    O tipo se chama `<tabela>_<coluna>` e é renomeado junto com elas. Quando ele já tem
+    outro nome, a migração usa o tipo que a coluna tem, e o `check` avisa. Ao apagar a
+    coluna ou a tabela, o tipo vai junto, a não ser que outra tabela o use.
+
 ## Coerção na serialização
 
 `toJSON`/`fromDict` respeitam esses tipos: JSON é serializado/parseado, e o enum é

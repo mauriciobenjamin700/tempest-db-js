@@ -504,4 +504,6 @@ model; `leftJoin` produces `null` when there's no match.
 | `replaySchema(migrations)` | "Current" IR without a database. |
 | `introspectSqlite` / `checkDrift` | Live schema + drift (SQLite). |
 | `introspectPostgres` / `checkDriftPostgres` | Same (PostgreSQL). |
+| `loadMigrations(directory)` | Reads every migration of a directory. |
+| `defineMigrationConfig(config)` | The `tempest-db` config: `driver`, `dialect`, `models` and `migrations` (directory or list). |
 | `runMigrationCli(argv, config)` | CLI: `upgrade`/`downgrade`/`check`/`revision`... → `{ code, lines, warnings? }`. |

@@ -4,6 +4,7 @@
  * Gated on `TEST_DATABASE_URL`. `MIGRATION_FUZZ_SEED` and `MIGRATION_FUZZ_RUNS` start
  * it elsewhere and make it longer; every failure names the seed that brings it back.
  */
+import postgres from "postgres";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { type AsyncDriver, type AsyncEngine, createEngine } from "../src/index.js";
 import { type Playground, series } from "./support/migration-round-trip.js";
@@ -72,6 +73,7 @@ async function onAdminConnection(statement: string): Promise<void> {
 describe.skipIf(!url)("random migrations on PostgreSQL", () => {
   let engine: AsyncEngine;
   let driver: AsyncDriver;
+  let script: postgres.Sql;
 
   const playground: Playground = {
     dialect: "postgresql",
@@ -86,6 +88,7 @@ describe.skipIf(!url)("random migrations on PostgreSQL", () => {
         [],
       );
     },
+    send: (sql) => script.unsafe(sql).simple(),
     async catalog() {
       const lines: string[] = [];
       for (const query of CATALOG) {
@@ -105,8 +108,10 @@ describe.skipIf(!url)("random migrations on PostgreSQL", () => {
     target.pathname = `/${DATABASE}`;
     engine = createEngine(target.toString());
     driver = (engine as unknown as { driver: AsyncDriver }).driver;
+    script = postgres(target.toString(), { max: 1, onnotice: () => undefined });
   });
   afterAll(async () => {
+    await script?.end();
     await engine?.close();
     await onAdminConnection(`DROP DATABASE IF EXISTS ${DATABASE} WITH (FORCE)`);
   });

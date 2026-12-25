@@ -7,45 +7,28 @@
  * `bin` wrapper just maps `process.argv`/`process.exit` onto it.
  */
 
-import type { AsyncDriver, SyncDriver } from "../engine.js";
 import type { ModelClass } from "../index.js";
-import type { Dialect } from "../url.js";
 import type { RunContext } from "./apply.js";
 import { canonical } from "./canonical.js";
 import { type ParsedArgs, UsageError, parseArgs } from "./cli-args.js";
-import { generateMigration, makeRevisionId } from "./codegen.js";
+import { type MigrationDraft, generateMigration, makeRevisionId } from "./codegen.js";
+import type { CliConfig } from "./config.js";
 import { runPinned, runStepsAsync } from "./effects.js";
+import { writeMigration } from "./files.js";
 import { heads as graphHeads, topoOrder } from "./graph.js";
 import { type PostgresCatalog, readPostgresCatalog } from "./introspect-postgres.js";
 import { checkDriftAsync } from "./introspect.js";
 import { type SchemaIR, reflectSchema } from "./ir.js";
 import type { Migration } from "./migration.js";
 import type { Operation } from "./operations.js";
-import { describeOperation, destructiveChanges, planMigration } from "./plan.js";
+import { describeOperation, planMigration } from "./plan.js";
 import { type RenameCandidate, detectSchemaRenames } from "./renames.js";
 import { planRepairs } from "./repair.js";
 import { replaySchema } from "./replay.js";
 import { AsyncMigrationRunner } from "./runner.js";
 import { upgradeScript } from "./script.js";
 import { applyOperation } from "./state.js";
-
-/** Configuration the CLI operates against. */
-export interface CliConfig {
-  /**
-   * The driver for the live database — sync (SQLite) or async (PostgreSQL,
-   * MySQL). Both are accepted, so a Postgres migration runs through the same
-   * commands as a SQLite one.
-   *
-   * `runMigrationCli` leaves it open: whoever opened it closes it. The `tempest-db`
-   * executable loads the config to run one command, and closes it at the end.
-   */
-  readonly driver: SyncDriver | AsyncDriver;
-  readonly dialect: Dialect;
-  readonly migrations: readonly Migration[];
-  readonly models?: readonly ModelClass[];
-  /** Timestamp recorded with each applied revision. Defaults to the current time. */
-  readonly appliedAt?: string;
-}
+import { destructiveChanges, momentDefaults, narrowerTypes } from "./warnings.js";
 
 /** The result of a CLI run. */
 export interface CliResult {
@@ -58,47 +41,26 @@ export interface CliResult {
   readonly warnings?: readonly string[];
 }
 
-/**
- * Identity helper for authoring a typed migration config file. Gives editor
- * autocompletion and type-checking on the object the `tempest-db` bin loads.
- *
- * @example
- * ```ts
- * // tempest-db.config.mjs
- * import { defineMigrationConfig } from "tempest-db-js/migrations";
- * import { NodeSqliteDriver } from "tempest-db-js";
- * import { migrations } from "./migrations/index.js";
- * import { User } from "./models.js";
- *
- * export default defineMigrationConfig({
- *   driver: NodeSqliteDriver.open("app.db"),
- *   dialect: "sqlite",
- *   migrations,
- *   models: [User],
- * });
- * ```
- *
- * @param config The migration config to pass through unchanged.
- * @returns The same config, typed as `CliConfig`.
- */
-export function defineMigrationConfig(config: CliConfig): CliConfig {
-  return config;
-}
-
 /** The commands, as shown when one is not understood. */
-const USAGE =
-  "commands: current | history | heads | upgrade [--sql] | downgrade [N] | check | revision -m <msg> [--autogenerate [--autorename] [--rename-table <from>:<to>] [--rename-column <table>.<from>:<to>]] [--repair]";
+export const USAGE =
+  "commands: current | history | heads | upgrade [--sql] | downgrade [N] | check | revision -m <msg> [--out <directory>] [--autogenerate [--autorename] [--rename-table <from>:<to>] [--rename-column <table>.<from>:<to>]] [--repair]";
 
 /** What `check` adds when the database itself went wrong. */
 const REPAIR_HINT =
   "the database is not what its own migrations describe; `revision -m <msg> --repair` generates the migration that puts it right";
 
-function ok(lines: string[], warnings: readonly string[] = []): CliResult {
-  return warnings.length > 0 ? { code: 0, lines, warnings } : { code: 0, lines };
+/** A result, with the warnings only when there are any. */
+function result(code: number, lines: string[], warnings: readonly string[]): CliResult {
+  return warnings.length > 0 ? { code, lines, warnings } : { code, lines };
 }
-function fail(lines: string[]): CliResult {
-  return { code: 1, lines };
-}
+
+/** The result of a command that did its job. */
+const ok = (lines: string[], warnings: readonly string[] = []): CliResult =>
+  result(0, lines, warnings);
+
+/** The result of a command that did not, or that found something wrong. */
+const fail = (lines: string[], warnings: readonly string[] = []): CliResult =>
+  result(1, lines, warnings);
 
 /**
  * Read the renames spelled out on the command line.
@@ -166,14 +128,28 @@ function freeRevisionId(
   return id;
 }
 
-/** The revisions the database does not have yet. */
-async function pendingRevisions(config: CliConfig): Promise<string[]> {
+/** What the files and the version table do not agree on. */
+interface HistoryGap {
+  /** The migrations the database does not have yet, in the order they run. */
+  readonly pending: readonly Migration[];
+  /** The revisions the database has and no file does. */
+  readonly unknown: readonly string[];
+}
+
+/** Compare the files with what the database says it has. */
+async function historyGap(config: CliConfig): Promise<HistoryGap> {
   const runner = new AsyncMigrationRunner(config.driver, config.dialect);
   const applied: Set<string> = await runner.applied();
-  return topoOrder(config.migrations)
-    .map((migration) => migration.revision)
-    .filter((id) => !applied.has(id));
+  const files: Set<string> = new Set(config.migrations.map((m) => m.revision));
+  return {
+    pending: topoOrder(config.migrations).filter((m) => !applied.has(m.revision)),
+    unknown: [...applied].filter((id) => !files.has(id)).sort(),
+  };
 }
+
+/** A migration, as the commands show it. */
+const described = ({ revision, label }: Migration): string =>
+  label ? `${revision} — ${label}` : revision;
 
 /** Compare a PostgreSQL database with its own history. */
 async function repairs(config: CliConfig): Promise<Operation[]> {
@@ -199,13 +175,10 @@ async function repair(config: CliConfig): Promise<Operation[]> {
       "--repair is for PostgreSQL; on SQLite a table is rebuilt whole",
     );
   }
-  const applied: Set<string> = await new AsyncMigrationRunner(driver, dialect).applied();
-  const pending: string[] = topoOrder(migrations)
-    .map((migration) => migration.revision)
-    .filter((id) => !applied.has(id));
+  const { pending } = await historyGap(config);
   if (pending.length > 0) {
     throw new UsageError(
-      `--repair compares the database with its history; run upgrade first (pending: ${pending.join(", ")})`,
+      `--repair compares the database with its history; run upgrade first (pending: ${pending.map((m) => m.revision).join(", ")})`,
     );
   }
   const catalog: PostgresCatalog = await runStepsAsync(readPostgresCatalog(), driver);
@@ -216,7 +189,7 @@ async function repair(config: CliConfig): Promise<Operation[]> {
 async function revision(rest: readonly string[], config: CliConfig): Promise<CliResult> {
   const args: ParsedArgs = parseArgs(rest, {
     flags: ["--autogenerate", "--autorename", "--repair"],
-    values: ["-m"],
+    values: ["-m", "--out"],
     lists: ["--rename-table", "--rename-column"],
   });
   const auto: boolean = args.has("--autogenerate");
@@ -240,49 +213,73 @@ async function revision(rest: readonly string[], config: CliConfig): Promise<Cli
   const label: string = args.value("-m") ?? "revision";
   const parents: string[] = graphHeads(config.migrations);
   const content = `${clock(config)}|${canonical(operations)}`;
-  const source: string = generateMigration({
+  const draft: MigrationDraft = {
     revision: freeRevisionId(label, parents, content, config.migrations),
     downRevision: parents,
     label,
     operations,
-  });
-  return ok(source.split("\n"), [
-    ...(operations.length === 0 && (auto || args.has("--repair"))
-      ? ["there is nothing to change; the generated migration is empty"]
-      : []),
+  };
+  const directory: string | undefined = args.value("--out");
+  const nothing: boolean = operations.length === 0 && (auto || args.has("--repair"));
+  if (nothing && directory) return ok(["nothing to change; no file was written"]);
+  const warnings: string[] = [
+    ...(nothing ? ["there is nothing to change; the generated migration is empty"] : []),
     ...destructiveChanges(operations),
-  ]);
+    ...narrowerTypes(operations, config.dialect),
+    ...momentDefaults(operations),
+  ];
+  const typescript: string = generateMigration(draft);
+  if (!directory) return ok(typescript.split("\n"), warnings);
+  const javascript: string = generateMigration({ ...draft, language: "javascript" });
+  const file: string = await writeMigration(directory, { label, typescript, javascript });
+  return ok([`created ${file}`], warnings);
 }
 
 /** What the migrations do not have of the models yet, or why they cannot have it. */
-function uncaptured(config: CliConfig, models: readonly ModelClass[]): string[] {
+function uncaptured(
+  config: CliConfig,
+  models: readonly ModelClass[],
+): Pick<CliResult, "lines" | "warnings"> {
   const current: SchemaIR = replaySchema(config.migrations);
   const target: SchemaIR = reflectSchema(models);
   try {
-    return planMigration(current, target, { dialect: config.dialect }).map(
-      describeOperation,
-    );
+    const operations = planMigration(current, target, { dialect: config.dialect });
+    return {
+      lines: operations.map(describeOperation),
+      warnings: momentDefaults(operations),
+    };
   } catch (error) {
-    return [(error as Error).message];
+    return { lines: [(error as Error).message] };
   }
 }
 
-/** Compare the database, the migrations and the models. */
+/**
+ * Compare the database, the migrations and the models.
+ *
+ * A migration that only changes data leaves no other trace when it is missing, and
+ * neither does a file that was lost after it ran, so the version table is compared too.
+ */
 async function check(config: CliConfig): Promise<CliResult> {
   if (!config.models) return fail(["check requires models in the config"]);
   const { driver, dialect, models } = config;
+  const { pending, unknown } = await historyGap(config);
   const drift: string[] = await checkDriftAsync(driver, dialect, models);
+  const { lines, warnings = [] } = uncaptured(config, models);
   const issues: string[] = [
+    ...pending.map((migration) => `pending: ${described(migration)}; run upgrade`),
+    ...unknown.map(
+      (id) => `unknown: the database has the revision ${id}, and no migration file does`,
+    ),
     ...drift.map((issue) => `drift: ${issue}`),
-    ...uncaptured(config, models).map((issue) => `uncaptured: ${issue}`),
+    ...lines.map((issue) => `uncaptured: ${issue}`),
   ];
   if (issues.length === 0) return ok(["no drift; models match migrations"]);
   const repairable: boolean =
     dialect === "postgresql" &&
     drift.length > 0 &&
-    (await pendingRevisions(config)).length === 0 &&
+    pending.length === 0 &&
     (await repairs(config)).length > 0;
-  return repairable ? { ...fail(issues), warnings: [REPAIR_HINT] } : fail(issues);
+  return fail(issues, [...warnings, ...(repairable ? [REPAIR_HINT] : [])]);
 }
 
 /** Revert the number of revisions asked for. */
@@ -311,6 +308,11 @@ async function dispatch(argv: readonly string[], config: CliConfig): Promise<Cli
   const { driver, dialect, migrations } = config;
   const runner = new AsyncMigrationRunner(driver, dialect);
   const appliedAt: string = clock(config);
+  if (!Array.isArray(migrations)) {
+    throw new Error(
+      "`migrations` has to be a list here; only the tempest-db executable takes a directory, and `await loadMigrations(directory)` reads one",
+    );
+  }
 
   switch (command) {
     case "current": {
@@ -326,8 +328,7 @@ async function dispatch(argv: readonly string[], config: CliConfig): Promise<Cli
       const done: Set<string> = await runner.applied();
       return ok(
         topoOrder(migrations).map(
-          (m) =>
-            `${done.has(m.revision) ? "✓" : "·"} ${m.revision}${m.label ? ` — ${m.label}` : ""}`,
+          (m) => `${done.has(m.revision) ? "✓" : "·"} ${described(m)}`,
         ),
       );
     }

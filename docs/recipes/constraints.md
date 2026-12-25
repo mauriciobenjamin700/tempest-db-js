@@ -205,6 +205,13 @@ class Order extends Model {
     só pelo nome no PostgreSQL e não é comparado no SQLite. As migrações criam, trocam e
     derrubam os dois normalmente.
 
+!!! info "Nome com mais de 63 bytes no PostgreSQL"
+
+    O PostgreSQL corta o nome sem erro, e dois índices de uma tabela de nome longo virariam
+    o mesmo. A migração corta antes e termina o nome com um código de 8 dígitos
+    (`ix_…_configura_1f3870be`). O nome só cortado, de um banco criado por uma versão
+    anterior, continua aceito.
+
 | | PostgreSQL | SQLite | MySQL |
 | --- | --- | --- | --- |
 | `CHECK` | ✅ | ✅ (rebuild p/ alterar) | ✅ |

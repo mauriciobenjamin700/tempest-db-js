@@ -34,7 +34,7 @@ const DOLLAR_TAG = /^\$(?:[A-Za-z_]\w*)?\$/;
  * @returns The position after it and whether it is a comment, or `null` when
  *   nothing of the kind starts here.
  */
-function skipOpaque(
+export function skipOpaque(
   sql: string,
   index: number,
   dialect: Dialect,
@@ -202,6 +202,36 @@ export function transactionControl(statement: SqlStatement): "begin" | "end" | n
     default:
       return null;
   }
+}
+
+/**
+ * The pragmas a transaction makes useless.
+ *
+ * `synchronous` and `wal_checkpoint` are an error in one. The others look as if they
+ * had worked, and `journal_mode` is an error or not depending on what the file has.
+ */
+const NEEDS_NO_TRANSACTION: ReadonlySet<string> = new Set([
+  "journal_mode",
+  "synchronous",
+  "auto_vacuum",
+  "page_size",
+  "wal_checkpoint",
+]);
+
+/**
+ * The SQLite pragma a statement sets, when it has no effect inside a transaction.
+ *
+ * @param statement The statement.
+ * @returns Its name, or `null` for any other statement. `foreign_keys` is not one: the
+ *   runner sets it before it opens the transaction.
+ */
+export function uselessPragma(statement: SqlStatement): string | null {
+  const match: RegExpExecArray | null = /^pragma\s+(?:\w+\s*\.\s*)?(\w+)\s*([=(])?/i.exec(
+    statement.text,
+  );
+  const name: string = match?.[1]?.toLowerCase() ?? "";
+  const acts: boolean = match?.[2] !== undefined || name === "wal_checkpoint";
+  return acts && NEEDS_NO_TRANSACTION.has(name) ? name : null;
 }
 
 /**
