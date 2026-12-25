@@ -318,7 +318,9 @@ export class BaseRepository<C extends ModelClass> {
    */
   async create(data: InferInsert<C>): Promise<InferModel<C>> {
     const scoped = this.scopeWrite(data as unknown as Record<string, unknown>);
-    await this.fire("preSave", scoped as unknown as InferModel<C>, true);
+    if (hasHandlers(this.model, "preSave")) {
+      await this.fire("preSave", scoped as unknown as InferModel<C>, true);
+    }
     const row = await this.session
       .execute(
         insert(this.model)
@@ -326,7 +328,7 @@ export class BaseRepository<C extends ModelClass> {
           .returning(),
       )
       .one();
-    await this.fire("postSave", row, true);
+    if (hasHandlers(this.model, "postSave")) await this.fire("postSave", row, true);
     return row;
   }
 
@@ -345,8 +347,10 @@ export class BaseRepository<C extends ModelClass> {
   async createMany(data: readonly InferInsert<C>[]): Promise<InferModel<C>[]> {
     if (data.length === 0) return [];
     const scoped = this.scopeRows(data);
-    for (const row of scoped) {
-      await this.fire("preSave", row as unknown as InferModel<C>, true);
+    if (hasHandlers(this.model, "preSave")) {
+      for (const row of scoped) {
+        await this.fire("preSave", row as unknown as InferModel<C>, true);
+      }
     }
     const statements = inBatches(scoped, columnsWritten(scoped).length).map((part) =>
       insert(this.model).values(part).returning(),
@@ -358,7 +362,9 @@ export class BaseRepository<C extends ModelClass> {
       }
     };
     await (statements.length > 1 ? this.session.transaction(run) : run(this.session));
-    for (const row of rows) await this.fire("postSave", row, true);
+    if (hasHandlers(this.model, "postSave")) {
+      for (const row of rows) await this.fire("postSave", row, true);
+    }
     return rows;
   }
 
@@ -401,7 +407,7 @@ export class BaseRepository<C extends ModelClass> {
     const observed: boolean = hasHandlers(this.model, "postSave");
     const listening: boolean = observed || hasHandlers(this.model, "preSave");
     const statement = update(this.model).set(set).where(filters);
-    this.session.assertRunnable(statement);
+    if (listening) this.session.assertRunnable(statement);
     const before = listening || (wantRows && rereads) ? await this.read(filters) : [];
     for (const row of before) {
       await this.fire("preSave", { ...row, ...definedOnly(set) }, false, row);
@@ -503,7 +509,7 @@ export class BaseRepository<C extends ModelClass> {
     const observed: boolean = hasHandlers(this.model, "postDelete");
     const listening: boolean = hasHandlers(this.model, "preDelete");
     const statement = del(this.model).where(filters);
-    this.session.assertRunnable(statement);
+    if (listening) this.session.assertRunnable(statement);
     const doomed = listening || (observed && rereads) ? await this.read(filters) : [];
     for (const row of doomed) await this.fire("preDelete", row, false);
     if (observed && !rereads) {

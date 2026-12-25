@@ -35,12 +35,13 @@ export interface UpsertPlan<T> {
   readonly reordered: boolean;
 }
 
-/** Whether a row carries exactly these columns, in this order. */
+/** Whether two lists of columns are the same one, in the same order. */
 function sameColumns(columns: readonly string[], others: readonly string[]): boolean {
-  return (
-    columns.length === others.length &&
-    columns.every((name, index) => name === others[index])
-  );
+  if (columns.length !== others.length) return false;
+  for (let index = 0; index < columns.length; index += 1) {
+    if (columns[index] !== others[index]) return false;
+  }
+  return true;
 }
 
 /** Collects the parts of a batch, row by row. */

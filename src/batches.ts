@@ -45,8 +45,15 @@ export function columnsWritten(rows: readonly object[]): string[] {
  */
 export function definedOnly<T extends object>(row: T): T {
   const values = row as Record<string, unknown>;
-  const names: string[] = Object.keys(row);
-  if (names.every((name) => values[name] !== undefined)) return row;
-  const given = names.filter((name) => values[name] !== undefined);
-  return Object.fromEntries(given.map((name) => [name, values[name]])) as T;
+  for (const name of Object.keys(row)) {
+    if (values[name] === undefined) return withoutUndefined(values) as T;
+  }
+  return row;
+}
+
+/** Copy a row, leaving out what is `undefined`. */
+function withoutUndefined(row: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(
+    Object.entries(row).filter(([, value]) => value !== undefined),
+  );
 }
